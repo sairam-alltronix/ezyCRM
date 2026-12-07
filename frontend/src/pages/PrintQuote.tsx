@@ -5,8 +5,9 @@ import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Letterhead } from "@/components/Letterhead";
 import { apiGet } from "@/lib/api";
-import type { ProjectDetail, Quote, OperationalSettings } from "@/lib/types";
+import type { ProjectDetail, Quote, OperationalSettings, UserPublic } from "@/lib/types";
 import { amountInWords, fmtDate } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
 
 const num = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const n2 = (v: number) => num.format(v || 0);
@@ -21,9 +22,11 @@ const Head = ({ children, className = "" }: { children?: ReactNode; className?: 
 /** Printable company quotation — mirrors the ERP PI letterhead layout. */
 export default function PrintQuote() {
   const { id = "" } = useParams();
+  const { user } = useAuth();
   const [showLinePrices, setShowLinePrices] = useState(true);
   const settings = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const quoteQ = useQuery({ queryKey: ["quote", id], queryFn: () => apiGet<Quote>(`/quotes/${id}`) });
+  const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
   const quote = quoteQ.isError ? undefined : quoteQ.data;
   useEffect(() => {
     if (!quote) return;
@@ -39,6 +42,8 @@ export default function PrintQuote() {
   });
   const s = settings.isError ? undefined : settings.data;
   const p = projQ.isError ? undefined : projQ.data?.project;
+  const managerOwnerId = quote?.owner_id ?? p?.owner_id;
+  const managerName = team.data?.find((account) => account.id === managerOwnerId && account.role === "manager")?.name ?? "Unassigned";
 
   // GST split: same state code (first 2 digits of GSTIN) → CGST + SGST, else IGST.
   const ourState = (s?.gstin || "29").slice(0, 2);
@@ -101,6 +106,7 @@ export default function PrintQuote() {
                     ["Date", fmtDate(quote.updated_at.slice(0, 10))],
                     ["Valid until", fmtDate(quote.valid_until)],
                     ["Subject", quote.subject || quote.project_name],
+                    ...(user.role === "admin" ? [["Sales / Product Manager", <span data-testid="print-quote-manager">{managerName}</span>] as [string, ReactNode]] : []),
                   ].map(([k, v], i) => (
                     <tr key={i} className="border-b border-slate-300 last:border-0">
                       <td className="w-28 px-3 py-1.5 text-slate-500">{k}</td>

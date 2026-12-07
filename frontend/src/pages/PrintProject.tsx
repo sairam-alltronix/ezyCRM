@@ -5,8 +5,9 @@ import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Letterhead } from "@/components/Letterhead";
 import { apiGet } from "@/lib/api";
-import type { ProjectDetail, OperationalSettings } from "@/lib/types";
+import type { ProjectDetail, OperationalSettings, UserPublic } from "@/lib/types";
 import { ENTITY_LABEL, fmtDate, fmtDateTime, inr, statusLabel, usd } from "@/lib/format";
+import { useAuth } from "@/lib/auth";
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
   <section className="border-b border-slate-500 p-4 last:border-0">
@@ -34,11 +35,14 @@ function Grid({ head, rows, testId }: { head: string[]; rows: ReactNode[][]; tes
 /** Printable project status report: execution stage, quotes, PI/OA, OEM POs, deliveries, open reminders, timeline. */
 export default function PrintProject() {
   const { id = "" } = useParams();
+  const { user } = useAuth();
   const settings = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const q = useQuery({ queryKey: ["project", id], queryFn: () => apiGet<ProjectDetail>(`/projects/${id}`) });
+  const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
   const s = settings.isError ? undefined : settings.data;
   const d = q.isError ? undefined : q.data;
   const p = d?.project;
+  const managerName = team.data?.find((account) => account.id === p?.owner_id && account.role === "manager")?.name ?? "Unassigned";
 
   return (
     <div className="min-h-screen bg-slate-200 py-8 text-slate-900 print:bg-white print:py-0">
@@ -65,6 +69,7 @@ export default function PrintProject() {
                 <div><span className="text-slate-500">Status: </span><strong data-testid="print-project-status">{statusLabel(p.status)}</strong></div>
                 <div><span className="text-slate-500">Project: </span>{p.name}</div>
                 <div><span className="text-slate-500">Next step: </span>{p.current_stage}</div>
+                {user.role === "admin" && <div data-testid="print-project-manager"><span className="text-slate-500">Sales / Product Manager: </span><strong>{managerName}</strong></div>}
                 <div><span className="text-slate-500">Contact: </span>{[p.contact_name, p.contact_phone, p.contact_email].filter(Boolean).join(" · ") || "—"}</div>
                 <div><span className="text-slate-500">GSTIN: </span><span className="font-mono">{p.customer_gstin || "—"}</span></div>
               </div>

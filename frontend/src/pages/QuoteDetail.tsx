@@ -6,7 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
-import type { AuditLogEntry, Quote, QuoteInput, QuoteRevise } from "@/lib/types";
+import type { AuditLogEntry, Quote, QuoteInput, QuoteRevise, UserPublic } from "@/lib/types";
 import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, landedFactor, repriceItems, useCrmMutation } from "@/lib/format";
 import { EmptyState, Field, Panel } from "@/components/Field";
 import { LineItemsEditor } from "@/components/LineItemsEditor";
@@ -22,7 +22,7 @@ import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigge
 import { useAuth } from "@/lib/auth";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
 
-function QuoteEditor({ quote }: { quote: Quote }) {
+function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string }) {
   const nav = useNavigate();
   const { user } = useAuth();
   const audit = useQuery({
@@ -66,6 +66,7 @@ function QuoteEditor({ quote }: { quote: Quote }) {
           </div>
           <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]">{quote.customer_company}</h1>
           {quote.customer?.segment && <p className="mt-1 text-xs text-muted-foreground">Segment: {quote.customer.segment}</p>}
+          {user.role === "admin" && <p className="mt-1 text-xs text-muted-foreground" data-testid="quote-manager-name">Sales / Product Manager: <span className="font-medium text-foreground">{managerName}</span></p>}
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
             {quote.project_id
               ? <Link to={`/projects/${quote.project_id}`} className="text-sm text-muted-foreground hover:text-sky-300" data-testid="quote-project-link">{quote.project_name}</Link>
@@ -176,15 +177,18 @@ function QuoteEditor({ quote }: { quote: Quote }) {
 
 export default function QuoteDetail() {
   const { id = "" } = useParams();
+  const { user } = useAuth();
   const q = useQuery({ queryKey: ["quote", id], queryFn: () => apiGet<Quote>(`/quotes/${id}`) });
+  const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
   const quote = q.isError ? undefined : q.data;
+  const managerName = team.data?.find((account) => account.id === quote?.owner_id && account.role === "manager")?.name ?? "Unassigned";
   return (
     <div>
       <Link to="/quotes" className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="quote-back-link">
         <ArrowLeft className="size-3" /> Quotes
       </Link>
       {quote ? (
-        <QuoteEditor key={`${quote.id}-${quote.revision}-${quote.updated_at}`} quote={quote} />
+        <QuoteEditor key={`${quote.id}-${quote.revision}-${quote.updated_at}`} quote={quote} managerName={managerName} />
       ) : (
         <Panel><EmptyState text={q.isLoading ? "Loading quote…" : "Quote not found or unavailable."} /></Panel>
       )}

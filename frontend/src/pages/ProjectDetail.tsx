@@ -5,7 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Pencil, Plus, Printer } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { apiGet, apiPatch } from "@/lib/api";
-import type { AuditLogEntry, ProjectDetail as Detail, ProjectProgressUpdate } from "@/lib/types";
+import type { AuditLogEntry, ProjectDetail as Detail, ProjectProgressUpdate, UserPublic } from "@/lib/types";
 import {
   DELIVERY_STATUSES, ENTITY_LABEL, PI_STATUSES, PO_STATUSES, PROJECT_STATUSES, QUOTE_STATUSES, fmtDate, inr, statusLabel, usd, useCrmMutation,
 } from "@/lib/format";
@@ -39,11 +39,17 @@ const Row = ({ children, testId }: { children: ReactNode; testId: string }) => (
   </div>
 );
 
+function ownerManagerName(ownerId: string | null | undefined, users: UserPublic[]): string {
+  return users.find((account) => account.id === ownerId && account.role === "manager")?.name ?? "Unassigned";
+}
+
 export default function ProjectDetail() {
   const { id = "" } = useParams();
   const nav = useNavigate();
   const { user } = useAuth();
   const q = useQuery({ queryKey: ["project", id], queryFn: () => apiGet<Detail>(`/projects/${id}`) });
+  const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
+  const managerName = ownerManagerName(q.data?.project.owner_id, team.data ?? []);
   const audit = useQuery({
     queryKey: ["audit-logs", "projects", id],
     queryFn: () => apiGet<AuditLogEntry[]>(`/audit-logs?entity_type=projects&entity_id=${encodeURIComponent(id)}&limit=100`),
@@ -78,6 +84,7 @@ export default function ProjectDetail() {
                 {[p.contact_name, p.contact_email, p.contact_phone].filter(Boolean).join(" · ") || "No contact details"}
                 {p.customer_gstin && <span className="ml-2 font-mono">GSTIN {p.customer_gstin}</span>}
               </p>
+              {user.role === "admin" && <p className="mt-1 text-xs text-muted-foreground" data-testid="project-manager-name">Sales / Product Manager: <span className="font-medium text-foreground">{managerName}</span></p>}
             </div>
             <div className="flex flex-wrap gap-2">
               <Link to={`/print/project/${p.id}`} target="_blank" data-testid="project-print-report-button" className={buttonVariants({ variant: "default", size: "sm" })}>
