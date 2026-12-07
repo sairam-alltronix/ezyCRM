@@ -1,0 +1,2 @@
+export const CRM_PRODUCT_NAME = "EzyCRM";
+export const CRM_PRODUCT_TITLE = CRM_PRODUCT_NAME;

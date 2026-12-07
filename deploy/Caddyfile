@@ -1,0 +1,14 @@
+{
+	# Browsers generally omit SNI when connecting directly to an IP address.
+	default_sni {$CRM_DOMAIN}
+}
+
+{$CRM_DOMAIN} {
+	tls {
+		issuer acme {
+			profile shortlived
+		}
+	}
+	encode zstd gzip
+	reverse_proxy web:80
+}

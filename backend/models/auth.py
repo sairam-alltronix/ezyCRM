@@ -1,0 +1,116 @@
+"""Authentication and user administration request/response models."""
+
+from datetime import datetime
+from typing import Literal
+
+from pydantic import BaseModel, EmailStr, Field, field_validator
+
+UserRole = Literal["admin", "staff", "manager", "coordinator"]
+
+
+def normalize_email(value: str) -> str:
+    return value.strip().casefold()
+
+
+class LoginInput(BaseModel):
+    email: EmailStr
+    password: str = Field(min_length=1, max_length=72)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_login_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class SetupInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=72)
+
+    @field_validator("name")
+    @classmethod
+    def trim_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Name cannot be blank")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_setup_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class UserCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+    password: str = Field(min_length=12, max_length=72)
+    role: UserRole = "staff"
+    manager_id: str | None = None
+
+    @field_validator("name")
+    @classmethod
+    def trim_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Name cannot be blank")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_user_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class UserUpdate(BaseModel):
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    email: EmailStr | None = None
+    role: UserRole | None = None
+    manager_id: str | None = None
+    is_active: bool | None = None
+
+    @field_validator("name")
+    @classmethod
+    def trim_optional_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Name cannot be blank")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_optional_email(cls, value: str | None) -> str | None:
+        return normalize_email(value) if value is not None else None
+
+
+class PasswordChange(BaseModel):
+    current_password: str = Field(min_length=1, max_length=72)
+    new_password: str = Field(min_length=12, max_length=72)
+
+
+class PasswordReset(BaseModel):
+    password: str = Field(min_length=12, max_length=72)
+
+
+class UserPublic(BaseModel):
+    id: str
+    name: str
+    email: EmailStr
+    role: UserRole
+    manager_id: str | None = None
+    created_by_id: str | None = None
+    created_by_name: str | None = None
+    is_active: bool
+    created_at: datetime
+    last_login_at: datetime | None = None
+
+
+class AuthSession(BaseModel):
+    setup_required: bool
+    user: UserPublic | None = None
+
+
+class OkResult(BaseModel):
+    ok: bool

@@ -1,0 +1,203 @@
+import { format, parseISO } from "date-fns";
+import { useMutation, useQueryClient } from "@tanstack/react-query";
+import { toast } from "sonner";
+import { ApiError } from "@/lib/api";
+import type { EntityType, LineItem } from "@/lib/types";
+
+const inrFmt = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
+const usdFmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+
+export type Currency = "INR" | "USD";
+
+export const money = (n: number, c: Currency = "INR") => (c === "INR" ? inrFmt : usdFmt).format(n || 0);
+export const inr = (n: number) => money(n, "INR");
+export const usd = (n: number) => money(n, "USD");
+
+export const inrCompact = (n: number) => {
+  if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
+  if (n >= 1e5) return `₹${(n / 1e5).toFixed(2)} L`;
+  return inr(n);
+};
+
+// Indian-system amount in words, e.g. "Thirty Four Lakh Twenty Seven Thousand Seven Hundred Fifteen"
+const ONES = ["", "One", "Two", "Three", "Four", "Five", "Six", "Seven", "Eight", "Nine", "Ten", "Eleven", "Twelve", "Thirteen",
+  "Fourteen", "Fifteen", "Sixteen", "Seventeen", "Eighteen", "Nineteen"];
+const TENS = ["", "", "Twenty", "Thirty", "Forty", "Fifty", "Sixty", "Seventy", "Eighty", "Ninety"];
+const twoDigits = (n: number) => (n < 20 ? ONES[n] : `${TENS[Math.floor(n / 10)]} ${ONES[n % 10]}`.trim());
+const threeDigits = (n: number) => {
+  const h = Math.floor(n / 100);
+  const r = n % 100;
+  return [h ? `${ONES[h]} Hundred` : "", r ? twoDigits(r) : ""].filter(Boolean).join(" ");
+};
+export const amountInWords = (amount: number) => {
+  let n = Math.round(amount);
+  if (n === 0) return "Zero";
+  const parts: string[] = [];
+  const crore = Math.floor(n / 1e7); n %= 1e7;
+  const lakh = Math.floor(n / 1e5); n %= 1e5;
+  const thousand = Math.floor(n / 1e3); n %= 1e3;
+  if (crore) parts.push(`${threeDigits(crore)} Crore`);
+  if (lakh) parts.push(`${twoDigits(lakh)} Lakh`);
+  if (thousand) parts.push(`${twoDigits(thousand)} Thousand`);
+  if (n) parts.push(threeDigits(n));
+  return parts.join(" ");
+};
+
+export const fmtDate = (s: string | null | undefined) => {
+  if (!s) return "—";
+  try {
+    return format(parseISO(s), "dd MMM yyyy");
+  } catch {
+    return s;
+  }
+};
+
+export const fmtDateTime = (s: string | null | undefined) => {
+  if (!s) return "—";
+  try {
+    return format(new Date(s), "dd MMM, HH:mm");
+  } catch {
+    return s;
+  }
+};
+
+export const lineTotals = (items: LineItem[]) => {
+  const subtotal = items.reduce((a, i) => a + (i.qty || 0) * (i.unit_price || 0), 0);
+  const tax = items.reduce((a, i) => a + ((i.qty || 0) * (i.unit_price || 0) * (i.tax_percent || 0)) / 100, 0);
+  return { subtotal, tax, total: subtotal + tax };
+};
+
+export const emptyItem = (tax = 18, margin = 0): LineItem => ({
+  product_id: null,
+  bom_components: [],
+  brand: "",
+  model_no: "",
+  product: "",
+  part_number: "",
+  lead_time: "",
+  hsn: "",
+  qty: 1,
+  unit: "Nos",
+  cost_currency: "INR",
+  cost_price: 0,
+  margin_percent: margin,
+  unit_price: 0,
+  tax_percent: tax,
+});
+
+export interface Landed {
+  freight_percent: number;
+  duty_percent: number;
+  clearing_percent: number;
+}
+/** USD lines: freight on value, duty on value+freight, clearing on duty-paid value. Mirrors backend landed_factor. */
+export const landedFactor = (l: Landed) =>
+  (1 + (l.freight_percent || 0) / 100) * (1 + (l.duty_percent || 0) / 100) * (1 + (l.clearing_percent || 0) / 100);
+
+/** Landed cost per unit in INR. */
+export const costInr = (i: Pick<LineItem, "cost_price" | "cost_currency">, usdRate: number, factor = 1) =>
+  (i.cost_price || 0) * (i.cost_currency === "USD" ? (usdRate || 0) * factor : 1);
+
+/** Selling rate (INR) = landed cost × (1 + markup %). Mirrors backend price_items. */
+export const priceItem = (i: LineItem, usdRate: number, factor = 1): LineItem => {
+  const bomCost = i.bom_components?.length
+    ? i.bom_components.reduce((sum, component) => sum + costInr(component, usdRate, factor) * component.qty, 0)
+    : null;
+  const cost = bomCost ?? costInr(i, usdRate, factor);
+  return {
+    ...i,
+    ...(bomCost === null ? {} : { cost_currency: "INR" as const, cost_price: Math.round(cost * 100) / 100 }),
+    unit_price: Math.round(cost * (1 + (i.margin_percent || 0) / 100) * 100) / 100,
+  };
+};
+export const repriceItems = (items: LineItem[], usdRate: number, factor = 1) => items.map((i) => priceItem(i, usdRate, factor));
+
+// ---- statuses ----
+export type Tone = "info" | "success" | "warning" | "danger" | "neutral" | "accent";
+
+export const STATUS: Record<string, { label: string; tone: Tone }> = {
+  new: { label: "New", tone: "info" },
+  contacted: { label: "Contacted", tone: "accent" },
+  qualified: { label: "Qualified", tone: "warning" },
+  quoted: { label: "Quoted", tone: "accent" },
+  lost: { label: "Lost", tone: "danger" },
+  converted: { label: "Converted", tone: "success" },
+  in_discussion: { label: "In-Discussion", tone: "accent" },
+  active: { label: "Active", tone: "info" },
+  on_hold: { label: "On hold", tone: "warning" },
+  completed: { label: "Completed", tone: "success" },
+  cancelled: { label: "Cancelled", tone: "danger" },
+  draft: { label: "Draft", tone: "neutral" },
+  sent: { label: "Sent", tone: "info" },
+  negotiation: { label: "Negotiation", tone: "warning" },
+  won: { label: "Won", tone: "success" },
+  acknowledged: { label: "Acknowledged", tone: "accent" },
+  confirmed: { label: "Customer confirmed", tone: "accent" },
+  partially_paid: { label: "Partially paid", tone: "warning" },
+  paid: { label: "Paid", tone: "success" },
+  in_production: { label: "In production", tone: "warning" },
+  shipped: { label: "Shipped", tone: "accent" },
+  received: { label: "Received", tone: "success" },
+  pending: { label: "Pending", tone: "neutral" },
+  dispatched: { label: "Dispatched", tone: "info" },
+  in_transit: { label: "In transit", tone: "warning" },
+  delivered: { label: "Delivered", tone: "success" },
+};
+
+export const statusLabel = (s: string) => STATUS[s]?.label ?? s;
+
+export const LEAD_STATUSES = ["new", "contacted", "qualified", "quoted", "lost", "converted"];
+export const PROJECT_STATUSES = ["in_discussion", "active", "on_hold", "completed", "cancelled"];
+// Mirrors backend LOST_REASONS
+export const LOST_REASONS = ["Price too high", "Lost to competitor", "Delivery time", "Budget / project cancelled", "No response", "Technical mismatch", "Other"];
+export const QUOTE_STATUSES = ["draft", "sent", "negotiation", "won", "lost"];
+export const PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"];
+export const PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "received", "cancelled"];
+export const DELIVERY_STATUSES = ["pending", "dispatched", "in_transit", "delivered"];
+
+export const ENTITY_LABEL: Record<EntityType, string> = {
+  general: "General",
+  lead: "Lead",
+  project: "Project",
+  quote: "Quote",
+  pi: "Customer PI",
+  po: "OEM PO",
+  delivery: "Delivery",
+};
+
+export const ENTITY_PATH: Record<EntityType, (id: string) => string> = {
+  general: () => "/reminders",
+  lead: () => "/leads",
+  project: (id) => `/projects/${id}`,
+  quote: (id) => `/quotes/${id}`,
+  pi: () => "/proforma-invoices",
+  po: () => "/purchase-orders",
+  delivery: () => "/deliveries",
+};
+
+export const errMsg = (e: unknown) => {
+  if (e instanceof ApiError) {
+    const b = e.body as { detail?: unknown } | null;
+    if (typeof b?.detail === "string") return b.detail;
+    if (Array.isArray(b?.detail)) return "Please check the required fields";
+    return `Request failed (${e.status})`;
+  }
+  return "Something went wrong";
+};
+
+/** Mutation that toasts and refreshes every CRM query (records are cross-linked). */
+export function useCrmMutation<TVars, TData = unknown>(
+  fn: (v: TVars) => Promise<TData>,
+  opts: { success?: string; onSuccess?: (d: TData) => void } = {},
+) {
+  const qc = useQueryClient();
+  return useMutation({
+    mutationFn: fn,
+    onSuccess: (d) => {
+      qc.invalidateQueries();
+      if (opts.success) toast.success(opts.success);
+      opts.onSuccess?.(d);
+    },
+    onError: (e) => toast.error(errMsg(e)),
+  });
+}

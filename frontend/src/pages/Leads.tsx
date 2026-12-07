@@ -1,0 +1,139 @@
+import { useState } from "react";
+import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowRightLeft, ChevronDown, ExternalLink, Pencil, Plus, FileSpreadsheet } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { apiGet, apiPost } from "@/lib/api";
+import type { Lead, Project, Quote } from "@/lib/types";
+import { LEAD_STATUSES, fmtDate, inr, statusLabel, useCrmMutation } from "@/lib/format";
+import { EmptyState, PageHeader, Panel } from "@/components/Field";
+import { StatusMenu } from "@/components/StatusBadge";
+import { HistorySheet, LeadDialog } from "@/components/forms";
+import { ReminderDialog } from "@/components/ReminderDialog";
+import { DeleteButton } from "@/components/DeleteButton";
+import { cn } from "@/lib/utils";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
+import { AttachmentsPanel } from "@/components/AttachmentsPanel";
+
+export default function Leads() {
+  const nav = useNavigate();
+  const [searchParams] = useSearchParams();
+  const q = useQuery({ queryKey: ["leads"], queryFn: () => apiGet<Lead[]>("/leads") });
+  const [filter, setFilter] = useState("all");
+  const [search, setSearch] = useState(() => searchParams.get("search") ?? "");
+  const convert = useCrmMutation(({ id, business_type }: { id: string; business_type: Project["business_type"] }) => apiPost<Project>(`/leads/${id}/convert`, { business_type }), {
+    success: "Lead converted to project",
+    onSuccess: (p) => nav(`/projects/${p.id}`),
+  });
+  const leads = q.isError ? [] : q.data ?? [];
+  const quotesQuery = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes") });
+  const quotesByLead = new Map<string, Quote[]>();
+  for (const quote of quotesQuery.data ?? []) {
+    if (!quote.lead_id) continue;
+    quotesByLead.set(quote.lead_id, [...(quotesByLead.get(quote.lead_id) ?? []), quote]);
+  }
+  const term = search.toLowerCase();
+  const rows = leads.filter(
+    (l) => (filter === "all" || l.status === filter) && (!term || `${l.id} ${l.company} ${l.contact_name} ${l.requirement} ${l.segment}`.toLowerCase().includes(term)),
+  );
+
+  return (
+    <div>
+      <PageHeader
+        eyebrow="Sales funnel"
+        title="Leads"
+        subtitle="Capture enquiries, track follow-ups, and convert qualified leads into projects or quotes."
+        actions={<LeadDialog trigger={<Button data-testid="new-lead-button"><Plus className="size-4" /> New lead</Button>} />}
+      />
+      <Panel>
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+          <div className="flex flex-wrap gap-1" role="tablist">
+            {["all", ...LEAD_STATUSES].map((s) => {
+              const n = s === "all" ? leads.length : leads.filter((l) => l.status === s).length;
+              return (
+                <button
+                  key={s}
+                  type="button"
+                  data-testid={`lead-filter-${s}`}
+                  onClick={() => setFilter(s)}
+                  className={cn(
+                    "rounded-md px-3 py-1.5 text-xs font-medium transition-colors duration-150",
+                    filter === s ? "bg-secondary text-foreground" : "text-muted-foreground hover:text-foreground",
+                  )}
+                >
+                  {s === "all" ? "All" : statusLabel(s)} <span className="ml-1 font-mono text-[10px] opacity-70">{n}</span>
+                </button>
+              );
+            })}
+          </div>
+          <Input data-testid="lead-search-input" placeholder="Search company, contact, requirement…" value={search} onChange={(e) => setSearch(e.target.value)} className="w-72" />
+        </div>
+        <Table>
+          <TableHeader>
+            <TableRow>
+              <TableHead>Company / contact</TableHead>
+              <TableHead>Segment</TableHead>
+              <TableHead>Requirement</TableHead>
+              <TableHead>Source</TableHead>
+              <TableHead className="text-right">Est. value</TableHead>
+              <TableHead>Follow-up</TableHead>
+              <TableHead>Status</TableHead>
+              <TableHead className="text-right">Actions</TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {rows.map((l) => (
+              <TableRow key={l.id} data-testid={`lead-row-${l.id}`}>
+                <TableCell>
+                  <div className="font-medium">{l.company}</div>
+                  <div className="text-xs text-muted-foreground">{l.contact_name}{l.phone ? ` · ${l.phone}` : ""}</div>
+                </TableCell>
+                <TableCell className="text-sm text-muted-foreground">{l.segment || "—"}</TableCell>
+                <TableCell className="max-w-64 truncate text-sm text-muted-foreground">{l.requirement || "—"}</TableCell>
+                <TableCell className="text-sm">{l.source || "—"}</TableCell>
+                <TableCell className="text-right font-mono text-sm text-inr tabular">{inr(l.estimated_value)}</TableCell>
+                <TableCell className="font-mono text-xs">{fmtDate(l.follow_up_date)}</TableCell>
+                <TableCell>
+                  <StatusMenu path={`/leads/${l.id}`} status={l.status} options={LEAD_STATUSES} testId={`lead-status-${l.id}`} />
+                </TableCell>
+                <TableCell>
+                  <div className="flex items-center justify-end gap-1">
+                    {l.project_id ? (
+                      <Link to={`/projects/${l.project_id}`} data-testid={`lead-open-project-${l.id}`} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/10">
+                        Project <ExternalLink className="size-3" />
+                      </Link>
+                    ) : (
+                      <DropdownMenu>
+                        <DropdownMenuTrigger render={<Button size="xs" variant="outline" data-testid={`lead-convert-project-${l.id}`} disabled={convert.isPending || l.status === "lost"}><ArrowRightLeft className="size-3" /> Project <ChevronDown className="size-3" /></Button>} />
+                        <DropdownMenuContent align="end">
+                          <DropdownMenuItem data-testid={`lead-convert-trading-${l.id}`} onClick={() => convert.mutate({ id: l.id, business_type: "trading" })}>Trading project</DropdownMenuItem>
+                          <DropdownMenuItem data-testid={`lead-convert-manufacturing-${l.id}`} onClick={() => convert.mutate({ id: l.id, business_type: "manufacturing" })}>Manufacturing project</DropdownMenuItem>
+                        </DropdownMenuContent>
+                      </DropdownMenu>
+                    )}
+                    <Button size="xs" variant="outline" data-testid={`lead-create-quote-${l.id}`} disabled={l.status === "lost"} onClick={() => nav(`/quotes/new?leadId=${encodeURIComponent(l.id)}`)}>
+                      <FileSpreadsheet className="size-3" /> Quote
+                    </Button>
+                    {quotesByLead.get(l.id)?.slice(0, 2).map((quote) => (
+                      <Link key={quote.id} to={`/quotes/${quote.id}`} data-testid={`lead-open-quote-${quote.id}`} className="rounded px-1.5 py-1 text-[11px] text-sky-300 hover:bg-sky-500/10">
+                        {quote.number}
+                      </Link>
+                    ))}
+                    <ReminderDialog compact entityType="lead" entityId={l.id} entityLabel={l.company} defaultTitle={`Follow up with ${l.contact_name}`} triggerTestId={`lead-reminder-${l.id}`} />
+                    <HistorySheet title={l.company} history={l.history} testId={`lead-history-${l.id}`} />
+                    <AttachmentsPanel compact entityType="lead" entityId={l.id} title={l.company} />
+                    <LeadDialog lead={l} trigger={<Button variant="ghost" size="icon-sm" data-testid={`lead-edit-${l.id}`}><Pencil className="size-3.5" /></Button>} />
+                    <DeleteButton path={`/leads/${l.id}`} label="Lead" testId={`lead-delete-${l.id}`} />
+                  </div>
+                </TableCell>
+              </TableRow>
+            ))}
+          </TableBody>
+        </Table>
+        {rows.length === 0 && <EmptyState testId="leads-empty" text={q.isLoading ? "Loading leads…" : q.isError ? "Leads unavailable right now." : "No leads match this view."} />}
+      </Panel>
+    </div>
+  );
+}

@@ -1,0 +1,137 @@
+"""Cookie-backed, revocable CRM sessions and password helpers."""
+
+import hashlib
+import ipaddress
+import os
+import secrets
+from datetime import datetime, timedelta, timezone
+from typing import Any
+from urllib.parse import urlsplit
+
+from fastapi import Depends, HTTPException, Request, status
+from passlib.context import CryptContext
+
+from lib.db import db
+
+SESSION_HOURS = 12
+COOKIE_SECURE = os.environ.get(
+    "COOKIE_SECURE", "true" if os.environ.get("APP_ENV", "development").lower() == "production" else "false"
+).strip().lower() in {"1", "true", "yes"}
+SESSION_COOKIE = "__Host-alltronix_session" if COOKIE_SECURE else "alltronix_session"
+PASSWORDS = CryptContext(schemes=["bcrypt"], deprecated="auto")
+DUMMY_PASSWORD_HASH = PASSWORDS.hash("not-a-real-password")
+
+
+def origin_is_allowed(origin: str, allowed_origins: set[str]) -> bool:
+    normalized = origin.rstrip("/")
+    if normalized in allowed_origins:
+        return True
+    if os.environ.get("APP_ENV", "development").strip().lower() == "production":
+        return False
+    try:
+        parsed = urlsplit(normalized)
+        address = ipaddress.ip_address(parsed.hostname or "")
+        return parsed.scheme == "http" and parsed.port == 5173 and address.version == 4 and address.is_private
+    except ValueError:
+        return False
+
+
+def hash_password(password: str) -> str:
+    if len(password.encode("utf-8")) > 72:
+        raise HTTPException(status_code=422, detail="Password must be at most 72 UTF-8 bytes")
+    return PASSWORDS.hash(password)
+
+
+def verify_password(password: str, password_hash: str | None) -> bool:
+    if len(password.encode("utf-8")) > 72:
+        return False
+    return PASSWORDS.verify(password, password_hash or DUMMY_PASSWORD_HASH)
+
+
+def token_hash(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
+
+
+def new_session_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def session_expiry() -> datetime:
+    return datetime.now(timezone.utc) + timedelta(hours=SESSION_HOURS)
+
+
+def as_public_user(user: dict[str, Any]) -> dict[str, Any]:
+    return {
+        "id": user["id"],
+        "name": user["name"],
+        "email": user["email"],
+        "role": user["role"],
+        "manager_id": user.get("manager_id"),
+        "created_by_id": user.get("created_by_id"),
+        "created_by_name": user.get("created_by_name"),
+        "is_active": user["is_active"],
+        "created_at": user["created_at"],
+        "last_login_at": user.get("last_login_at"),
+    }
+
+
+async def user_for_token(token: str | None) -> dict[str, Any] | None:
+    if not token:
+        return None
+    now = datetime.now(timezone.utc)
+    session = await db.sessions.find_one(
+        {"token_hash": token_hash(token), "expires_at": {"$gt": now}}, {"_id": 0}
+    )
+    if not session:
+        return None
+    user = await db.users.find_one({"id": session["user_id"], "is_active": True}, {"_id": 0})
+    return user
+
+
+async def optional_user(request: Request) -> dict[str, Any] | None:
+    return await user_for_token(request.cookies.get(SESSION_COOKIE))
+
+
+async def current_user(request: Request) -> dict[str, Any]:
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        origin = request.headers.get("origin")
+        allowed_origins = {
+            value.strip().rstrip("/")
+            for value in os.environ.get("CORS_ORIGINS", "").split(",")
+            if value.strip()
+        }
+        if origin and not origin_is_allowed(origin, allowed_origins):
+            raise HTTPException(status_code=403, detail="Request origin is not allowed")
+    user = await optional_user(request)
+    if not user:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Sign in to continue",
+            headers={"WWW-Authenticate": "Cookie"},
+        )
+    return user
+
+
+async def admin_user(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if user.get("role") != "admin":
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Director access required")
+    return user
+
+
+async def director_or_manager(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:
+    if user.get("role") not in {"admin", "manager"}:
+        raise HTTPException(status_code=status.HTTP_403_FORBIDDEN, detail="Director or manager access required")
+    return user
+
+
+def record_owner_id(user: dict[str, Any]) -> str:
+    """Coordinators create records in their manager's private workspace."""
+    return user.get("manager_id") if user.get("role") == "coordinator" else user["id"]
+
+
+def owner_filter(user: dict[str, Any]) -> dict[str, Any]:
+    """Legacy records without owner_id are the Director's records."""
+    if user.get("role") == "admin":
+        return {}
+    owner_id = record_owner_id(user)
+    return {"owner_id": owner_id}

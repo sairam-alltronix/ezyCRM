@@ -1,0 +1,108 @@
+"""Shared Mongo handle — import `client`/`db` from here (server.py, routers, seed.py)."""
+
+import logging
+import os
+from pathlib import Path
+
+from dotenv import load_dotenv
+from motor.motor_asyncio import AsyncIOMotorClient
+from pymongo import ASCENDING, DESCENDING, IndexModel
+
+load_dotenv(Path(__file__).parent.parent / ".env")
+
+mongo_url = os.environ["MONGO_URL"]
+client = AsyncIOMotorClient(mongo_url, serverSelectionTimeoutMS=5000)
+db = client[os.environ["DB_NAME"]]
+
+logger = logging.getLogger(__name__)
+
+# One entry per collection: every field a route filters, sorts, or dedupes on. Applied by ensure_indexes() at startup.
+INDEXES: dict[str, list[IndexModel]] = {
+    "status_checks": [IndexModel([("timestamp", DESCENDING)], name="timestamp_desc")],
+}
+for _coll in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries"):
+    INDEXES[_coll] = [
+        IndexModel([("id", ASCENDING)], name="id", unique=True),
+        IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
+        IndexModel([("created_at", DESCENDING)], name="created_desc"),
+    ]
+    if _coll not in ("leads", "projects"):
+        INDEXES[_coll].append(IndexModel([("project_id", ASCENDING), ("created_at", DESCENDING)], name="project_created"))
+    INDEXES[_coll].append(IndexModel([("customer_id", ASCENDING), ("owner_id", ASCENDING)], name="customer_owner"))
+INDEXES["attachments"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("owner_id", ASCENDING), ("entity_type", ASCENDING), ("entity_id", ASCENDING), ("created_at", DESCENDING)], name="owner_entity_created"),
+]
+INDEXES["brands"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
+    IndexModel([("owner_id", ASCENDING), ("name_key", ASCENDING)], name="brand_name_unique", unique=True),
+]
+INDEXES["customers"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
+    IndexModel([("customer_number", ASCENDING)], name="customer_number_unique", unique=True, sparse=True),
+    IndexModel([("owner_id", ASCENDING), ("company_key", ASCENDING), ("division_key", ASCENDING)], name="customer_company_unique", unique=True),
+    IndexModel([("updated_at", DESCENDING)], name="customer_updated_desc"),
+]
+INDEXES["products"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
+    IndexModel([("owner_id", ASCENDING), ("part_no_key", ASCENDING)], name="part_no_unique", unique=True),
+    IndexModel([("brand_id", ASCENDING), ("model_no", ASCENDING)], name="brand_model"),
+]
+INDEXES["reminders"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
+    IndexModel([("done", ASCENDING), ("due_date", ASCENDING)], name="done_due"),
+    IndexModel([("entity_id", ASCENDING)], name="entity_id"),
+]
+INDEXES["users"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("manager_id", ASCENDING), ("role", ASCENDING)], name="manager_team"),
+    IndexModel([("email", ASCENDING)], name="email_unique", unique=True),
+    IndexModel(
+        [("_initial_admin", ASCENDING)],
+        name="initial_admin_once",
+        unique=True,
+        partialFilterExpression={"_initial_admin": True},
+    ),
+]
+INDEXES["audit_logs"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("owner_id", ASCENDING), ("created_at", DESCENDING)], name="owner_recent"),
+    IndexModel([("actor_id", ASCENDING), ("created_at", DESCENDING)], name="actor_recent"),
+    IndexModel([("entity_type", ASCENDING), ("entity_id", ASCENDING), ("created_at", DESCENDING)], name="entity_history"),
+]
+INDEXES["sessions"] = [
+    IndexModel([("token_hash", ASCENDING)], name="token_hash_unique", unique=True),
+    IndexModel([("expires_at", ASCENDING)], name="session_expiry", expireAfterSeconds=0),
+    IndexModel([("user_id", ASCENDING)], name="user_sessions"),
+]
+INDEXES["google_oauth_states"] = [
+    IndexModel([("state_hash", ASCENDING)], name="state_hash_unique", unique=True),
+    IndexModel([("expires_at", ASCENDING)], name="google_state_expiry", expireAfterSeconds=0),
+]
+INDEXES["google_calendar_connections"] = [
+    IndexModel([("user_id", ASCENDING)], name="google_calendar_user_unique", unique=True),
+]
+INDEXES["login_attempts"] = [
+    IndexModel([("expires_at", ASCENDING)], name="attempt_expiry", expireAfterSeconds=0),
+]
+
+
+async def ensure_indexes() -> None:
+    for collection, models in INDEXES.items():
+        for model in models:  # one at a time so a bad spec skips only itself
+            try:
+                name = model.document["name"]
+                existing = await db[collection].index_information()
+                if name in existing:
+                    old_key = list(existing[name].get("key", []))
+                    new_key = list(model.document["key"].items())
+                    if old_key != new_key:
+                        # Owner-scoped uniqueness replaces the former global catalog/customer index.
+                        await db[collection].drop_index(name)
+                await db[collection].create_indexes([model])
+            except Exception as exc:  # never block boot on an index; the log line names what to fix
+                logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)

@@ -1,0 +1,18 @@
+export const CUSTOMER_SEGMENTS = [
+  "Industry 4.0",
+  "Defense",
+  "Aerospace & Aviation",
+  "Automotive",
+  "Railways & Metro",
+  "EMS",
+  "Semiconductor & Electronics",
+  "EV Charging & E-Mobility",
+  "AMR & AGV",
+  "Robotics & Automation",
+  "Industrial Automation",
+  "Energy & Power",
+  "Telecom & Networking",
+  "Medical Devices",
+  "Smart Infrastructure",
+  "Other",
+].map((segment) => ({ value: segment, label: segment }));

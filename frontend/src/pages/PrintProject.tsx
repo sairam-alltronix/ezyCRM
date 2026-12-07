@@ -1,0 +1,105 @@
+import type { ReactNode } from "react";
+import { useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Printer } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Letterhead } from "@/components/Letterhead";
+import { apiGet } from "@/lib/api";
+import type { ProjectDetail, OperationalSettings } from "@/lib/types";
+import { ENTITY_LABEL, fmtDate, fmtDateTime, inr, statusLabel, usd } from "@/lib/format";
+
+const Section = ({ title, children }: { title: string; children: ReactNode }) => (
+  <section className="border-b border-slate-500 p-4 last:border-0">
+    <h2 className="mb-2 text-[11px] font-bold uppercase tracking-[0.15em] text-slate-600">{title}</h2>
+    {children}
+  </section>
+);
+
+function Grid({ head, rows, testId }: { head: string[]; rows: ReactNode[][]; testId: string }) {
+  if (!rows.length) return <p className="text-slate-500">None recorded.</p>;
+  return (
+    <table className="w-full border-collapse" data-testid={testId}>
+      <thead>
+        <tr>{head.map((h) => <th key={h} className="border border-slate-400 bg-slate-100 px-2 py-1 text-left text-[10px] font-semibold uppercase text-slate-700">{h}</th>)}</tr>
+      </thead>
+      <tbody>
+        {rows.map((r, i) => (
+          <tr key={i}>{r.map((c, k) => <td key={k} className="border border-slate-400 px-2 py-1 align-top">{c}</td>)}</tr>
+        ))}
+      </tbody>
+    </table>
+  );
+}
+
+/** Printable project status report: execution stage, quotes, PI/OA, OEM POs, deliveries, open reminders, timeline. */
+export default function PrintProject() {
+  const { id = "" } = useParams();
+  const settings = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
+  const q = useQuery({ queryKey: ["project", id], queryFn: () => apiGet<ProjectDetail>(`/projects/${id}`) });
+  const s = settings.isError ? undefined : settings.data;
+  const d = q.isError ? undefined : q.data;
+  const p = d?.project;
+
+  return (
+    <div className="min-h-screen bg-slate-200 py-8 text-slate-900 print:bg-white print:py-0">
+      <div className="no-print mx-auto mb-4 flex max-w-[840px] items-center justify-between px-2">
+        <span className="text-sm text-slate-600">Project report · print or save as PDF</span>
+        <Button data-testid="print-button" onClick={() => window.print()} disabled={!p}>
+          <Printer className="size-4" /> Print / Save PDF
+        </Button>
+      </div>
+      <div className="print-sheet mx-auto max-w-[840px] bg-white p-8 text-[11.5px] shadow-xl" data-testid="print-sheet">
+        {!p || !d ? (
+          <div className="py-24 text-center text-sm text-slate-500">{q.isLoading ? "Loading report…" : "Project not found or unavailable."}</div>
+        ) : (
+          <div className="border border-slate-500">
+            <Letterhead s={s} title="Project Report" right={
+              <div className="mt-2 text-[11px] text-slate-600">
+                <div className="font-mono" data-testid="print-project-number">{p.number}</div>
+                <div>Printed {fmtDate(new Date().toISOString().slice(0, 10))}</div>
+              </div>
+            } />
+            <Section title="Project">
+              <div className="grid grid-cols-2 gap-x-8 gap-y-1">
+                <div><span className="text-slate-500">Customer: </span><strong data-testid="print-project-customer">{p.customer_company}</strong></div>
+                <div><span className="text-slate-500">Status: </span><strong data-testid="print-project-status">{statusLabel(p.status)}</strong></div>
+                <div><span className="text-slate-500">Project: </span>{p.name}</div>
+                <div><span className="text-slate-500">Next step: </span>{p.current_stage}</div>
+                <div><span className="text-slate-500">Contact: </span>{[p.contact_name, p.contact_phone, p.contact_email].filter(Boolean).join(" · ") || "—"}</div>
+                <div><span className="text-slate-500">GSTIN: </span><span className="font-mono">{p.customer_gstin || "—"}</span></div>
+              </div>
+            </Section>
+            <Section title="Execution status">
+              <Grid testId="print-project-steps" head={["Stage", "Status", "Detail"]}
+                rows={p.steps.map((st) => [st.label, st.state === "done" ? "Done" : st.state === "active" ? "In progress" : "Pending", st.detail])} />
+            </Section>
+            <Section title="Quotations (INR)">
+              <Grid testId="print-project-quotes" head={["Quote", "Subject", "Status", "Value excl. GST", "Total incl. GST"]}
+                rows={d.quotes.map((x) => [`${x.number} R${x.revision}`, x.subject, statusLabel(x.status), inr(x.totals.subtotal), inr(x.totals.total)])} />
+            </Section>
+            <Section title="Customer PI & order acknowledgement">
+              <Grid testId="print-project-pis" head={["PI no. / date", "Customer PO", "OA no. / date", "Amount", "Received", "Status"]}
+                rows={d.pis.map((x) => [`${x.number} · ${fmtDate(x.pi_date)}`, x.customer_po_number || "—", x.oa_number ? `${x.oa_number} · ${fmtDate(x.oa_date)}` : "—", inr(x.amount), inr(x.amount_received), statusLabel(x.status)])} />
+            </Section>
+            <Section title="Purchase orders to OEM (USD)">
+              <Grid testId="print-project-pos" head={["PO no. / date", "OEM", "Value", "Terms", "Material ETA", "Status"]}
+                rows={d.pos.map((x) => [`${x.number} · ${fmtDate(x.po_date)}`, x.oem_name, usd(x.amount), [x.payment_terms, x.freight_terms].filter(Boolean).join(" · ") || "—", fmtDate(x.expected_date), statusLabel(x.status)])} />
+            </Section>
+            <Section title="Despatch / LR details">
+              <Grid testId="print-project-deliveries" head={["Delivery", "Material", "Transporter / LR no.", "LR date", "Invoice", "ETA / delivered", "Status"]}
+                rows={d.deliveries.map((x) => [x.number, x.description, [x.carrier, x.tracking_number].filter(Boolean).join(" · ") || "—", fmtDate(x.dispatch_date), x.invoice_number || "—", x.delivered_date ? fmtDate(x.delivered_date) : fmtDate(x.expected_date), statusLabel(x.status)])} />
+            </Section>
+            <Section title="Open reminders">
+              <Grid testId="print-project-reminders" head={["Due", "Action", "Linked to"]}
+                rows={d.reminders.filter((r) => !r.done).map((r) => [fmtDate(r.due_date), r.title, `${ENTITY_LABEL[r.entity_type]} · ${r.entity_label}`])} />
+            </Section>
+            <Section title="Project timeline">
+              <Grid testId="print-project-timeline" head={["When", "Status", "Note"]}
+                rows={[...p.history].reverse().map((h) => [fmtDateTime(h.at), statusLabel(h.status), h.note || "—"])} />
+            </Section>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

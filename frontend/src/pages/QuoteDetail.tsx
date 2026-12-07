@@ -1,0 +1,193 @@
+import { useEffect, useState } from "react";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, ChevronDown, FileInput, GitBranch, Printer, Save } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { apiGet, apiPost, apiPut } from "@/lib/api";
+import type { AuditLogEntry, Quote, QuoteInput, QuoteRevise } from "@/lib/types";
+import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, landedFactor, repriceItems, useCrmMutation } from "@/lib/format";
+import { EmptyState, Field, Panel } from "@/components/Field";
+import { LineItemsEditor } from "@/components/LineItemsEditor";
+import { AuditTimeline, HistoryTimeline } from "@/components/Execution";
+import { StatusMenu } from "@/components/StatusBadge";
+import { ReminderDialog } from "@/components/ReminderDialog";
+import { DeleteButton } from "@/components/DeleteButton";
+import { UpdateBox } from "@/components/UpdateBox";
+import { PIDialog, useSettings } from "@/components/forms";
+import { MarginWarning, PricingFields } from "@/components/QuotePricing";
+import { cn } from "@/lib/utils";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
+import { useAuth } from "@/lib/auth";
+import { AttachmentsPanel } from "@/components/AttachmentsPanel";
+
+function QuoteEditor({ quote }: { quote: Quote }) {
+  const nav = useNavigate();
+  const { user } = useAuth();
+  const audit = useQuery({
+    queryKey: ["audit-logs", "quotes", quote.id],
+    queryFn: () => apiGet<AuditLogEntry[]>(`/audit-logs?entity_type=quotes&entity_id=${encodeURIComponent(quote.id)}&limit=100`),
+    enabled: user.role === "admin" || user.role === "manager",
+  });
+  const [f, setF] = useState<QuoteInput>({
+    project_id: quote.project_id, lead_id: quote.lead_id, customer: quote.customer,
+    subject: quote.subject, valid_until: quote.valid_until, follow_up_date: quote.follow_up_date, terms: quote.terms,
+    usd_rate: quote.usd_rate,
+    freight_percent: quote.freight_percent ?? 0,
+    duty_percent: quote.duty_percent ?? 0,
+    clearing_percent: quote.clearing_percent ?? 0,
+    items: quote.items.map((i) => ({ ...i })),
+  });
+  const [note, setNote] = useState("");
+  // A follow-up update can move the date server-side; keep the editor field in step.
+  useEffect(() => {
+    setF((cur) => ({ ...cur, follow_up_date: quote.follow_up_date }));
+  }, [quote.follow_up_date]);
+  const [openRev, setOpenRev] = useState<number | null>(null);
+  const save = useCrmMutation((b: QuoteInput) => apiPut<Quote>(`/quotes/${quote.id}`, b), { success: "Quote saved" });
+  const convertToProject = useCrmMutation((business_type: "trading" | "manufacturing") => apiPost<Quote>(`/quotes/${quote.id}/convert-to-project`, { business_type }), { success: "Quote converted to project" });
+  const settings = useSettings();
+  const minMargin = settings.data?.min_margin_percent ?? 0;
+  const revise = useCrmMutation((b: QuoteRevise) => apiPost<Quote>(`/quotes/${quote.id}/revise`, b), {
+    success: `Saved as Rev ${quote.revision + 1}`,
+    onSuccess: () => setNote(""),
+  });
+
+  return (
+    <>
+      <div className="mb-6 flex flex-wrap items-start justify-between gap-4 animate-rise">
+        <div>
+          <div className="flex items-center gap-2">
+            <span className="font-mono text-xs text-sky-400" data-testid="quote-number">{quote.number}</span>
+            <span className="rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] text-sky-300" data-testid="quote-revision">Rev {quote.revision}</span>
+            <StatusMenu path={`/quotes/${quote.id}`} status={quote.status} options={QUOTE_STATUSES} testId="quote-detail-status" />
+            {quote.lost_reason && <span className="text-xs text-red-300" data-testid="quote-lost-reason">Lost: {quote.lost_reason}</span>}
+          </div>
+          <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]">{quote.customer_company}</h1>
+          {quote.customer?.segment && <p className="mt-1 text-xs text-muted-foreground">Segment: {quote.customer.segment}</p>}
+          <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {quote.project_id
+              ? <Link to={`/projects/${quote.project_id}`} className="text-sm text-muted-foreground hover:text-sky-300" data-testid="quote-project-link">{quote.project_name}</Link>
+              : <span className="text-sm text-muted-foreground" data-testid="quote-no-project">Opportunity: {quote.project_name || "Standalone quote"}</span>}
+            {quote.lead_id && <Link to={`/leads?search=${encodeURIComponent(quote.lead_id)}`} className="text-xs text-sky-300 hover:underline" data-testid="quote-source-lead-link">View source lead</Link>}
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="mr-3 text-right">
+            <div className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">Current total</div>
+            <div className="font-mono text-xl text-inr" data-testid="quote-total">{inr(quote.totals.total)}</div>
+          </div>
+          <ReminderDialog entityType="quote" entityId={quote.id} entityLabel={`${quote.number} · ${quote.customer_company}`} defaultTitle={`Follow up on ${quote.number}`} triggerTestId="quote-reminder-button" />
+          <Link to={`/print/quote/${quote.id}`} target="_blank" data-testid="quote-print-button" className={buttonVariants({ variant: "default", size: "sm" })}>
+            <Printer className="size-3.5" /> Print quotation
+          </Link>
+          {quote.project_id
+            ? <PIDialog fromQuote={quote} trigger={<Button variant="secondary" size="sm" data-testid="quote-record-pi-button"><FileInput className="size-3.5" /> Record PI / OA</Button>} />
+            : <DropdownMenu>
+              <DropdownMenuTrigger render={<Button variant="secondary" size="sm" data-testid="quote-convert-project-button" disabled={convertToProject.isPending}><FileInput className="size-3.5" /> Convert to project <ChevronDown className="size-3" /></Button>} />
+              <DropdownMenuContent align="end">
+                <DropdownMenuItem data-testid="quote-convert-trading" onClick={() => convertToProject.mutate("trading")}>Trading project</DropdownMenuItem>
+                <DropdownMenuItem data-testid="quote-convert-manufacturing" onClick={() => convertToProject.mutate("manufacturing")}>Manufacturing project</DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>}
+          <DeleteButton path={`/quotes/${quote.id}`} label="Quote" testId="quote-delete-button" onDeleted={() => nav("/quotes")} />
+        </div>
+      </div>
+
+      <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-12">
+        <Panel className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 p-5 xl:col-span-12" testId="quote-editor">
+          <div className="grid gap-3 sm:grid-cols-3">
+            <Field label="Subject"><Input data-testid="quote-edit-subject" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} /></Field>
+            <Field label="Valid until"><Input data-testid="quote-edit-valid" type="date" value={f.valid_until ?? ""} onChange={(e) => setF({ ...f, valid_until: e.target.value || null })} /></Field>
+            <Field label="Follow-up date"><Input data-testid="quote-edit-followup" type="date" value={f.follow_up_date ?? ""} onChange={(e) => setF({ ...f, follow_up_date: e.target.value || null })} /></Field>
+          </div>
+          <PricingFields testId="quote-edit-pricing" value={f} onChange={(patch) => {
+            const n = { ...f, ...patch };
+            setF({ ...n, items: repriceItems(n.items, n.usd_rate, landedFactor(n)) });
+          }} />
+          <MarginWarning items={f.items} min={minMargin} testId="quote-edit-margin-warning" />
+          <LineItemsEditor testId="quote-edit-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} landedFactor={landedFactor(f)} minMargin={minMargin} items={f.items} onChange={(items) => setF({ ...f, items })} />
+          <Field label="Terms"><Textarea data-testid="quote-edit-terms" value={f.terms} onChange={(e) => setF({ ...f, terms: e.target.value })} /></Field>
+          <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4">
+            <Button variant="outline" data-testid="quote-save-button" disabled={save.isPending} onClick={() => save.mutate(f)}>
+              <Save className="size-4" /> Save changes to Rev {quote.revision}
+            </Button>
+            <div className="flex flex-wrap items-end gap-2">
+              <Field label="Revision note" className="w-72">
+                <Input data-testid="quote-revision-note" placeholder="e.g. 5% discount on drives" value={note} onChange={(e) => setNote(e.target.value)} />
+              </Field>
+              <Button data-testid="quote-revise-button" disabled={revise.isPending} onClick={() => revise.mutate({ items: f.items, note, valid_until: f.valid_until, usd_rate: f.usd_rate, freight_percent: f.freight_percent, duty_percent: f.duty_percent, clearing_percent: f.clearing_percent })}>
+                <GitBranch className="size-4" /> Save as Rev {quote.revision + 1}
+              </Button>
+            </div>
+          </div>
+        </Panel>
+
+        <div className="grid content-start gap-6 md:grid-cols-3 xl:col-span-12">
+          <Panel testId="quote-revisions">
+            <div className="border-b border-border px-5 py-3 text-sm font-semibold">Revision history</div>
+            <div className="flex items-center justify-between border-b border-border/60 bg-sky-500/5 px-5 py-3 text-sm">
+              <span><span className="font-mono text-sky-300">Rev {quote.revision}</span> <span className="text-xs text-muted-foreground">current · {fmtDateTime(quote.updated_at)}</span></span>
+              <span className="font-mono text-inr">{inr(quote.totals.total)}</span>
+            </div>
+            {[...quote.revisions].reverse().map((r) => (
+              <div key={r.revision} className="border-b border-border/60 last:border-0">
+                <button type="button" data-testid={`quote-rev-${r.revision}`} onClick={() => setOpenRev(openRev === r.revision ? null : r.revision)}
+                  className="flex w-full items-center justify-between px-5 py-3 text-left text-sm transition-colors duration-150 hover:bg-white/[0.02]">
+                  <span className="flex items-center gap-2">
+                    <ChevronDown className={cn("size-3.5 transition-transform duration-150", openRev === r.revision && "rotate-180")} />
+                    <span className="font-mono">Rev {r.revision}</span>
+                    <span className="text-xs text-muted-foreground">{fmtDate(r.created_at.slice(0, 10))}{r.usd_rate ? ` · $1 = ₹${r.usd_rate}` : ""}</span>
+                  </span>
+                  <span className="font-mono text-muted-foreground">{inr(r.totals.total)}</span>
+                </button>
+                {openRev === r.revision && (
+                  <ul className="px-5 pb-3 text-xs text-muted-foreground" data-testid={`quote-rev-${r.revision}-items`}>
+                    {r.items.map((i, k) => (
+                      <li key={k} className="flex justify-between gap-2 py-0.5">
+                        <span className="truncate">{i.qty} × {i.product}</span>
+                        <span className="font-mono">{inr(i.unit_price)}</span>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
+            ))}
+            {quote.revisions.length === 0 && <EmptyState text="No earlier revisions." />}
+          </Panel>
+          <UpdateBox withFollowUp path={`/quotes/${quote.id}`} title="Post a quote follow-up update" testId="quote-update"
+            placeholder="e.g. Called Arjun, comparing with competitor, decision by Friday" />
+          <Panel className="px-5 py-4" testId="quote-history">
+            <div className="mb-3 text-sm font-semibold">Quote tracking</div>
+            <HistoryTimeline history={quote.history} testId="quote-timeline" />
+            {(user.role === "admin" || user.role === "manager") && <>
+              <div className="my-4 border-t border-border" />
+              <div className="mb-3 text-sm font-semibold">Who changed this quote</div>
+              {audit.isError ? <p className="text-xs text-muted-foreground">Change history could not be loaded.</p> : <AuditTimeline entries={audit.data ?? []} testId="quote-audit-timeline" />}
+            </>}
+          </Panel>
+          <AttachmentsPanel entityType="quote" entityId={quote.id} title={`${quote.number} · Rev ${quote.revision}`} />
+        </div>
+      </div>
+    </>
+  );
+}
+
+export default function QuoteDetail() {
+  const { id = "" } = useParams();
+  const q = useQuery({ queryKey: ["quote", id], queryFn: () => apiGet<Quote>(`/quotes/${id}`) });
+  const quote = q.isError ? undefined : q.data;
+  return (
+    <div>
+      <Link to="/quotes" className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="quote-back-link">
+        <ArrowLeft className="size-3" /> Quotes
+      </Link>
+      {quote ? (
+        <QuoteEditor key={`${quote.id}-${quote.revision}-${quote.updated_at}`} quote={quote} />
+      ) : (
+        <Panel><EmptyState text={q.isLoading ? "Loading quote…" : "Quote not found or unavailable."} /></Panel>
+      )}
+    </div>
+  );
+}

@@ -1,0 +1,136 @@
+import { useMemo, useState } from "react";
+import { Pencil, Plus, Search } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { EmptyState, Field, PageHeader, Panel } from "@/components/Field";
+import { DeleteButton } from "@/components/DeleteButton";
+import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { money, useCrmMutation } from "@/lib/format";
+import type { Brand, Product, ProductInput } from "@/lib/types";
+
+const blankProduct = (brand_id = ""): ProductInput => ({
+  brand_id, model_no: "", part_no: "", description: "", cost_currency: "INR", cost_price: 0, bom_components: [],
+});
+
+export default function ProductMaster() {
+  const [tab, setTab] = useState("products");
+  const [search, setSearch] = useState("");
+  const [productOpen, setProductOpen] = useState(false);
+  const [editingProduct, setEditingProduct] = useState<Product | null>(null);
+  const [productForm, setProductForm] = useState<ProductInput>(blankProduct());
+  const [brandOpen, setBrandOpen] = useState(false);
+  const [editingBrand, setEditingBrand] = useState<Brand | null>(null);
+  const [brandName, setBrandName] = useState("");
+  const brandsQuery = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands") });
+  const productsQuery = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
+  const brands = brandsQuery.data ?? [];
+  const products = productsQuery.data ?? [];
+  const saveProduct = useCrmMutation(({ id, body }: { id?: string; body: ProductInput }) =>
+    id ? apiPut<Product>(`/products/${id}`, body) : apiPost<Product>("/products", body), {
+    success: editingProduct ? "Product updated" : "Product added to master",
+    onSuccess: () => setProductOpen(false),
+  });
+  const saveBrand = useCrmMutation(({ id, name }: { id?: string; name: string }) =>
+    id ? apiPut<Brand>(`/brands/${id}`, { name }) : apiPost<Brand>("/brands", { name }), {
+    success: editingBrand ? "Brand updated" : "Brand added",
+    onSuccess: () => setBrandOpen(false),
+  });
+  const rows = useMemo(() => {
+    const term = search.trim().toLowerCase();
+    return products.filter((p) => !term || `${p.brand_name} ${p.model_no} ${p.part_no} ${p.description}`.toLowerCase().includes(term));
+  }, [products, search]);
+
+  const newProduct = () => {
+    setEditingProduct(null);
+    setProductForm(blankProduct(brands[0]?.id ?? ""));
+    setProductOpen(true);
+  };
+  const editProduct = (product: Product) => {
+    setEditingProduct(product);
+    setProductForm({ brand_id: product.brand_id, model_no: product.model_no, part_no: product.part_no, description: product.description, cost_currency: product.cost_currency, cost_price: product.cost_price, bom_components: product.bom_components ?? [] });
+    setProductOpen(true);
+  };
+  const newBrand = () => {
+    setEditingBrand(null);
+    setBrandName("");
+    setBrandOpen(true);
+  };
+  const editBrand = (brand: Brand) => {
+    setEditingBrand(brand);
+    setBrandName(brand.name);
+    setBrandOpen(true);
+  };
+
+  return (
+    <div>
+      <PageHeader eyebrow="Catalog" title="Product Master" subtitle="Maintain brands and products once, then select them by part number while quoting. Catalog prices can be stored in INR or USD." actions={tab === "products" ? <Button onClick={newProduct} disabled={!brands.length} data-testid="new-product-button"><Plus className="size-4" /> Add product</Button> : <Button onClick={newBrand} data-testid="new-brand-button"><Plus className="size-4" /> Add brand</Button>} />
+      <Tabs value={tab} onValueChange={setTab}>
+        <TabsList>
+          <TabsTrigger value="products" data-testid="product-master-products-tab">Products <span className="ml-1 font-mono text-xs">{products.length}</span></TabsTrigger>
+          <TabsTrigger value="brands" data-testid="product-master-brands-tab">Brands <span className="ml-1 font-mono text-xs">{brands.length}</span></TabsTrigger>
+        </TabsList>
+        <TabsContent value="products" className="mt-4">
+          <Panel>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+              <p className="text-sm text-muted-foreground">Part numbers are unique and are used to find catalog items in quotes.</p>
+              <div className="relative w-full sm:w-72"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input className="pl-9" data-testid="product-search-input" placeholder="Search products..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[900px] text-left text-sm">
+                <thead className="border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground"><tr>
+                  <th className="px-4 py-3">Brand</th><th className="px-4 py-3">Model No</th><th className="px-4 py-3">Part No</th><th className="px-4 py-3">Description</th><th className="px-4 py-3 text-right">Catalog price</th><th className="w-24 px-4 py-3" />
+                </tr></thead>
+                <tbody className="divide-y divide-border">
+                  {rows.map((product) => <tr key={product.id} data-testid={`product-row-${product.id}`}>
+                    <td className="px-4 py-3 font-medium">{product.brand_name}</td><td className="px-4 py-3 font-mono text-xs">{product.model_no}</td><td className="px-4 py-3 font-mono text-xs">{product.part_no}</td><td className="max-w-md px-4 py-3">{product.description}</td><td className="px-4 py-3 text-right font-mono">{money(product.cost_price, product.cost_currency)} <span className="text-muted-foreground">/ unit</span></td>
+                    <td className="px-4 py-3"><div className="flex justify-end"><Button variant="ghost" size="icon-sm" title="Edit product" data-testid={`edit-product-${product.id}`} onClick={() => editProduct(product)}><Pencil className="size-3.5" /></Button><DeleteButton path={`/products/${product.id}`} label="Product" testId={`delete-product-${product.id}`} /></div></td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>
+            {rows.length === 0 && <EmptyState text={productsQuery.isLoading ? "Loading products..." : productsQuery.isError ? "Product catalog is unavailable." : search ? "No matching products." : "No products yet. Add products here or save them from a quote line."} testId="products-empty" />}
+          </Panel>
+        </TabsContent>
+        <TabsContent value="brands" className="mt-4">
+          <Panel>
+            <div className="border-b border-border px-4 py-3 text-sm text-muted-foreground">Brands used by products in the catalog.</div>
+            <div className="divide-y divide-border">
+              {brands.map((brand) => <div key={brand.id} className="flex items-center justify-between gap-3 px-5 py-4" data-testid={`brand-row-${brand.id}`}>
+                <span className="font-medium">{brand.name}</span>
+                <div className="flex items-center gap-1"><Button variant="ghost" size="icon-sm" title="Edit brand" data-testid={`edit-brand-${brand.id}`} onClick={() => editBrand(brand)}><Pencil className="size-3.5" /></Button><DeleteButton path={`/brands/${brand.id}`} label="Brand" testId={`delete-brand-${brand.id}`} /></div>
+              </div>)}
+            </div>
+            {brands.length === 0 && <EmptyState text={brandsQuery.isLoading ? "Loading brands..." : "No brands yet. Add a brand before adding catalog products."} testId="brands-empty" />}
+          </Panel>
+        </TabsContent>
+      </Tabs>
+
+      <Dialog open={productOpen} onOpenChange={setProductOpen}>
+        <DialogContent className="sm:max-w-2xl">
+          <DialogHeader><DialogTitle>{editingProduct ? "Edit product" : "Add product to master"}</DialogTitle><DialogDescription>Prices are stored as catalog cost per unit and can be in either currency.</DialogDescription></DialogHeader>
+          <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); saveProduct.mutate({ id: editingProduct?.id, body: productForm }); }}>
+            <Field label="Brand *"><Select value={productForm.brand_id} items={brands.map((brand) => ({ value: brand.id, label: brand.name }))} onValueChange={(brand_id) => setProductForm({ ...productForm, brand_id })}><SelectTrigger className="w-full" data-testid="product-brand-select"><SelectValue placeholder="Select brand" /></SelectTrigger><SelectContent>{brands.map((brand) => <SelectItem key={brand.id} value={brand.id}>{brand.name}</SelectItem>)}</SelectContent></Select></Field>
+            <div className="grid gap-3 sm:grid-cols-2"><Field label="Model No *"><Input required value={productForm.model_no} onChange={(e) => setProductForm({ ...productForm, model_no: e.target.value })} data-testid="product-model-input" /></Field><Field label="Part No *"><Input required value={productForm.part_no} onChange={(e) => setProductForm({ ...productForm, part_no: e.target.value })} data-testid="product-part-input" /></Field></div>
+            <Field label="Description *"><Input required value={productForm.description} onChange={(e) => setProductForm({ ...productForm, description: e.target.value })} data-testid="product-description-input" /></Field>
+            <div className="grid gap-3 sm:grid-cols-[1fr_180px]"><Field label="Catalog price per unit"><Input required type="number" min={0} step="0.01" value={productForm.cost_price} onChange={(e) => setProductForm({ ...productForm, cost_price: Number(e.target.value || 0) })} data-testid="product-price-input" /></Field><Field label="Currency"><Select value={productForm.cost_currency} items={[{ value: "INR", label: "INR (₹)" }, { value: "USD", label: "USD ($)" }]} onValueChange={(value) => setProductForm({ ...productForm, cost_currency: value as ProductInput["cost_currency"] })}><SelectTrigger className="w-full" data-testid="product-currency-select"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="INR">INR (₹)</SelectItem><SelectItem value="USD">USD ($)</SelectItem></SelectContent></Select></Field></div>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setProductOpen(false)}>Cancel</Button><Button type="submit" disabled={saveProduct.isPending || !brands.length} data-testid="save-product-button">{editingProduct ? "Save product" : "Add product"}</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={brandOpen} onOpenChange={setBrandOpen}>
+        <DialogContent className="sm:max-w-md">
+          <DialogHeader><DialogTitle>{editingBrand ? "Edit brand" : "Add brand"}</DialogTitle><DialogDescription>Brand names are shared across catalog products.</DialogDescription></DialogHeader>
+          <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); saveBrand.mutate({ id: editingBrand?.id, name: brandName }); }}>
+            <Field label="Brand name *"><Input required autoFocus maxLength={100} value={brandName} onChange={(e) => setBrandName(e.target.value)} data-testid="brand-name-input" /></Field>
+            <DialogFooter><Button type="button" variant="outline" onClick={() => setBrandOpen(false)}>Cancel</Button><Button type="submit" disabled={saveBrand.isPending} data-testid="save-brand-button">{editingBrand ? "Save brand" : "Add brand"}</Button></DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}

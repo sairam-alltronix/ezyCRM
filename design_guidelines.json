@@ -1,0 +1,199 @@
+{
+  "project_name": "ApexFlow B2B CRM & Operations Hub",
+  "app_type": "dashboard",
+  "theme_strategy": {
+    "default_mode": "dark",
+    "support_toggle": true,
+    "theme_rationale": "High-density B2B operations and CRM command centers require high visual comfort for long working sessions, crisp data demarcation, and high-contrast status cues (INR quotes, USD OEM POs, delivery stages)."
+  },
+  "colors": {
+    "surfaces": [
+      {
+        "name": "page",
+        "kind": "solid",
+        "bg": "#0B0F17",
+        "on_bg": "#F1F5F9",
+        "on_bg_muted": "#94A3B8",
+        "roles": {
+          "link": "#38BDF8",
+          "error": "#F87171",
+          "success": "#34D399",
+          "warning": "#FBBF24"
+        }
+      },
+      {
+        "name": "panel",
+        "kind": "solid",
+        "bg": "#111827",
+        "on_bg": "#F8FAFC",
+        "on_bg_muted": "#94A3B8",
+        "roles": {
+          "link": "#60A5FA",
+          "error": "#F87171",
+          "success": "#34D399",
+          "warning": "#FBBF24"
+        }
+      },
+      {
+        "name": "card_subtle",
+        "kind": "solid",
+        "bg": "#1E293B",
+        "on_bg": "#FFFFFF",
+        "on_bg_muted": "#CBD5E1",
+        "roles": {
+          "link": "#93C5FD",
+          "error": "#FCA5A5",
+          "success": "#6EE7B7",
+          "warning": "#FDE047"
+        }
+      },
+      {
+        "name": "inverse",
+        "kind": "solid",
+        "bg": "#F8FAFC",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569",
+        "roles": {
+          "link": "#0284C7",
+          "error": "#DC2626",
+          "success": "#059669",
+          "warning": "#D97706"
+        }
+      },
+      {
+        "name": "print_document",
+        "kind": "solid",
+        "bg": "#FFFFFF",
+        "on_bg": "#0F172A",
+        "on_bg_muted": "#475569",
+        "roles": {
+          "link": "#0284C7",
+          "error": "#B91C1C",
+          "success": "#047857",
+          "warning": "#B45309"
+        }
+      },
+      {
+        "name": "status_badge_new",
+        "kind": "solid",
+        "bg": "#1E293B",
+        "on_bg": "#93C5FD",
+        "on_bg_muted": "#60A5FA"
+      },
+      {
+        "name": "status_badge_won",
+        "kind": "solid",
+        "bg": "#064E3B",
+        "on_bg": "#A7F3D0",
+        "on_bg_muted": "#6EE7B7"
+      },
+      {
+        "name": "status_badge_warning",
+        "kind": "solid",
+        "bg": "#78350F",
+        "on_bg": "#FDE68A",
+        "on_bg_muted": "#FCD34D"
+      },
+      {
+        "name": "status_badge_lost",
+        "kind": "solid",
+        "bg": "#7F1D1D",
+        "on_bg": "#FECACA",
+        "on_bg_muted": "#FCA5A5"
+      }
+    ],
+    "accent": "#0284C7",
+    "on_accent": "#FFFFFF",
+    "secondary_accent": "#10B981",
+    "on_secondary_accent": "#FFFFFF",
+    "border_subtle": "#1F2937",
+    "border_focus": "#38BDF8"
+  },
+  "typography": {
+    "font_family_heading": "Manrope Variable, sans-serif",
+    "font_family_body": "IBM Plex Sans, sans-serif",
+    "font_family_mono": "IBM Plex Mono, monospace",
+    "scale_px": {
+      "display": 48,
+      "h1": 36,
+      "h2": 28,
+      "h3": 20,
+      "body": 16,
+      "caption": 14
+    },
+    "letter_spacing": {
+      "display": "-0.03em",
+      "h1": "-0.025em",
+      "h2": "-0.02em",
+      "h3": "-0.01em",
+      "body": "0em",
+      "caption": "0.01em",
+      "overline": "0.15em"
+    }
+  },
+  "entry_surfaces": {
+    "/": "B2B CRM executive cockpit — live pipeline metrics ribbon top, active projects & execution timeline center, overdue reminder radar right",
+    "/leads": "Dense lead ledger with quick conversion drawer, multi-filter status tabs (New/Contacted/Qualified/Lost/Converted), and direct Quote generator",
+    "/projects": "Visual operational pipeline board tracking stage-gates: Lead → Quote (Rev) → Customer PI (INR) → OEM PO (USD) → Dispatch & Delivery",
+    "/quotes": "Quotation workspace with multi-line item matrix (Product, Qty, Rate, GST %), revision tracking history, INR gross summary, and 1-click PI conversion",
+    "/proforma-invoices": "Customer PI registry with payment milestone tracking, printable INR document modal, and automated delivery order creation",
+    "/purchase-orders": "OEM PO procurement hub with foreign currency handler (USD), OEM vendor selection, material arrival ETA, and printable PO slip",
+    "/deliveries": "Logistics & dispatch command with tracking number, carrier status (Pending/Dispatched/In Transit/Delivered), and signed delivery note log",
+    "/reminders": "Unified action radar with overdue flags, linked entity jump-links, instant mark-as-done, and daily email digest triggers",
+    "/settings": "Company branding master (Logo, GSTIN, Bank details, Terms for PI/PO) and notification alert config"
+  },
+  "visual_enhancers": {
+    "grid_borders": "1px solid rgba(255, 255, 255, 0.08) for sharp tactical modularity without unnecessary elevation cards",
+    "execution_stepper": "Horizontal connected milestone track displaying exact step completion: Lead (Qualified) -> Quote (Rev 2 Won) -> Customer PI (Issued) -> OEM PO (Dispatched) -> Delivered",
+    "currency_distinction": "INR denoted with vibrant amber/gold accents for local receivables; USD denoted with emerald/teal tags for international OEM payables",
+    "print_styling": "@media print { body { background: white !important; color: black !important; } .no-print { display: none !important; } .print-sheet { border: 1px solid #000; padding: 24px; box-shadow: none !important; } }"
+  },
+  "layouts": {
+    "dashboard_mode": "High Density Grid (MODE B) with 12-column grid, persistent left tactical sidebar (collapsed or expanded), sticky utility header with global search & quick reminder creator",
+    "sidebar_navigation": [
+      { "name": "Overview", "path": "/", "icon": "LayoutDashboard", "badge": "Live" },
+      { "name": "Leads", "path": "/leads", "icon": "UserCheck", "badge": "New" },
+      { "name": "Projects Pipeline", "path": "/projects", "icon": "GitMerge", "badge": null },
+      { "name": "Quotes (INR)", "path": "/quotes", "icon": "FileSpreadsheet", "badge": "Revisions" },
+      { "name": "Customer PI", "path": "/proforma-invoices", "icon": "Receipt", "badge": null },
+      { "name": "OEM PO (USD)", "path": "/purchase-orders", "icon": "ShoppingBag", "badge": "OEM" },
+      { "name": "Deliveries", "path": "/deliveries", "icon": "Truck", "badge": "Transit" },
+      { "name": "Reminders", "path": "/reminders", "icon": "BellRing", "badge": "Alerts" },
+      { "name": "Settings", "path": "/settings", "icon": "Settings2", "badge": null }
+    ]
+  },
+  "motion": {
+    "strategy": "Micro-interactions only. Zero distracting motion on data tables. Quick modal scale (0.98 to 1.0) and drawer sliding transitions (0.18s cubic-bezier(0.16, 1, 0.3, 1))",
+    "reduced_motion": "All transitions disabled when prefers-reduced-motion is detected"
+  },
+  "accessibility": {
+    "contrast_compliance": "WCAG AA and APCA compliant across all dark mode and print mode surfaces",
+    "interactive_elements": "All buttons, row triggers, inputs, and tab triggers must have explicit visible focus rings (ring-2 ring-sky-400 ring-offset-2 ring-offset-slate-900) and data-testid attributes",
+    "keyboard_navigation": "Full arrow key and tab sequence support for data table rows and modal workflows"
+  },
+  "image_urls": [],
+  "instructions_to_main_agent": [
+    "1. App is single-user internal B2B CRM & Operations pipeline with no login screen requirement.",
+    "2. Crucial Pipeline Flow: Lead (Create/Contacted/Qualified) -> Convert to Project -> Create Quotes (Line items with Product, Qty, Unit Price in INR, GST %, Subtotal, Revisions v1/v2/v3) -> Generate Customer PI (Proforma Invoice in INR) with printable document -> Generate OEM PO (Purchase Order to OEM in USD) with printable document -> Track Delivery (Pending, Dispatched, In Transit, Delivered) -> Universal Reminders for every entity with due dates, completed toggle, and email notification trigger.",
+    "3. Seed rich initial demo data in backend/seed.py: 6+ Leads, 4 Projects with active execution stages, 5 Quotes with line items and revisions, 3 Customer PIs, 3 OEM POs with OEM specs, 4 Delivery tracking items, and 8 Reminders (some overdue, some today, some upcoming).",
+    "4. Printable documents: Provide clean, formatted printable views for both Customer PI (with bank details, GSTIN, client billing) and OEM PO (with shipping address, OEM part numbers, Incoterms, USD pricing).",
+    "5. Every button, input, tab, filter, and modal trigger MUST include kebab-case data-testid attributes (e.g., data-testid='create-quote-button', data-testid='lead-status-select', data-testid='convert-to-pi-button').",
+    "6. Use Lucide icons consistently. Use shadcn/ui components (@base-ui/react) without radical breaking changes.",
+    "7. Font imports in frontend/src/index.css: '@import \"@fontsource-variable/manrope\";' and '@import \"@fontsource/ibm-plex-sans\";' and '@import \"@fontsource/ibm-plex-mono\";'."
+  ],
+  "UNIVERSAL GUIDELINES FOR MAIN AGENT": {
+    "prohibitions": [
+      "NO generic centered layouts or blurry gradient overload",
+      "NO transparent backgrounds on dropdowns, modals, or popovers",
+      "NO universal transition: all",
+      "NO AI emoji icons (🤖🧠💡); use Lucide React icons exclusively",
+      "DO NOT use placeholder URLs"
+    ],
+    "mandates": [
+      "High density operational layout with generous internal container padding (p-6, p-8)",
+      "Strict data-testid coverage for all testing automation",
+      "Clear visual indicators for INR vs USD currency conversions and totals",
+      "Robust state handling for empty, loading, error, and partial data states"
+    ]
+  }
+}

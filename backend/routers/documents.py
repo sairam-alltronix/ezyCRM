@@ -1,0 +1,120 @@
+"""Customer PI / OA (INR) and OEM Purchase Orders (USD). These documents are made in the ERP;
+the CRM only records their key details and tracks status."""
+
+from fastapi import APIRouter
+
+from lib.crud import audit_created, audit_updated, delete_or_404, get_or_404, list_docs, project_or_400, set_status, stamp_owner, scoped_query
+from lib.db import db
+from models.crm import (
+    PI_STATUSES, PO_STATUSES, QUOTE_STATUSES, HistoryEvent, PIInput, POInput, ProformaInvoice, PurchaseOrder,
+    StatusUpdate,
+)
+
+router = APIRouter(tags=["documents"])
+
+
+async def _mark_quote_won(quote_id: str | None, pi_number: str) -> None:
+    if not quote_id:
+        return
+    q = await db.quotes.find_one(scoped_query({"id": quote_id}), {"_id": 0, "status": 1})
+    if q and q["status"] != "won":
+        await set_status("quotes", quote_id, "won", f"PI {pi_number} recorded", QUOTE_STATUSES)
+
+
+# ---------- PI / OA ----------
+@router.get("/proforma-invoices", response_model=list[ProformaInvoice])
+async def list_pis():
+    return [ProformaInvoice(**d) for d in await list_docs("proforma_invoices")]
+
+
+@router.post("/proforma-invoices", response_model=ProformaInvoice)
+async def create_pi(body: PIInput):
+    project = await project_or_400(body.project_id)
+    note = f"PI {body.number} recorded" + (f", OA {body.oa_number}" if body.oa_number else "")
+    pi = ProformaInvoice(
+        **{**body.model_dump(), "customer_id": project.get("customer_id")},
+        customer_company=project["customer_company"],
+        project_name=project["name"],
+        history=[HistoryEvent(status="sent", note=note)],
+    )
+    stored = stamp_owner(pi.model_dump())
+    await db.proforma_invoices.insert_one(stored)
+    await audit_created("proforma_invoices", stored)
+    await _mark_quote_won(body.quote_id, body.number)
+    return pi
+
+
+@router.get("/proforma-invoices/{id}", response_model=ProformaInvoice)
+async def get_pi(id: str):
+    return ProformaInvoice(**await get_or_404("proforma_invoices", id, "PI"))
+
+
+@router.put("/proforma-invoices/{id}", response_model=ProformaInvoice)
+async def update_pi(id: str, body: PIInput):
+    before = await get_or_404("proforma_invoices", id, "PI")
+    project = await project_or_400(body.project_id)
+    await db.proforma_invoices.update_one({"id": id}, {"$set": {
+        **body.model_dump(), "customer_id": project.get("customer_id"), "customer_company": project["customer_company"], "project_name": project["name"],
+    }})
+    await _mark_quote_won(body.quote_id, body.number)
+    updated = await get_or_404("proforma_invoices", id)
+    await audit_updated("proforma_invoices", before, updated)
+    return ProformaInvoice(**updated)
+
+
+@router.patch("/proforma-invoices/{id}/status", response_model=ProformaInvoice)
+async def update_pi_status(id: str, body: StatusUpdate):
+    return ProformaInvoice(**await set_status("proforma_invoices", id, body.status, body.note, PI_STATUSES))
+
+
+@router.delete("/proforma-invoices/{id}")
+async def delete_pi(id: str):
+    return await delete_or_404("proforma_invoices", id)
+
+
+# ---------- OEM PO ----------
+@router.get("/purchase-orders", response_model=list[PurchaseOrder])
+async def list_pos():
+    return [PurchaseOrder(**d) for d in await list_docs("purchase_orders")]
+
+
+@router.post("/purchase-orders", response_model=PurchaseOrder)
+async def create_po(body: POInput):
+    project = await project_or_400(body.project_id)
+    po = PurchaseOrder(
+        **{**body.model_dump(), "customer_id": project.get("customer_id")},
+        customer_company=project["customer_company"],
+        project_name=project["name"],
+        history=[HistoryEvent(status="sent", note=f"PO {body.number} sent to {body.oem_name}")],
+    )
+    stored = stamp_owner(po.model_dump())
+    await db.purchase_orders.insert_one(stored)
+    await audit_created("purchase_orders", stored)
+    return po
+
+
+@router.get("/purchase-orders/{id}", response_model=PurchaseOrder)
+async def get_po(id: str):
+    return PurchaseOrder(**await get_or_404("purchase_orders", id, "PO"))
+
+
+@router.put("/purchase-orders/{id}", response_model=PurchaseOrder)
+async def update_po(id: str, body: POInput):
+    before = await get_or_404("purchase_orders", id, "PO")
+    project = await project_or_400(body.project_id)
+    await db.purchase_orders.update_one({"id": id}, {"$set": {
+        **body.model_dump(), "customer_id": project.get("customer_id"), "customer_company": project["customer_company"], "project_name": project["name"],
+    }})
+    updated = await get_or_404("purchase_orders", id)
+    await audit_updated("purchase_orders", before, updated)
+    return PurchaseOrder(**updated)
+
+
+@router.patch("/purchase-orders/{id}/status", response_model=PurchaseOrder)
+async def update_po_status(id: str, body: StatusUpdate):
+    return PurchaseOrder(**await set_status("purchase_orders", id, body.status, body.note, PO_STATUSES))
+
+
+@router.delete("/purchase-orders/{id}")
+async def delete_po(id: str):
+    return await delete_or_404("purchase_orders", id)

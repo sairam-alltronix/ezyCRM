@@ -1,0 +1,214 @@
+import type { ReactNode } from "react";
+import { UpdateBox } from "@/components/UpdateBox";
+import { Link, useNavigate, useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, Pencil, Plus, Printer } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
+import { apiGet, apiPatch } from "@/lib/api";
+import type { AuditLogEntry, ProjectDetail as Detail, ProjectProgressUpdate } from "@/lib/types";
+import {
+  DELIVERY_STATUSES, ENTITY_LABEL, PI_STATUSES, PO_STATUSES, PROJECT_STATUSES, QUOTE_STATUSES, fmtDate, inr, usd, useCrmMutation,
+} from "@/lib/format";
+import { EmptyState, Panel } from "@/components/Field";
+import { AuditTimeline, ExecutionStepper, HistoryTimeline } from "@/components/Execution";
+import { StatusMenu } from "@/components/StatusBadge";
+import { DeliveryDialog, PIDialog, PODialog, ProjectDialog } from "@/components/forms";
+import { ReminderDialog } from "@/components/ReminderDialog";
+import { DeleteButton } from "@/components/DeleteButton";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { cn } from "@/lib/utils";
+import { useAuth } from "@/lib/auth";
+import { AttachmentsPanel } from "@/components/AttachmentsPanel";
+
+function Section({ title, action, children, testId }: { title: string; action: ReactNode; children: ReactNode; testId: string }) {
+  return (
+    <Panel testId={testId}>
+      <div className="flex items-center justify-between border-b border-border px-5 py-3">
+        <h2 className="text-sm font-semibold">{title}</h2>
+        {action}
+      </div>
+      {children}
+    </Panel>
+  );
+}
+
+const Row = ({ children, testId }: { children: ReactNode; testId: string }) => (
+  <div data-testid={testId} className="flex flex-wrap items-center gap-x-4 gap-y-1 border-b border-border/60 px-5 py-3 text-sm last:border-0">
+    {children}
+  </div>
+);
+
+export default function ProjectDetail() {
+  const { id = "" } = useParams();
+  const nav = useNavigate();
+  const { user } = useAuth();
+  const q = useQuery({ queryKey: ["project", id], queryFn: () => apiGet<Detail>(`/projects/${id}`) });
+  const audit = useQuery({
+    queryKey: ["audit-logs", "projects", id],
+    queryFn: () => apiGet<AuditLogEntry[]>(`/audit-logs?entity_type=projects&entity_id=${encodeURIComponent(id)}&limit=100`),
+    enabled: Boolean(id) && (user.role === "admin" || user.role === "manager"),
+  });
+  const toggle = useCrmMutation((rid: string) => apiPatch(`/reminders/${rid}/toggle`));
+  const progress = useCrmMutation((body: ProjectProgressUpdate) => apiPatch(`/projects/${id}/progress`, body));
+  const d = q.isError ? undefined : q.data;
+  const p = d?.project;
+
+  return (
+    <div>
+      <Link to="/projects" className="no-print mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="project-back-link">
+        <ArrowLeft className="size-3" /> Projects
+      </Link>
+      {!p && (
+        <Panel>
+          <EmptyState text={q.isLoading ? "Loading project…" : "Project not found or unavailable."} testId="project-detail-empty" />
+        </Panel>
+      )}
+      {p && d && (
+        <>
+          <div className="mb-6 flex flex-wrap items-start justify-between gap-4 animate-rise">
+            <div>
+              <div className="flex items-center gap-2">
+                <span className="font-mono text-xs text-sky-400" data-testid="project-number">{p.number}</span>
+                <StatusMenu path={`/projects/${p.id}`} status={p.status} options={PROJECT_STATUSES} testId="project-status" />
+              </div>
+              <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]" data-testid="project-customer">{p.customer_company}</h1>
+              <p className="text-sm text-muted-foreground" data-testid="project-name">{p.name}</p>
+              <p className="mt-1 text-xs text-muted-foreground">
+                {[p.contact_name, p.contact_email, p.contact_phone].filter(Boolean).join(" · ") || "No contact details"}
+                {p.customer_gstin && <span className="ml-2 font-mono">GSTIN {p.customer_gstin}</span>}
+              </p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <Link to={`/print/project/${p.id}`} target="_blank" data-testid="project-print-report-button" className={buttonVariants({ variant: "default", size: "sm" })}>
+                <Printer className="size-3.5" /> Print report
+              </Link>
+              <ReminderDialog entityType="project" entityId={p.id} entityLabel={`${p.number} · ${p.name}`} triggerLabel="Reminder" triggerTestId="project-reminder-button" />
+              <ProjectDialog project={p} trigger={<Button variant="outline" size="sm" data-testid="project-edit-button"><Pencil className="size-3.5" /> Edit</Button>} />
+              <DeleteButton path={`/projects/${p.id}`} label="Project" testId="project-delete-button" onDeleted={() => nav("/projects")} />
+            </div>
+          </div>
+
+          <Panel className="mb-6 px-6 py-6" testId="project-execution">
+            <div className="mb-4 flex items-center justify-between">
+              <div className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">{p.business_type === "manufacturing" ? "Manufacturing execution" : "Trading execution"}</div>
+              <div className="text-xs">Next step: <span className="text-sky-300" data-testid="project-current-stage">{p.current_stage}</span></div>
+            </div>
+            <ExecutionStepper steps={p.steps} testId="project-stepper" />
+          </Panel>
+
+          {p.business_type === "manufacturing" && <Panel className="mb-6 p-5" testId="manufacturing-progress-panel">
+            <div className="mb-4"><h2 className="text-sm font-semibold">Manufacturing progress</h2><p className="mt-1 text-xs text-muted-foreground">Update the manufacturing stage. Changes are added to the project timeline.</p></div>
+            <div className="grid max-w-md gap-1.5"><label className="text-xs font-medium text-muted-foreground">Manufacturing</label><Select value={p.manufacturing_status} onValueChange={(value) => progress.mutate({ manufacturing_status: value as ProjectProgressUpdate["manufacturing_status"], note: "Updated from project progress" })}><SelectTrigger data-testid="manufacturing-status-select"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="not_started">Not started</SelectItem><SelectItem value="in_progress">In progress</SelectItem><SelectItem value="completed">Completed</SelectItem></SelectContent></Select></div>
+          </Panel>}
+
+          <div className="grid gap-6 xl:grid-cols-12">
+            <div className="grid gap-6 xl:col-span-8">
+              <Section
+                testId="project-quotes"
+                title={`1 · Quotes to customer (INR) · ${d.quotes.length}`}
+                action={<Button size="xs" variant="outline" data-testid="project-new-quote-button" onClick={() => nav(`/quotes/new?projectId=${encodeURIComponent(p.id)}`)}><Plus className="size-3" /> Quote</Button>}
+              >
+                {d.quotes.map((x) => (
+                  <Row key={x.id} testId={`project-quote-${x.id}`}>
+                    <Link to={`/quotes/${x.id}`} className="font-mono text-xs text-sky-300 hover:underline">{x.number} · Rev {x.revision}</Link>
+                    <span className="flex-1 truncate text-muted-foreground">{x.subject}</span>
+                    <span className="font-mono text-inr tabular">{inr(x.totals.total)}</span>
+                    <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`project-quote-status-${x.id}`} />
+                    <AttachmentsPanel compact entityType="quote" entityId={x.id} title={x.number} />
+                    <Link to={`/print/quote/${x.id}`} target="_blank" title="Print quotation" className="text-muted-foreground hover:text-foreground" data-testid={`project-quote-print-${x.id}`}><Printer className="size-3.5" /></Link>
+                  </Row>
+                ))}
+                {d.quotes.length === 0 && <EmptyState text="No quote yet." />}
+              </Section>
+
+              <Section
+                testId="project-pis"
+                title={`2 · Customer PI & OA (INR) · ${d.pis.length}`}
+                action={<PIDialog projectId={p.id} trigger={<Button size="xs" variant="outline" data-testid="project-new-pi-button"><Plus className="size-3" /> Record PI / OA</Button>} />}
+              >
+                {d.pis.map((x) => (
+                  <Row key={x.id} testId={`project-pi-${x.id}`}>
+                    <span className="font-mono text-xs">{x.number}</span>
+                    <span className="flex-1 text-xs text-muted-foreground">
+                      {fmtDate(x.pi_date)}{x.oa_number && ` · OA ${x.oa_number}`}{x.customer_po_number && ` · Cust PO ${x.customer_po_number}`} · received {inr(x.amount_received)}
+                    </span>
+                    <span className="font-mono text-inr tabular">{inr(x.amount)}</span>
+                    <StatusMenu path={`/proforma-invoices/${x.id}`} status={x.status} options={PI_STATUSES} testId={`project-pi-status-${x.id}`} />
+                    <AttachmentsPanel compact entityType="pi" entityId={x.id} title={x.number} />
+                  </Row>
+                ))}
+                {d.pis.length === 0 && <EmptyState text="No PI / OA recorded yet." />}
+              </Section>
+
+              <Section
+                testId="project-pos"
+                title={`3 · Purchase orders to OEM (USD) · ${d.pos.length}`}
+                action={<PODialog projectId={p.id} trigger={<Button size="xs" variant="outline" data-testid="project-new-po-button"><Plus className="size-3" /> Record PO</Button>} />}
+              >
+                {d.pos.map((x) => (
+                  <Row key={x.id} testId={`project-po-${x.id}`}>
+                    <span className="font-mono text-xs">PO {x.number}</span>
+                    <span className="flex-1 text-xs text-muted-foreground">{x.oem_name} · {fmtDate(x.po_date)} · ETA {fmtDate(x.expected_date)}</span>
+                    <span className="font-mono text-usd tabular">{usd(x.amount)}</span>
+                    <StatusMenu path={`/purchase-orders/${x.id}`} status={x.status} options={PO_STATUSES} testId={`project-po-status-${x.id}`} />
+                    <AttachmentsPanel compact entityType="po" entityId={x.id} title={`PO ${x.number}`} />
+                  </Row>
+                ))}
+                {d.pos.length === 0 && <EmptyState text="No OEM PO recorded yet." />}
+              </Section>
+
+              <Section
+                testId="project-deliveries"
+                title={`4 · Despatch / LR · ${d.deliveries.length}`}
+                action={<DeliveryDialog projectId={p.id} trigger={<Button size="xs" variant="outline" data-testid="project-new-delivery-button"><Plus className="size-3" /> Record despatch</Button>} />}
+              >
+                {d.deliveries.map((x) => (
+                  <Row key={x.id} testId={`project-delivery-${x.id}`}>
+                    <span className="font-mono text-xs">{x.number}</span>
+                    <span className="flex-1 truncate text-xs text-muted-foreground">{x.tracking_number ? `LR ${x.tracking_number}` : "LR pending"} · {x.carrier || "transporter TBD"}{x.invoice_number && ` · Inv ${x.invoice_number}`}{x.sent_to_customer_at ? " · emailed ✓" : ""}</span>
+                    <span className="font-mono text-xs">ETA {fmtDate(x.expected_date)}</span>
+                    <StatusMenu path={`/deliveries/${x.id}`} status={x.status} options={DELIVERY_STATUSES} testId={`project-delivery-status-${x.id}`} />
+                    <AttachmentsPanel compact entityType="delivery" entityId={x.id} title={x.number} />
+                  </Row>
+                ))}
+                {d.deliveries.length === 0 && <EmptyState text="Nothing dispatched yet." />}
+              </Section>
+            </div>
+
+            <div className="grid content-start gap-6 xl:col-span-4">
+              <UpdateBox path={`/projects/${p.id}`} title="Post a progress update" testId="project-update"
+                placeholder="What's going on? e.g. Customer approved drawings, material expected next week" />
+              <Panel testId="project-reminders">
+                <div className="border-b border-border px-5 py-3 text-sm font-semibold">Reminders</div>
+                <ul>
+                  {d.reminders.map((r) => (
+                    <li key={r.id} className="flex items-start gap-3 border-b border-border/60 px-5 py-3 last:border-0">
+                      <Checkbox checked={r.done} onCheckedChange={() => toggle.mutate(r.id)} data-testid={`project-reminder-toggle-${r.id}`} className="mt-0.5" />
+                      <div className="min-w-0 flex-1">
+                        <div className={cn("text-sm", r.done && "text-muted-foreground line-through")}>{r.title}</div>
+                        <div className="text-[11px] text-muted-foreground">{ENTITY_LABEL[r.entity_type]} · {r.entity_label}</div>
+                      </div>
+                      <span className={cn("font-mono text-[11px]", r.bucket === "overdue" ? "text-red-300" : r.bucket === "today" ? "text-amber-300" : "text-muted-foreground")}>{fmtDate(r.due_date)}</span>
+                    </li>
+                  ))}
+                  {d.reminders.length === 0 && <EmptyState text="No reminders for this project." />}
+                </ul>
+              </Panel>
+              <Panel className="px-5 py-4" testId="project-history">
+                <div className="mb-3 text-sm font-semibold">Project timeline & updates</div>
+                <HistoryTimeline history={p.history} testId="project-timeline" />
+                {(user.role === "admin" || user.role === "manager") && <>
+                  <div className="my-4 border-t border-border" />
+                  <div className="mb-3 text-sm font-semibold">Who changed this project</div>
+                  {audit.isError ? <p className="text-xs text-muted-foreground">Change history could not be loaded.</p> : <AuditTimeline entries={audit.data ?? []} testId="project-audit-timeline" />}
+                </>}
+              </Panel>
+              <AttachmentsPanel entityType="project" entityId={p.id} title={`${p.number} · Project`} />
+            </div>
+          </div>
+        </>
+      )}
+    </div>
+  );
+}
