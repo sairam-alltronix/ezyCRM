@@ -70,7 +70,13 @@ export default function NewQuote() {
       subject: "", valid_until: dateAfterDays(5), follow_up_date: null, terms: settings.data?.quote_terms ?? "",
       usd_rate: settings.data?.default_usd_rate ?? 0, freight_percent: settings.data?.default_freight_percent ?? 0,
       duty_percent: settings.data?.default_duty_percent ?? 0, clearing_percent: settings.data?.default_clearing_percent ?? 0,
-      items: [emptyItem(18, margin)],
+      items: project?.items?.length
+        ? repriceItems(project.items, settings.data?.default_usd_rate ?? 0, landedFactor({
+          freight_percent: settings.data?.default_freight_percent ?? 0,
+          duty_percent: settings.data?.default_duty_percent ?? 0,
+          clearing_percent: settings.data?.default_clearing_percent ?? 0,
+        }))
+        : [emptyItem(18, margin)],
     });
     initialized.current = initKey;
   }, [initKey, leadId, leads.data, leads.isLoading, projects.data, projects.isLoading, requestedProjectId, settings.data, settings.isLoading]);
@@ -103,7 +109,7 @@ export default function NewQuote() {
           <div><h2 className="font-semibold">Quote details</h2><p className="mt-1 text-xs text-muted-foreground">Validity defaults to five days and can be changed.</p></div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <Field label="Existing project (optional)" className="xl:col-span-2">
-              <ProjectSelect testId="quote-project-select" value={f.project_id ?? ""} onChange={(value, project) => setF({ ...f, project_id: value || null, customer_id: project ? project.customer_id ?? null : value ? null : f.customer_id, customer: project ? projectCustomer(project) : f.customer })} />
+              <ProjectSelect testId="quote-project-select" value={f.project_id ?? ""} onChange={(value, project) => setF({ ...f, project_id: value || null, customer_id: project ? project.customer_id ?? null : value ? null : f.customer_id, customer: project ? projectCustomer(project) : f.customer, items: project?.items?.length ? repriceItems(project.items, f.usd_rate, landedFactor(f)) : f.items })} />
             </Field>
             <Field label="Subject" className="xl:col-span-2"><Input data-testid="quote-subject-input" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} /></Field>
             <Field label="Valid until"><Input data-testid="quote-valid-input" type="date" value={f.valid_until ?? ""} onChange={(e) => setF({ ...f, valid_until: e.target.value || null })} /></Field>
@@ -176,9 +182,9 @@ export default function NewQuote() {
           <Textarea data-testid="quote-terms-input" rows={5} value={f.terms} onChange={(e) => setF({ ...f, terms: e.target.value })} />
         </Panel>
 
-        <div className="sticky bottom-0 z-10 flex w-full min-w-0 flex-wrap items-center justify-between gap-3 border-t border-border bg-background/95 py-3 backdrop-blur">
-          <Button type="button" variant="outline" onClick={back}><ArrowLeft className="size-4" /> Back</Button>
-          <Button type="submit" disabled={create.isPending} data-testid="quote-form-submit-button"><FileSpreadsheet className="size-4" /> {create.isPending ? "Creating quote…" : "Create quote"}</Button>
+        <div className="sticky bottom-[4.25rem] z-10 flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-background/95 py-3 backdrop-blur md:bottom-0">
+          <Button type="button" variant="outline" className="flex-1 sm:flex-none" onClick={back}><ArrowLeft className="size-4" /> Back</Button>
+          <Button type="submit" className="flex-1 sm:flex-none" disabled={create.isPending} data-testid="quote-form-submit-button"><FileSpreadsheet className="size-4" /> {create.isPending ? "Creating quote…" : "Create quote"}</Button>
         </div>
       </form>
     </div>

@@ -70,6 +70,7 @@ def as_public_user(user: dict[str, Any]) -> dict[str, Any]:
         "created_by_id": user.get("created_by_id"),
         "created_by_name": user.get("created_by_name"),
         "is_active": user["is_active"],
+        "must_set_password": bool(user.get("must_set_password", False)),
         "created_at": user["created_at"],
         "last_login_at": user.get("last_login_at"),
     }
@@ -94,14 +95,7 @@ async def optional_user(request: Request) -> dict[str, Any] | None:
 
 async def current_user(request: Request) -> dict[str, Any]:
     if request.method not in {"GET", "HEAD", "OPTIONS"}:
-        origin = request.headers.get("origin")
-        allowed_origins = {
-            value.strip().rstrip("/")
-            for value in os.environ.get("CORS_ORIGINS", "").split(",")
-            if value.strip()
-        }
-        if origin and not origin_is_allowed(origin, allowed_origins):
-            raise HTTPException(status_code=403, detail="Request origin is not allowed")
+        ensure_request_origin(request)
     user = await optional_user(request)
     if not user:
         raise HTTPException(
@@ -110,6 +104,17 @@ async def current_user(request: Request) -> dict[str, Any]:
             headers={"WWW-Authenticate": "Cookie"},
         )
     return user
+
+
+def ensure_request_origin(request: Request) -> None:
+    origin = request.headers.get("origin")
+    allowed_origins = {
+        value.strip().rstrip("/")
+        for value in os.environ.get("CORS_ORIGINS", "").split(",")
+        if value.strip()
+    }
+    if origin and not origin_is_allowed(origin, allowed_origins):
+        raise HTTPException(status_code=403, detail="Request origin is not allowed")
 
 
 async def admin_user(user: dict[str, Any] = Depends(current_user)) -> dict[str, Any]:

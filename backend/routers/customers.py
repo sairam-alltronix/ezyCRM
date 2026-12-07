@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 from fastapi import APIRouter, HTTPException
 from pymongo.errors import DuplicateKeyError
 
-from lib.crud import audit_created, audit_updated, migrate_customer_links, next_number, record_audit, scoped_query, stamp_owner
+from lib.crud import audit_created, audit_updated, backfill_creator_names, migrate_customer_links, next_number, record_audit, scoped_query, stamp_creator, stamp_owner
 from lib.db import db
 from models.customers import Customer, CustomerInput, CustomerResult
 
@@ -23,6 +23,7 @@ def _division_key(division: str) -> str:
 @router.get("/customers", response_model=list[Customer])
 async def list_customers():
     docs = await db.customers.find(scoped_query(), {"_id": 0}).sort("company", 1).to_list(10000)
+    await backfill_creator_names("customers", docs)
     # Assign stable human-readable IDs to customer records created before this field existed.
     for doc in docs:
         if not doc.get("customer_number"):
@@ -42,7 +43,7 @@ async def create_customer(body: CustomerInput):
     now = datetime.now(timezone.utc)
     customer = Customer(**body.model_dump(), customer_number=await next_number("CUST"), created_at=now, updated_at=now)
     try:
-        stored = stamp_owner({**customer.model_dump(), "company_key": _company_key(customer.company), "division_key": _division_key(customer.division_department)})
+        stored = stamp_owner(stamp_creator({**customer.model_dump(), "company_key": _company_key(customer.company), "division_key": _division_key(customer.division_department)}))
         await db.customers.insert_one(stored)
         await migrate_customer_links()
         await audit_created("customers", stored)
@@ -57,7 +58,11 @@ async def update_customer(customer_id: str, body: CustomerInput):
     if not current:
         raise HTTPException(status_code=404, detail="Customer not found")
     customer_number = current.get("customer_number") or await next_number("CUST")
-    customer = Customer(**body.model_dump(), customer_number=customer_number, id=customer_id, created_at=current["created_at"], updated_at=datetime.now(timezone.utc))
+    customer = Customer(
+        **body.model_dump(), customer_number=customer_number, id=customer_id,
+        created_by_id=current.get("created_by_id"), created_by_name=current.get("created_by_name"),
+        created_at=current["created_at"], updated_at=datetime.now(timezone.utc),
+    )
     try:
         stored = {**customer.model_dump(), "company_key": _company_key(customer.company), "division_key": _division_key(customer.division_department)}
         await db.customers.update_one(

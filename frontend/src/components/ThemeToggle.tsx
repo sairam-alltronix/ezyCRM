@@ -11,6 +11,7 @@ export function ThemeToggle() {
       type="button"
       variant="ghost"
       size="sm"
+      className="h-9 w-9 px-0 sm:h-7 sm:w-auto sm:px-2.5"
       onClick={toggleTheme}
       aria-pressed={theme === "light"}
       aria-label={`Switch to ${nextTheme} theme`}

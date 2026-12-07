@@ -53,6 +53,8 @@ export interface CustomerInput {
 export interface Customer extends CustomerInput {
   id: string;
   customer_number: string;
+  created_by_id?: string | null;
+  created_by_name?: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -97,6 +99,7 @@ export interface UserPublic {
   created_by_id?: string | null;
   created_by_name?: string | null;
   is_active: boolean;
+  must_set_password?: boolean;
   created_at: string;
   last_login_at: string | null;
 }
@@ -126,9 +129,15 @@ export interface Attachment {
 export interface UserCreate {
   name: string;
   email: string;
-  password: string;
   role: UserRole;
   manager_id?: string;
+}
+
+export interface SignupRequest {
+  id: string;
+  name: string;
+  email: string;
+  created_at: string;
 }
 
 export interface UserUpdate {
@@ -183,6 +192,8 @@ export interface LeadInput {
 
 export interface Lead extends LeadInput {
   id: string;
+  created_by_id?: string | null;
+  created_by_name?: string | null;
   status: string;
   project_id: string | null;
   created_at: string;
@@ -191,6 +202,7 @@ export interface Lead extends LeadInput {
 
 export interface ProjectInput {
   business_type: "trading" | "manufacturing";
+  items: LineItem[];
   customer_id?: string | null;
   name: string;
   customer_company: string;

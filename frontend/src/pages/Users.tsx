@@ -7,7 +7,7 @@ import { Input } from "@/components/ui/input";
 import { EmptyState, Field, PageHeader, Panel } from "@/components/Field";
 import { ApiError, apiDelete, apiGet, apiPatch, apiPost } from "@/lib/api";
 import { useAuth } from "@/lib/auth";
-import type { AuditLogEntry, UserCreate, UserPublic, UserRole, UserUpdate } from "@/lib/types";
+import type { AuditLogEntry, SignupRequest, UserCreate, UserPublic, UserRole, UserUpdate } from "@/lib/types";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 
 function message(error: unknown): string {
@@ -48,6 +48,11 @@ function UserRow({ user, currentUserId, isDirector, managers, managerOptions, cr
     onSuccess: () => { toast.success("Password reset; their other sessions were signed out"); setPassword(""); setResetOpen(false); },
     onError: (error) => toast.error(message(error)),
   });
+  const invite = useMutation({
+    mutationFn: () => apiPost(`/auth/users/${user.id}/invite`, {}),
+    onSuccess: () => toast.success(`Password setup email sent to ${user.email}`),
+    onError: (error) => toast.error(message(error)),
+  });
   const remove = useMutation({
     mutationFn: () => apiDelete(`/auth/users/${user.id}`),
     onSuccess: () => { toast.success("User deleted"); void refresh(); },
@@ -70,16 +75,16 @@ function UserRow({ user, currentUserId, isDirector, managers, managerOptions, cr
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" disabled={update.isPending || (name === user.name && email === user.email && role === user.role && managerId === (user.manager_id ?? "")) || (role === "coordinator" && !managerId)}
           onClick={() => update.mutate({ id: user.id, body: { name, email, ...(isDirector ? { role, manager_id: role === "coordinator" ? managerId : null } : {}) } })} aria-label={`Save ${user.email}`}><Save className="size-3.5" />Save</Button>
-        <Button size="sm" variant={user.is_active ? "secondary" : "outline"} disabled={update.isPending}
+        {user.must_set_password ? <><span className="rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-600">Invite pending</span><Button size="sm" variant="outline" disabled={invite.isPending} onClick={() => invite.mutate()}>Resend setup email</Button></> : <Button size="sm" variant={user.is_active ? "secondary" : "outline"} disabled={update.isPending}
           onClick={() => update.mutate({ id: user.id, body: { is_active: !user.is_active } })}>
           {user.is_active ? "Active" : "Disabled"}
-        </Button>
-        <Button size="sm" variant="ghost" onClick={() => setResetOpen(!resetOpen)} aria-label={`Reset password for ${user.email}`}><RefreshCw className="size-3.5" /></Button>
+        </Button>}
+        {!user.must_set_password && <Button size="sm" variant="ghost" onClick={() => setResetOpen(!resetOpen)} aria-label={`Reset password for ${user.email}`}><RefreshCw className="size-3.5" /></Button>}
         <Button size="sm" variant="ghost" className="text-destructive" disabled={remove.isPending || user.id === currentUserId}
           onClick={() => { if (window.confirm(`Delete ${user.email}?`)) remove.mutate(); }} aria-label={`Delete ${user.email}`}><Trash2 className="size-3.5" /></Button>
       </div>
       <p className="text-xs text-muted-foreground lg:col-span-5">Added by: <span className="text-foreground">{user.created_by_name || creatorName || "Unknown (created before creator tracking)"}</span>{user.role === "coordinator" && <> · Assigned to: <span className="text-foreground">{managers.find((manager) => manager.id === (role === "coordinator" ? managerId : user.manager_id))?.name ?? "Manager not assigned"}</span></>}</p>
-      {resetOpen && <form className="flex flex-wrap items-end gap-2 lg:col-span-5" onSubmit={(event) => { event.preventDefault(); reset.mutate(); }}>
+      {resetOpen && !user.must_set_password && <form className="flex flex-wrap items-end gap-2 lg:col-span-5" onSubmit={(event) => { event.preventDefault(); reset.mutate(); }}>
         <Field label={`New password for ${user.email}`}><Input type="password" required minLength={12} maxLength={72} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
         <Button type="submit" size="sm" disabled={reset.isPending}>Set password</Button>
       </form>}
@@ -92,19 +97,38 @@ export default function Users() {
   const isDirector = currentUser.role === "admin";
   const newRole: UserRole = isDirector ? "manager" : "coordinator";
   const queryClient = useQueryClient();
-  const [form, setForm] = useState<UserCreate>({ name: "", email: "", password: "", role: newRole, manager_id: "" });
+  const [form, setForm] = useState<UserCreate>({ name: "", email: "", role: newRole, manager_id: "" });
   const users = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users") });
   const audit = useQuery({ queryKey: ["audit-logs"], queryFn: () => apiGet<AuditLogEntry[]>("/audit-logs?limit=200") });
+  const signupRequests = useQuery({ queryKey: ["signup-requests"], queryFn: () => apiGet<SignupRequest[]>("/auth/signup-requests"), enabled: isDirector });
   const managers = (users.data ?? []).filter((account) => account.role === "manager");
   const managerOptions = managers.filter((manager) => manager.is_active);
+  const [approvalRoles, setApprovalRoles] = useState<Record<string, "manager" | "coordinator" | "staff">>({});
+  const [approvalManagers, setApprovalManagers] = useState<Record<string, string>>({});
   const creatorByUserId = new Map((audit.data ?? []).filter((entry) => entry.entity_type === "users" && entry.action === "created").map((entry) => [entry.entity_id, entry.actor_name]));
   const create = useMutation({
     mutationFn: (body: UserCreate) => apiPost<UserPublic>("/auth/users", body),
     onSuccess: () => {
-      toast.success("User created");
-      setForm({ name: "", email: "", password: "", role: newRole, manager_id: "" });
+      toast.success("User created; password setup email sent");
+      setForm({ name: "", email: "", role: newRole, manager_id: "" });
       void queryClient.invalidateQueries({ queryKey: ["users"] });
     },
+    onError: (error) => toast.error(message(error)),
+  });
+  const approveSignup = useMutation({
+    mutationFn: ({ requestId, role, manager_id }: { requestId: string; role: "manager" | "coordinator" | "staff"; manager_id?: string }) =>
+      apiPost<UserPublic>(`/auth/signup-requests/${requestId}/approve`, { role, manager_id: manager_id || null }),
+    onSuccess: (_user, variables) => {
+      toast.success("Request approved; password setup email sent");
+      setApprovalRoles((current) => { const next = { ...current }; delete next[variables.requestId]; return next; });
+      void queryClient.invalidateQueries({ queryKey: ["signup-requests"] });
+      void queryClient.invalidateQueries({ queryKey: ["users"] });
+    },
+    onError: (error) => toast.error(message(error)),
+  });
+  const rejectSignup = useMutation({
+    mutationFn: (requestId: string) => apiPost(`/auth/signup-requests/${requestId}/reject`, {}),
+    onSuccess: () => { toast.success("Sign-up request rejected"); void queryClient.invalidateQueries({ queryKey: ["signup-requests"] }); },
     onError: (error) => toast.error(message(error)),
   });
 
@@ -121,7 +145,6 @@ export default function Users() {
         <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-5" onSubmit={submit}>
           <Field label="Name"><Input required maxLength={100} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
           <Field label="Email"><Input required type="email" autoComplete="off" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></Field>
-          <Field label="Temporary password"><Input required type="password" minLength={12} maxLength={72} autoComplete="new-password" value={form.password} onChange={(event) => setForm({ ...form, password: event.target.value })} /></Field>
           <Field label="Role">{isDirector ? <Select value={form.role} onValueChange={(value) => setForm({ ...form, role: value as UserRole, manager_id: value === "coordinator" ? (form.manager_id || managerOptions[0]?.id || "") : "" })}>
             <SelectTrigger className="w-full" aria-label="New employee role"><SelectValue>{(value: string | null) => roleLabel((value ?? "") as UserRole)}</SelectValue></SelectTrigger>
             <SelectContent>{ROLE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
@@ -133,8 +156,27 @@ export default function Users() {
           <Button type="submit" disabled={create.isPending || (form.role === "coordinator" && isDirector && !form.manager_id)} className="self-end"><UserRoundCog className="size-4" />Create account</Button>
         </form>
         {isDirector && form.role === "coordinator" && managerOptions.length === 0 && <p className="mt-2 text-xs text-muted-foreground">Create an active Sales / Product Manager before adding a coordinator.</p>}
-        <p className="mt-3 text-xs text-muted-foreground">Share the temporary password securely. Coordinators work only with their assigned manager’s workspace and cannot access Settings.</p>
+        <p className="mt-3 text-xs text-muted-foreground">The user receives a one-time password setup email. Coordinators work only with their assigned manager’s workspace and cannot access Settings.</p>
       </Panel>
+      {isDirector && <Panel className="mb-6 p-5" testId="signup-requests-panel">
+        <div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="font-semibold">Sign-up requests</h2><p className="mt-1 text-xs text-muted-foreground">Review requests before creating accounts. Approval sends a one-time password setup link.</p></div><span className="rounded-full bg-secondary px-2 py-1 text-xs">{signupRequests.data?.length ?? 0} pending</span></div>
+        {signupRequests.data?.length ? <div className="divide-y divide-border">{signupRequests.data.map((request) => {
+          const role = approvalRoles[request.id] ?? "manager";
+          const managerId = approvalManagers[request.id] ?? "";
+          return <div key={request.id} className="grid gap-3 py-4 md:grid-cols-[1fr_1fr_1fr_auto] md:items-end" data-testid={`signup-request-${request.id}`}>
+            <div><div className="font-medium">{request.name}</div><div className="text-xs text-muted-foreground">{request.email}</div></div>
+            <Field label="Approve as"><Select value={role} onValueChange={(value) => setApprovalRoles((current) => ({ ...current, [request.id]: value as "manager" | "coordinator" | "staff" }))}>
+              <SelectTrigger className="w-full"><SelectValue>{(value: string | null) => roleLabel((value ?? "manager") as UserRole)}</SelectValue></SelectTrigger>
+              <SelectContent>{ROLE_OPTIONS.filter((option) => option.value !== "admin").map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+            </Select></Field>
+            {role === "coordinator" ? <Field label="Reports to"><Select value={managerId} onValueChange={(value) => setApprovalManagers((current) => ({ ...current, [request.id]: value }))}>
+              <SelectTrigger className="w-full"><SelectValue>{(value: string | null) => managerOptions.find((manager) => manager.id === value)?.name ?? "Select manager"}</SelectValue></SelectTrigger>
+              <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent>
+            </Select></Field> : <div className="hidden md:block" />}
+            <div className="flex gap-2"><Button size="sm" disabled={approveSignup.isPending || (role === "coordinator" && !managerId)} onClick={() => approveSignup.mutate({ requestId: request.id, role, manager_id: role === "coordinator" ? managerId : undefined })}>Approve &amp; email</Button><Button size="sm" variant="outline" disabled={rejectSignup.isPending} onClick={() => rejectSignup.mutate(request.id)}>Reject</Button></div>
+          </div>;
+        })}</div> : <EmptyState text={signupRequests.isLoading ? "Loading requests…" : "No pending sign-up requests."} />}
+      </Panel>}
       <Panel className="p-5">
         <h2 className="mb-3 font-semibold">Accounts</h2>
         {users.data ? users.data.map((account) => <UserRow key={account.id} user={account} currentUserId={currentUser.id} isDirector={isDirector} managers={managers} managerOptions={managerOptions} creatorName={creatorByUserId.get(account.id)} />)

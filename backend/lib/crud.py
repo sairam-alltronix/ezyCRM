@@ -43,6 +43,39 @@ def stamp_owner(doc: dict[str, Any]) -> dict[str, Any]:
     return doc
 
 
+def stamp_creator(doc: dict[str, Any]) -> dict[str, Any]:
+    """Keep the user who created a record visible independently of its workspace owner."""
+    user = _request_user.get()
+    if user:
+        doc["created_by_id"] = user.get("id")
+        doc["created_by_name"] = user.get("name")
+    return doc
+
+
+async def backfill_creator_names(collection: str, docs: list[dict[str, Any]]) -> None:
+    """Recover creator attribution for older records from their creation audit event."""
+    missing = [doc for doc in docs if not doc.get("created_by_name") and doc.get("id")]
+    if not missing:
+        return
+    ids = [doc["id"] for doc in missing]
+    events = await db.audit_logs.find(
+        {"entity_type": collection, "entity_id": {"$in": ids}, "action": "created"},
+        {"_id": 0, "entity_id": 1, "actor_id": 1, "actor_name": 1},
+    ).sort("created_at", 1).to_list(len(ids) * 10)
+    creators: dict[str, dict[str, Any]] = {}
+    for event in events:
+        creators.setdefault(event["entity_id"], event)
+    for doc in missing:
+        event = creators.get(doc["id"])
+        if event:
+            doc["created_by_id"] = event.get("actor_id")
+            doc["created_by_name"] = event.get("actor_name")
+            await db[collection].update_one(
+                {"id": doc["id"], "created_by_name": {"$exists": False}},
+                {"$set": {"created_by_id": event.get("actor_id"), "created_by_name": event.get("actor_name")}},
+            )
+
+
 def _company_key(company: str) -> str:
     return " ".join(company.casefold().split())
 

@@ -9,8 +9,9 @@ import { ENTITY_LABEL, ENTITY_PATH, LEAD_STATUSES, fmtDate, fmtDateTime, inrComp
 function MarginTable({ title, rows, testId }: { title: string; rows: MarginRow[]; testId: string }) {
   const pct = (m: number, v: number) => (v - m > 0 ? `${((m / (v - m)) * 100).toFixed(1)}%` : "—");
   return (
-    <div data-testid={testId} className="min-w-0 overflow-x-auto">
+    <div data-testid={testId} className="min-w-0">
       <div className="px-5 pb-1 pt-3 text-[11px] uppercase tracking-[0.15em] text-muted-foreground">{title}</div>
+      <div className="hidden min-w-0 overflow-x-auto sm:block">
       <table className="w-full min-w-[780px] text-sm">
         <thead>
           <tr className="text-left text-[11px] text-muted-foreground">
@@ -34,6 +35,24 @@ function MarginTable({ title, rows, testId }: { title: string; rows: MarginRow[]
           {rows.length === 0 && <tr><td colSpan={5} className="px-5 py-4 text-center text-xs text-muted-foreground">No quotes yet</td></tr>}
         </tbody>
       </table>
+      </div>
+      <div className="grid gap-2 p-3 sm:hidden">
+        {rows.map((r) => (
+          <div key={r.key} className="min-w-0 rounded-lg border border-border/70 bg-background/40 p-3" data-testid={`${testId}-mobile-row-${r.key}`}>
+            <div className="flex min-w-0 items-start justify-between gap-2 border-b border-border/60 pb-2">
+              <span className="min-w-0 break-words text-sm font-medium">{r.label}</span>
+              <span className="shrink-0 font-mono text-[10px] text-muted-foreground">{r.quotes} qt</span>
+            </div>
+            <div className="mt-2 grid grid-cols-2 gap-x-3 gap-y-2">
+              <div className="min-w-0"><div className="text-[10px] text-muted-foreground">Quoted value</div><div className="break-words font-mono text-xs">{inrCompact(r.quoted_value)}</div></div>
+              <div className="min-w-0"><div className="text-[10px] text-muted-foreground">Quoted margin</div><div className="break-words font-mono text-xs text-inr">{inrCompact(r.quoted_margin)} <span className="text-muted-foreground">{pct(r.quoted_margin, r.quoted_value)}</span></div></div>
+              <div className="min-w-0"><div className="text-[10px] text-muted-foreground">Won value</div><div className="break-words font-mono text-xs">{inrCompact(r.won_value)}</div></div>
+              <div className="min-w-0"><div className="text-[10px] text-muted-foreground">Won margin</div><div className="break-words font-mono text-xs text-emerald-300">{inrCompact(r.won_margin)} <span className="text-muted-foreground">{pct(r.won_margin, r.won_value)}</span></div></div>
+            </div>
+          </div>
+        ))}
+        {rows.length === 0 && <div className="py-4 text-center text-xs text-muted-foreground">No quotes yet</div>}
+      </div>
     </div>
   );
 }
@@ -45,13 +64,13 @@ import { useAuth } from "@/lib/auth";
 
 function Kpi({ label, value, hint, icon: Icon, tone, testId, to }: { label: string; value: string; hint: string; icon: typeof UserCheck; tone: string; testId: string; to: string }) {
   return (
-    <Link to={to} data-testid={testId} className="group relative flex flex-col gap-2 border-border p-5 transition-colors duration-150 hover:bg-white/[0.02]">
-      <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.15em] text-muted-foreground">
+    <Link to={to} data-testid={testId} className="group relative flex min-w-0 flex-col gap-1.5 border-border p-3 transition-colors duration-150 hover:bg-white/[0.02] sm:gap-2 sm:p-5">
+      <div className="flex min-w-0 items-start justify-between gap-1 text-[9px] uppercase tracking-[0.1em] text-muted-foreground sm:text-[11px] sm:tracking-[0.15em]">
         {label}
-        <Icon className={cn("size-4", tone)} />
+        <Icon className={cn("size-4 shrink-0", tone)} />
       </div>
-      <div className={cn("font-mono text-2xl font-medium tabular", tone)} data-testid={`${testId}-value`}>{value}</div>
-      <div className="text-xs text-muted-foreground">{hint}</div>
+      <div className={cn("break-words font-mono text-xl font-medium tabular sm:text-2xl", tone)} data-testid={`${testId}-value`}>{value}</div>
+      <div className="break-words text-[11px] text-muted-foreground sm:text-xs">{hint}</div>
     </Link>
   );
 }
@@ -102,7 +121,7 @@ export default function Dashboard() {
         ) : undefined}
       />
 
-      <Panel className="mb-6 grid grid-cols-2 divide-x divide-y divide-border overflow-hidden md:grid-cols-3 xl:grid-cols-6 xl:divide-y-0" testId="kpi-ribbon">
+      <Panel className="mb-4 grid grid-cols-2 divide-x divide-y divide-border overflow-hidden sm:mb-6 md:grid-cols-3 xl:grid-cols-6 xl:divide-y-0" testId="kpi-ribbon">
         <Kpi testId="kpi-open-leads" to="/leads" label="Open leads" value={d ? String(d.leads_open) : "—"} hint={`${totalLeads} total in funnel`} icon={UserCheck} tone="text-sky-300" />
         <Kpi testId="kpi-quotes-open" to="/quotes" label="Quotes in play" value={d ? inrCompact(d.quotes_open_value_inr) : "—"} hint={d ? `${inrCompact(d.quotes_won_value_inr)} won` : "INR"} icon={FileSpreadsheet} tone="text-inr" />
         <Kpi testId="kpi-pi-outstanding" to="/proforma-invoices" label="PI receivable" value={d ? inrCompact(d.pi_outstanding_inr) : "—"} hint="Balance due from customers" icon={Receipt} tone="text-inr" />
@@ -285,7 +304,7 @@ export default function Dashboard() {
           </div>
           <ul className="divide-y divide-border">
             {d?.activity.map((a, i) => (
-              <li key={i} className="flex items-center gap-3 px-5 py-2.5 text-sm">
+              <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm sm:flex-nowrap sm:px-5">
                 <span className="w-20 shrink-0 text-[11px] uppercase tracking-wider text-muted-foreground">{ENTITY_LABEL[a.entity_type]}</span>
                 <Link to={ENTITY_PATH[a.entity_type](a.entity_id)} className="min-w-0 flex-1 truncate hover:text-sky-300">
                   {a.label}

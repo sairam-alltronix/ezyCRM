@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/sonner";
 import AppShell from "@/components/AppShell";
 import Dashboard from "@/pages/Dashboard";
 import Leads from "@/pages/Leads";
+import PrintLeadsReport from "@/pages/PrintLeadsReport";
 import Projects from "@/pages/Project";
 import ProjectDetail from "@/pages/ProjectDetail";
 import Quotes from "@/pages/Quotes";
@@ -16,6 +17,7 @@ import Reminders from "@/pages/Reminders";
 import Settings from "@/pages/Settings";
 import PrintQuote from "@/pages/PrintQuote";
 import PrintProject from "@/pages/PrintProject";
+import PrintProjectsReport from "@/pages/PrintProjectsReport";
 import Users from "@/pages/Users";
 import UserGuide from "@/pages/UserGuide";
 import ProductMaster from "@/pages/ProductMaster";
@@ -63,6 +65,8 @@ export default function App() {
         </Route>
         <Route path="/print/quote/:id" element={<PrintQuote />} />
         <Route path="/print/project/:id" element={<PrintProject />} />
+        <Route path="/print/projects" element={<PrintProjectsReport />} />
+        <Route path="/print/leads" element={<PrintLeadsReport />} />
         </Routes>
         <Toaster richColors />
       </AuthProvider>

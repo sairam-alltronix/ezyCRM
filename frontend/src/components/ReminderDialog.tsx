@@ -44,7 +44,7 @@ export function ReminderDialog({ entityType = "general", entityId = null, entity
       }}
     >
       <DialogTrigger
-        render={<Button variant={compact ? "ghost" : "outline"} size={compact ? "icon-sm" : "sm"} data-testid={triggerTestId} />}
+        render={<Button variant={compact ? "ghost" : "outline"} size={compact ? "icon-sm" : "sm"} className={compact ? "size-9 sm:size-7" : undefined} data-testid={triggerTestId} aria-label={compact ? "Add reminder" : undefined} />}
         onClick={(e) => e.stopPropagation()}
       >
         <BellPlus className="size-3.5" />

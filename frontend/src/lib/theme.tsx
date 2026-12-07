@@ -66,9 +66,9 @@ function dominantLogoColor(dataUrl: string): Promise<string | null> {
 }
 
 function readTheme(): Theme {
-  let theme: Theme = "dark";
+  let theme: Theme = "light";
   try {
-    theme = localStorage.getItem(STORAGE_KEY) === "light" ? "light" : "dark";
+    theme = localStorage.getItem(STORAGE_KEY) === "dark" ? "dark" : "light";
   } catch {
     // The default theme remains available if browser storage is disabled.
   }

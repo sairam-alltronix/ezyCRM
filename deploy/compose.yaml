@@ -27,6 +27,8 @@ services:
       APP_ENV: production
       COOKIE_SECURE: "true"
       CORS_ORIGINS: https://${CRM_DOMAIN:?Set CRM_DOMAIN in .env}
+      RECAPTCHA_SECRET_KEY: ${RECAPTCHA_SECRET_KEY:?Set RECAPTCHA_SECRET_KEY in .env}
+      APP_PUBLIC_URL: ${APP_PUBLIC_URL:?Set APP_PUBLIC_URL in .env}
       APP_TZ: ${APP_TZ:-Asia/Kolkata}
       SMTP_HOST: ${SMTP_HOST:-}
       SMTP_PORT: ${SMTP_PORT:-587}
@@ -34,6 +36,10 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
       SMTP_FROM_ADDRESS: ${SMTP_FROM_ADDRESS:-}
       SMTP_USE_SSL: ${SMTP_USE_SSL:-false}
+      MS_GRAPH_TENANT_ID: ${MS_GRAPH_TENANT_ID:-}
+      MS_GRAPH_CLIENT_ID: ${MS_GRAPH_CLIENT_ID:-}
+      MS_GRAPH_CLIENT_SECRET: ${MS_GRAPH_CLIENT_SECRET:-}
+      MS_GRAPH_SENDER: ${MS_GRAPH_SENDER:-}
       EMAIL_FROM_NAME: ${EMAIL_FROM_NAME:-EzyCRM}
       EMAIL_REPLY_TO: ${EMAIL_REPLY_TO:-}
       NOTIFY_EMAIL: ${NOTIFY_EMAIL:-}
@@ -57,6 +63,8 @@ services:
     build:
       context: ..
       dockerfile: Dockerfile
+      args:
+        VITE_RECAPTCHA_SITE_KEY: ${VITE_RECAPTCHA_SITE_KEY:?Set VITE_RECAPTCHA_SITE_KEY in .env}
     restart: unless-stopped
     depends_on:
       backend:

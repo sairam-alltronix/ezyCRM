@@ -6,36 +6,60 @@ import { cn } from "@/lib/utils";
 
 export function ExecutionStepper({ steps, compact, testId }: { steps: ExecutionStep[]; compact?: boolean; testId?: string }) {
   return (
-    <ol className="flex w-full items-start" data-testid={testId}>
-      {steps.map((s, i) => (
-        <li key={s.key} className="relative flex flex-1 flex-col items-start" data-testid={testId ? `${testId}-${s.key}` : undefined} data-state={s.state}>
-          <div className="flex w-full items-center">
-            <span
-              className={cn(
-                "grid shrink-0 place-items-center rounded-full ring-1 ring-inset",
-                compact ? "size-5" : "size-7",
-                s.state === "done" && "bg-emerald-500/15 text-emerald-300 ring-emerald-400/40",
-                s.state === "active" && "bg-sky-500/15 text-sky-300 ring-sky-400/50",
-                s.state === "pending" && "bg-transparent text-muted-foreground ring-white/15",
-              )}
-            >
-              {s.state === "done" ? (
-                <Check className={compact ? "size-3" : "size-3.5"} />
-              ) : (
-                <span className={cn("rounded-full bg-current", compact ? "size-1.5" : "size-2", s.state === "active" && "animate-pulse-dot")} />
-              )}
-            </span>
-            {i < steps.length - 1 && (
-              <span className={cn("mx-1 h-px flex-1", s.state === "done" ? "bg-emerald-400/40" : "bg-white/10")} />
-            )}
-          </div>
-          <div className={cn("pr-2", compact ? "mt-1" : "mt-2")}>
-            <div className={cn("font-medium", compact ? "text-[11px]" : "text-sm", s.state === "pending" && "text-muted-foreground")}>{s.label}</div>
-            {!compact && <div className="mt-0.5 text-xs text-muted-foreground">{s.detail}</div>}
-          </div>
-        </li>
-      ))}
-    </ol>
+    <div data-testid={testId} className="min-w-0 w-full">
+      {compact ? (
+        <div className="overflow-x-auto sm:overflow-visible">
+          <ol className="flex min-w-[440px] items-start sm:min-w-0">
+            {steps.map((s, i) => (
+              <li key={s.key} className="relative flex min-w-0 flex-1 flex-col items-start" data-testid={testId ? `${testId}-${s.key}` : undefined} data-state={s.state}>
+                <div className="flex w-full items-center">
+                  <span className={cn("grid size-5 shrink-0 place-items-center rounded-full ring-1 ring-inset", s.state === "done" && "bg-emerald-500/15 text-emerald-300 ring-emerald-400/40", s.state === "active" && "bg-sky-500/15 text-sky-300 ring-sky-400/50", s.state === "pending" && "bg-transparent text-muted-foreground ring-white/15")}>
+                    {s.state === "done" ? <Check className="size-3" /> : <span className={cn("size-1.5 rounded-full bg-current", s.state === "active" && "animate-pulse-dot")} />}
+                  </span>
+                  {i < steps.length - 1 && <span className={cn("mx-1 h-px flex-1", s.state === "done" ? "bg-emerald-400/40" : "bg-white/10")} />}
+                </div>
+                <div className="mt-1 pr-2"><div className={cn("text-[11px] font-medium", s.state === "pending" && "text-muted-foreground")}>{s.label}</div></div>
+              </li>
+            ))}
+          </ol>
+        </div>
+      ) : (
+        <>
+          <ol className="hidden w-full items-start sm:flex">
+            {steps.map((s, i) => (
+              <li key={s.key} className="relative flex min-w-0 flex-1 flex-col items-start" data-testid={testId ? `${testId}-${s.key}` : undefined} data-state={s.state}>
+                <div className="flex w-full items-center">
+                  <span className={cn("grid size-7 shrink-0 place-items-center rounded-full ring-1 ring-inset", s.state === "done" && "bg-emerald-500/15 text-emerald-300 ring-emerald-400/40", s.state === "active" && "bg-sky-500/15 text-sky-300 ring-sky-400/50", s.state === "pending" && "bg-transparent text-muted-foreground ring-white/15")}>
+                    {s.state === "done" ? <Check className="size-3.5" /> : <span className={cn("size-2 rounded-full bg-current", s.state === "active" && "animate-pulse-dot")} />}
+                  </span>
+                  {i < steps.length - 1 && <span className={cn("mx-1 h-px flex-1", s.state === "done" ? "bg-emerald-400/40" : "bg-white/10")} />}
+                </div>
+                <div className="mt-2 pr-2">
+                  <div className={cn("text-sm font-medium", s.state === "pending" && "text-muted-foreground")}>{s.label}</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">{s.detail}</div>
+                </div>
+              </li>
+            ))}
+          </ol>
+          <ol className="flex flex-col sm:hidden">
+            {steps.map((s, i) => (
+              <li key={s.key} className="flex min-h-12 gap-3" data-testid={testId ? `${testId}-${s.key}-mobile` : undefined} data-state={s.state}>
+                <div className="flex w-7 shrink-0 flex-col items-center">
+                  <span className={cn("grid size-7 shrink-0 place-items-center rounded-full ring-1 ring-inset", s.state === "done" && "bg-emerald-500/15 text-emerald-300 ring-emerald-400/40", s.state === "active" && "bg-sky-500/15 text-sky-300 ring-sky-400/50", s.state === "pending" && "bg-transparent text-muted-foreground ring-white/15")}>
+                    {s.state === "done" ? <Check className="size-3.5" /> : <span className={cn("size-2 rounded-full bg-current", s.state === "active" && "animate-pulse-dot")} />}
+                  </span>
+                  {i < steps.length - 1 && <span className={cn("my-1 w-px flex-1", s.state === "done" ? "bg-emerald-400/40" : "bg-border")} />}
+                </div>
+                <div className="min-w-0 pb-4 pt-1">
+                  <div className={cn("text-sm font-medium", s.state === "pending" && "text-muted-foreground")}>{s.label}</div>
+                  <div className="mt-0.5 text-xs text-muted-foreground">{s.detail}</div>
+                </div>
+              </li>
+            ))}
+          </ol>
+        </>
+      )}
+    </div>
   );
 }
 

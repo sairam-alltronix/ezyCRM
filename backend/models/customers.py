@@ -21,6 +21,8 @@ class CustomerInput(BaseModel):
 class Customer(CustomerInput):
     customer_number: str = ""
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    created_by_id: str | None = None
+    created_by_name: str | None = None
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
     updated_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 

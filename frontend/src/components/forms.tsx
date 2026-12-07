@@ -11,12 +11,13 @@ import { toast } from "sonner";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/Field";
 import { HistoryTimeline } from "@/components/Execution";
+import { LineItemsEditor } from "@/components/LineItemsEditor";
 import { OptionSelect, ProjectSelect } from "@/components/ProjectSelect";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { errMsg, inr, useCrmMutation } from "@/lib/format";
 import type {
   Delivery, DeliveryInput, HistoryEvent, Lead, LeadInput, PIInput, POInput, ProformaInvoice, Project, ProjectInput,
-  PurchaseOrder, Quote, SendResult, OperationalSettings,
+  PurchaseOrder, Quote, SendResult, OperationalSettings, UserPublic,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
@@ -54,7 +55,7 @@ function FormDialog({
       }}
     >
       {trigger && <DialogTrigger render={trigger} />}
-      <DialogContent className={cn("max-h-[90vh] overflow-y-auto", wide ? "sm:max-w-6xl" : "sm:max-w-xl")} data-testid={`${testId}-dialog`}>
+      <DialogContent className={cn("max-h-[calc(100dvh-1rem)] overflow-y-auto", wide ? "sm:max-w-6xl" : "sm:max-w-xl")} data-testid={`${testId}-dialog`}>
         <DialogHeader>
           <DialogTitle>{title}</DialogTitle>
           {description && <DialogDescription>{description}</DialogDescription>}
@@ -146,12 +147,15 @@ export function LeadDialog({ lead, trigger }: { lead?: Lead; trigger: ReactEleme
 
 // ---------------- Project ----------------
 const blankProject: ProjectInput = {
-  business_type: "trading", name: "", customer_id: null, customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", description: "", salesperson_name: "", salesperson_email: "", manufacturing_status: "not_started",
+  business_type: "trading", items: [], name: "", customer_id: null, customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", description: "", salesperson_name: "", salesperson_email: "", manufacturing_status: "not_started",
 };
 
 export function ProjectDialog({ project, trigger, onCreated }: { project?: Project; trigger: ReactElement; onCreated?: (p: Project) => void }) {
   const [open, setOpen] = useState(false);
   const [f, setF] = useState<ProjectInput>(blankProject);
+  const settings = useSettings();
+  const salespeople = useQuery({ queryKey: ["salespeople"], queryFn: () => apiGet<UserPublic[]>("/auth/salespeople"), enabled: open });
+  const selectedSalesperson = salespeople.data?.find((account) => account.name === f.salesperson_name && account.email === f.salesperson_email);
   const m = useCrmMutation((b: ProjectInput) => (project ? apiPut<Project>(`/projects/${project.id}`, b) : apiPost<Project>("/projects", b)), {
     success: project ? "Project updated" : "Project created",
     onSuccess: (p) => {
@@ -161,11 +165,11 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
   });
   return (
     <FormDialog
-      trigger={trigger} title={project ? "Edit project" : "New project"} open={open} setOpen={setOpen} testId="project-form"
-      onOpen={() => setF(project ? { ...project } : blankProject)} onSubmit={() => m.mutate(f)} pending={m.isPending} submitLabel={project ? "Save project" : "Create project"}
+      trigger={trigger} title={project ? "Edit project" : "New project"} wide open={open} setOpen={setOpen} testId="project-form"
+      onOpen={() => setF(project ? { ...project, items: project.items ?? [] } : blankProject)} onSubmit={() => m.mutate(f)} pending={m.isPending} submitLabel={project ? "Save project" : "Create project"}
     >
       <Field label="Project type *">
-        <Select value={f.business_type} items={[{ value: "trading", label: "Trading" }, { value: "manufacturing", label: "Manufacturing" }]} onValueChange={(value) => setF({ ...f, business_type: value as ProjectInput["business_type"] })}>
+        <Select value={f.business_type} items={[{ value: "trading", label: "Trading" }, { value: "manufacturing", label: "Manufacturing" }]} onValueChange={(value) => { const businessType = value as ProjectInput["business_type"]; setF({ ...f, business_type: businessType, items: businessType === "trading" ? f.items : [] }); }}>
           <SelectTrigger className="w-full" data-testid="project-type-select"><SelectValue /></SelectTrigger>
           <SelectContent><SelectItem value="trading">Trading — procure from OEM and deliver</SelectItem><SelectItem value="manufacturing">Manufacturing — discussion and manufacturing stages</SelectItem></SelectContent>
         </Select>
@@ -177,11 +181,26 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
         <Field label="Contact email"><Input data-testid="project-email-input" value={f.contact_email} onChange={(e) => setF({ ...f, contact_email: e.target.value })} /></Field>
         <Field label="Contact phone"><Input data-testid="project-phone-input" value={f.contact_phone} onChange={(e) => setF({ ...f, contact_phone: e.target.value })} /></Field>
         <Field label="Customer GSTIN"><Input data-testid="project-gstin-input" className="font-mono" value={f.customer_gstin} onChange={(e) => setF({ ...f, customer_gstin: e.target.value })} /></Field>
-        <Field label="Salesperson"><Input data-testid="project-salesperson-name-input" placeholder="Who handles this customer" value={f.salesperson_name} onChange={(e) => setF({ ...f, salesperson_name: e.target.value })} /></Field>
+        <Field label="Salesperson">
+          <Select value={selectedSalesperson?.id ?? ""} onValueChange={(id) => {
+            const account = salespeople.data?.find((entry) => entry.id === id);
+            if (account) setF({ ...f, salesperson_name: account.name, salesperson_email: account.email });
+          }}>
+            <SelectTrigger className="w-full" data-testid="project-salesperson-select"><SelectValue>{selectedSalesperson?.name || f.salesperson_name || "Select salesperson"}</SelectValue></SelectTrigger>
+            <SelectContent>
+              {(salespeople.data ?? []).map((account) => <SelectItem key={account.id} value={account.id} data-testid={`project-salesperson-option-${account.id}`}>{account.name} · {account.email}</SelectItem>)}
+              {(salespeople.data?.length ?? 0) === 0 && <SelectItem value="__no_salespeople__" disabled>{salespeople.isLoading ? "Loading users…" : "No active users available"}</SelectItem>}
+            </SelectContent>
+          </Select>
+        </Field>
         <Field label="Salesperson email (CC on despatch emails)"><Input data-testid="project-salesperson-email-input" type="email" placeholder="name@company.com" value={f.salesperson_email} onChange={(e) => setF({ ...f, salesperson_email: e.target.value })} /></Field>
       </Grid>
       <Field label="Billing address"><Textarea data-testid="project-address-input" value={f.billing_address} onChange={(e) => setF({ ...f, billing_address: e.target.value })} /></Field>
       <Field label="Description"><Textarea data-testid="project-description-input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
+      {f.business_type === "trading" && <div className="grid min-w-0 gap-2">
+        <div><h3 className="text-sm font-semibold">Trading line items</h3><p className="mt-1 text-xs text-muted-foreground">Select products from Product Master, enter a product directly, or bundle selected rows into a BOM.</p></div>
+        <LineItemsEditor testId="project-items" items={f.items ?? []} onChange={(items) => setF({ ...f, items })} usdRate={settings.data?.default_usd_rate ?? 84} minMargin={settings.data?.min_margin_percent ?? 0} defaultMargin={settings.data?.default_margin_percent ?? 0} companyName={settings.data?.company_name} />
+      </div>}
     </FormDialog>
   );
 }

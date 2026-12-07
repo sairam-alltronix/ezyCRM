@@ -7,7 +7,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { apiGet, apiPatch } from "@/lib/api";
 import type { AuditLogEntry, ProjectDetail as Detail, ProjectProgressUpdate } from "@/lib/types";
 import {
-  DELIVERY_STATUSES, ENTITY_LABEL, PI_STATUSES, PO_STATUSES, PROJECT_STATUSES, QUOTE_STATUSES, fmtDate, inr, usd, useCrmMutation,
+  DELIVERY_STATUSES, ENTITY_LABEL, PI_STATUSES, PO_STATUSES, PROJECT_STATUSES, QUOTE_STATUSES, fmtDate, inr, statusLabel, usd, useCrmMutation,
 } from "@/lib/format";
 import { EmptyState, Panel } from "@/components/Field";
 import { AuditTimeline, ExecutionStepper, HistoryTimeline } from "@/components/Execution";
@@ -89,8 +89,8 @@ export default function ProjectDetail() {
             </div>
           </div>
 
-          <Panel className="mb-6 px-6 py-6" testId="project-execution">
-            <div className="mb-4 flex items-center justify-between">
+          <Panel className="mb-6 p-4 sm:p-6" testId="project-execution">
+            <div className="mb-4 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
               <div className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">{p.business_type === "manufacturing" ? "Manufacturing execution" : "Trading execution"}</div>
               <div className="text-xs">Next step: <span className="text-sky-300" data-testid="project-current-stage">{p.current_stage}</span></div>
             </div>
@@ -98,9 +98,34 @@ export default function ProjectDetail() {
           </Panel>
 
           {p.business_type === "manufacturing" && <Panel className="mb-6 p-5" testId="manufacturing-progress-panel">
-            <div className="mb-4"><h2 className="text-sm font-semibold">Manufacturing progress</h2><p className="mt-1 text-xs text-muted-foreground">Update the manufacturing stage. Changes are added to the project timeline.</p></div>
-            <div className="grid max-w-md gap-1.5"><label className="text-xs font-medium text-muted-foreground">Manufacturing</label><Select value={p.manufacturing_status} onValueChange={(value) => progress.mutate({ manufacturing_status: value as ProjectProgressUpdate["manufacturing_status"], note: "Updated from project progress" })}><SelectTrigger data-testid="manufacturing-status-select"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="not_started">Not started</SelectItem><SelectItem value="in_progress">In progress</SelectItem><SelectItem value="completed">Completed</SelectItem></SelectContent></Select></div>
+            <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+              <div className="min-w-0"><h2 className="text-sm font-semibold">Manufacturing progress</h2><p className="mt-1 text-xs text-muted-foreground">Update the manufacturing stage. Changes are added to the project timeline.</p></div>
+              <div className="grid w-full gap-1.5 sm:max-w-xs">
+                <label htmlFor="manufacturing-status-select" className="text-xs font-medium text-muted-foreground">Manufacturing execution status</label>
+                <Select value={p.manufacturing_status} onValueChange={(value) => progress.mutate({ manufacturing_status: value as ProjectProgressUpdate["manufacturing_status"], note: "Updated from project progress" })}>
+                  <SelectTrigger id="manufacturing-status-select" data-testid="manufacturing-status-select" className="w-full"><SelectValue>{statusLabel(p.manufacturing_status)}</SelectValue></SelectTrigger>
+                  <SelectContent><SelectItem value="not_started">Not started</SelectItem><SelectItem value="in_progress">In progress</SelectItem><SelectItem value="completed">Completed</SelectItem></SelectContent>
+                </Select>
+              </div>
+            </div>
           </Panel>}
+
+          {p.business_type === "trading" && p.items?.length > 0 && <Section testId="project-trading-items" title={`Trading line items · ${p.items.length}`} action={<span className="text-xs text-muted-foreground">Product selection</span>}>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[620px] border-collapse text-xs" data-testid="project-trading-items-table">
+                <thead><tr className="border-b border-border text-left text-[10px] uppercase tracking-wide text-muted-foreground">
+                  {["Brand", "Model No", "Part No", "Product / description", "Lead time", "Qty", "BOM"].map((heading) => <th key={heading} className="px-3 py-1.5 font-medium">{heading}</th>)}
+                </tr></thead>
+                <tbody className="divide-y divide-border/60">
+                  {p.items.map((item, index) => <tr key={`${item.part_number}-${index}`} data-testid={`project-trading-item-${index}`}>
+                    <td className="px-3 py-1.5">{item.brand || "—"}</td><td className="px-3 py-1.5 font-mono">{item.model_no || "—"}</td><td className="px-3 py-1.5 font-mono">{item.part_number || "—"}</td>
+                    <td className="px-3 py-1.5">{item.product}</td><td className="px-3 py-1.5">{item.lead_time || "—"}</td><td className="whitespace-nowrap px-3 py-1.5 font-mono">{item.qty} {item.unit}</td>
+                    <td className="whitespace-nowrap px-3 py-1.5">{item.bom_components?.length ? `${item.bom_components.length} components` : "—"}</td>
+                  </tr>)}
+                </tbody>
+              </table>
+            </div>
+          </Section>}
 
           <div className="grid gap-6 xl:grid-cols-12">
             <div className="grid gap-6 xl:col-span-8">

@@ -1,6 +1,6 @@
 from fastapi import APIRouter
 
-from lib.crud import audit_created, audit_updated, delete_or_404, get_or_404, list_docs, next_number, resolve_customer_id, set_status, stamp_owner, scoped_query
+from lib.crud import audit_created, audit_updated, backfill_creator_names, delete_or_404, get_or_404, list_docs, next_number, resolve_customer_id, set_status, stamp_creator, stamp_owner, scoped_query
 from lib.db import db
 from models.crm import LEAD_STATUSES, HistoryEvent, Lead, LeadInput, Project, ProjectConversionInput, StatusUpdate
 
@@ -9,13 +9,15 @@ router = APIRouter(tags=["leads"])
 
 @router.get("/leads", response_model=list[Lead])
 async def list_leads():
-    return [Lead(**d) for d in await list_docs("leads")]
+    docs = await list_docs("leads")
+    await backfill_creator_names("leads", docs)
+    return [Lead(**d) for d in docs]
 
 
 @router.post("/leads", response_model=Lead)
 async def create_lead(body: LeadInput):
     lead = Lead(**body.model_dump(), history=[HistoryEvent(status="new", note="Lead created")])
-    stored = stamp_owner(lead.model_dump())
+    stored = stamp_owner(stamp_creator(lead.model_dump()))
     stored["customer_id"] = await resolve_customer_id(lead.company, stored.get("owner_id"), body.customer_id)
     await db.leads.insert_one(stored)
     await audit_created("leads", stored)

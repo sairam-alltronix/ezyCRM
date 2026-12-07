@@ -1,8 +1,16 @@
 """First-run setup, login sessions, and administrator user management."""
 
+import asyncio
+import html
+import json
+import os
+import secrets
 import uuid
 import hashlib
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from urllib.error import URLError
+from urllib.parse import urlencode
+from urllib.request import Request as UrlRequest, urlopen
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pymongo import ReturnDocument
@@ -14,6 +22,7 @@ from lib.auth import (
     SESSION_HOURS,
     as_public_user,
     current_user,
+    ensure_request_origin,
     hash_password,
     new_session_token,
     optional_user,
@@ -23,12 +32,17 @@ from lib.auth import (
 )
 from lib.db import db
 from lib.crud import record_audit
+from lib.email import send_email
 from models.auth import (
     AuthSession,
     LoginInput,
     OkResult,
     PasswordChange,
+    PasswordActivation,
     PasswordReset,
+    SignupApproval,
+    SignupRequestInput,
+    SignupRequestPublic,
     SetupInput,
     UserCreate,
     UserPublic,
@@ -36,6 +50,8 @@ from models.auth import (
 )
 
 router = APIRouter(tags=["authentication"])
+RECAPTCHA_SECRET_KEY = os.environ.get("RECAPTCHA_SECRET_KEY", "").strip()
+APP_PUBLIC_URL = os.environ.get("APP_PUBLIC_URL", "").strip().rstrip("/")
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -92,6 +108,36 @@ async def _check_login_rate(request: Request, email: str) -> None:
             raise HTTPException(status_code=429, detail="Too many sign-in attempts. Wait five minutes and try again.")
 
 
+def _siteverify_recaptcha(token: str) -> dict:
+    payload = urlencode({"secret": RECAPTCHA_SECRET_KEY, "response": token}).encode("utf-8")
+    request = UrlRequest(
+        "https://www.google.com/recaptcha/api/siteverify",
+        data=payload,
+        headers={"Content-Type": "application/x-www-form-urlencoded"},
+        method="POST",
+    )
+    with urlopen(request, timeout=5) as response:
+        result = json.loads(response.read())
+    return result if isinstance(result, dict) else {}
+
+
+async def _verify_recaptcha(token: str | None, request: Request) -> None:
+    if not RECAPTCHA_SECRET_KEY:
+        if os.environ.get("APP_ENV", "development").strip().lower() == "production":
+            raise HTTPException(status_code=503, detail="Sign-in protection is not configured")
+        return
+    if not token:
+        raise HTTPException(status_code=400, detail="Complete the reCAPTCHA check and try again")
+    try:
+        result = await asyncio.to_thread(_siteverify_recaptcha, token)
+    except (URLError, TimeoutError, ValueError, OSError) as exc:
+        raise HTTPException(status_code=503, detail="Sign-in verification is temporarily unavailable") from exc
+    expected_hostname = (request.url.hostname or "").casefold()
+    response_hostname = str(result.get("hostname", "")).casefold() if isinstance(result, dict) else ""
+    if not isinstance(result, dict) or not result.get("success") or response_hostname != expected_hostname:
+        raise HTTPException(status_code=400, detail="reCAPTCHA verification failed. Please try again")
+
+
 def _new_user(*, name: str, email: str, password: str, role: str, initial_admin: bool = False, manager_id: str | None = None) -> dict:
     return {
         "id": str(uuid.uuid4()),
@@ -101,10 +147,62 @@ def _new_user(*, name: str, email: str, password: str, role: str, initial_admin:
         "role": role,
         "manager_id": manager_id,
         "is_active": True,
+        "must_set_password": False,
         "created_at": datetime.now(timezone.utc),
         "last_login_at": None,
         "_initial_admin": initial_admin,
     }
+
+
+async def _send_activation_email(user: dict) -> None:
+    if not APP_PUBLIC_URL.startswith("https://"):
+        raise HTTPException(status_code=503, detail="Set APP_PUBLIC_URL to the HTTPS address of this CRM before sending invitations")
+    raw_token = secrets.token_urlsafe(40)
+    token_record = {
+        "token_hash": token_hash(raw_token),
+        "user_id": user["id"],
+        "created_at": datetime.now(timezone.utc),
+        "expires_at": datetime.now(timezone.utc) + timedelta(hours=24),
+    }
+    await db.activation_tokens.insert_one(token_record)
+    link = f"{APP_PUBLIC_URL}/activate?token={raw_token}"
+    name = html.escape(user["name"])
+    message = (
+        f"<p>Hello {name},</p><p>Your EzyCRM account is ready. Set a password using the secure, one-time link below. "
+        "The link expires in 24 hours.</p>"
+        f'<p><a href="{html.escape(link, quote=True)}">Set your password</a></p>'
+        "<p>If you did not expect this invitation, contact your CRM administrator.</p>"
+    )
+    try:
+        await send_email(to=user["email"], subject="Set up your EzyCRM account", html=message)
+    except ValueError as exc:
+        await db.activation_tokens.delete_one({"token_hash": token_record["token_hash"]})
+        raise HTTPException(
+            status_code=503,
+            detail="Check the invitation email link and SMTP configuration; use a public HTTPS domain for APP_PUBLIC_URL",
+        ) from exc
+    except Exception:
+        await db.activation_tokens.delete_one({"token_hash": token_record["token_hash"]})
+        raise
+    await db.activation_tokens.delete_many({"user_id": user["id"], "token_hash": {"$ne": token_record["token_hash"]}})
+
+
+async def _create_invited_user(user: dict, actor: dict, owner_id: str | None) -> None:
+    try:
+        await db.users.insert_one(user)
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="A user with this email already exists") from exc
+    try:
+        await _send_activation_email(user)
+    except Exception:
+        await db.activation_tokens.delete_many({"user_id": user["id"]})
+        await db.users.delete_one({"id": user["id"]})
+        raise
+    await record_audit(
+        "created", "users", user["id"], user["name"],
+        after={key: user.get(key) for key in ("name", "email", "role", "manager_id", "is_active")},
+        owner_id=owner_id, actor=actor,
+    )
 
 
 @router.get("/session", response_model=AuthSession)
@@ -130,7 +228,10 @@ async def get_public_branding():
 
 
 @router.post("/setup", response_model=UserPublic)
-async def initial_setup(body: SetupInput, response: Response):
+async def initial_setup(body: SetupInput, request: Request, response: Response):
+    ensure_request_origin(request)
+    await _check_login_rate(request, body.email)
+    await _verify_recaptcha(body.recaptcha_token, request)
     if await db.users.count_documents({}):
         raise HTTPException(status_code=409, detail="The administrator account is already set up")
     user = _new_user(name=body.name, email=body.email, password=body.password, role="admin", initial_admin=True)
@@ -146,13 +247,63 @@ async def initial_setup(body: SetupInput, response: Response):
     return await _start_session(user, response)
 
 
+@router.post("/signup-requests", response_model=OkResult, status_code=202)
+async def request_signup(body: SignupRequestInput, request: Request):
+    ensure_request_origin(request)
+    await _check_login_rate(request, body.email)
+    await _verify_recaptcha(body.recaptcha_token, request)
+    # Return the same response for existing/pending emails to avoid account enumeration.
+    if await db.users.find_one({"email": body.email}, {"_id": 1}):
+        return OkResult(ok=True)
+    signup = {
+        "id": str(uuid.uuid4()),
+        "name": body.name,
+        "email": body.email,
+        "status": "pending",
+        "created_at": datetime.now(timezone.utc),
+    }
+    try:
+        await db.signup_requests.insert_one(signup)
+    except DuplicateKeyError:
+        pass
+    return OkResult(ok=True)
+
+
+@router.post("/activate", response_model=OkResult)
+async def activate_account(body: PasswordActivation, request: Request):
+    ensure_request_origin(request)
+    await _check_login_rate(request, "account-activation")
+    token_digest = token_hash(body.token)
+    now = datetime.now(timezone.utc)
+    invitation = await db.activation_tokens.find_one(
+        {"token_hash": token_digest, "expires_at": {"$gt": now}}, {"_id": 0}
+    )
+    if not invitation:
+        raise HTTPException(status_code=400, detail="This password setup link is invalid or expired. Ask your Director for a new invitation.")
+    user = await db.users.find_one({"id": invitation["user_id"], "must_set_password": True}, {"_id": 0})
+    if not user:
+        raise HTTPException(status_code=400, detail="This password setup link is no longer valid")
+    result = await db.users.update_one(
+        {"id": user["id"], "must_set_password": True},
+        {"$set": {"password_hash": hash_password(body.password), "must_set_password": False, "is_active": True}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=400, detail="This password setup link has already been used")
+    await db.activation_tokens.delete_many({"user_id": user["id"]})
+    await db.sessions.delete_many({"user_id": user["id"]})
+    await record_audit("account_activated", "users", user["id"], user["name"], actor=user)
+    return OkResult(ok=True)
+
+
 @router.post("/login", response_model=UserPublic)
 async def login(body: LoginInput, request: Request, response: Response):
+    ensure_request_origin(request)
     await _check_login_rate(request, body.email)
+    await _verify_recaptcha(body.recaptcha_token, request)
     user = await db.users.find_one({"email": body.email}, {"_id": 0})
     if not verify_password(body.password, user.get("password_hash") if user else None):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
-    if not user.get("is_active", False):
+    if not user.get("is_active", False) or user.get("must_set_password", False):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
     now = datetime.now(timezone.utc)
     await db.users.update_one({"id": user["id"]}, {"$set": {"last_login_at": now}})
@@ -162,6 +313,7 @@ async def login(body: LoginInput, request: Request, response: Response):
 
 @router.post("/logout", response_model=OkResult)
 async def logout(request: Request, response: Response):
+    ensure_request_origin(request)
     token = request.cookies.get(SESSION_COOKIE)
     if token:
         await db.sessions.delete_one({"token_hash": token_hash(token)})
@@ -211,6 +363,87 @@ async def list_users(user: dict = Depends(current_user)):
     return [UserPublic(**as_public_user(doc)) for doc in docs]
 
 
+@router.get("/signup-requests", response_model=list[SignupRequestPublic])
+async def list_signup_requests(user: dict = Depends(current_user)):
+    if user["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Director access required")
+    docs = await db.signup_requests.find({"status": "pending"}, {"_id": 0}).sort("created_at", 1).to_list(500)
+    return [SignupRequestPublic(**doc) for doc in docs]
+
+
+@router.post("/signup-requests/{request_id}/approve", response_model=UserPublic)
+async def approve_signup_request(request_id: str, body: SignupApproval, actor: dict = Depends(current_user)):
+    if actor["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Director access required")
+    signup = await db.signup_requests.find_one({"id": request_id, "status": "pending"}, {"_id": 0})
+    if not signup:
+        raise HTTPException(status_code=404, detail="Pending sign-up request not found")
+    if await db.users.find_one({"email": signup["email"]}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="An account already exists for this email")
+    manager_id = None
+    if body.role == "coordinator":
+        manager_id = body.manager_id
+        manager = await db.users.find_one({"id": manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1}) if manager_id else None
+        if not manager:
+            raise HTTPException(status_code=422, detail="Select an active Sales / Product Manager for this coordinator")
+    elif body.manager_id:
+        raise HTTPException(status_code=422, detail="Only coordinators can be assigned to a manager")
+    user = _new_user(name=signup["name"], email=signup["email"], password=secrets.token_urlsafe(32), role=body.role, manager_id=manager_id)
+    user.update({"is_active": False, "must_set_password": True, "created_by_id": actor["id"], "created_by_name": actor["name"]})
+    await _create_invited_user(user, actor, manager_id or None)
+    await db.signup_requests.update_one(
+        {"id": request_id, "status": "pending"},
+        {"$set": {"status": "approved", "reviewed_at": datetime.now(timezone.utc), "reviewed_by_id": actor["id"]}},
+    )
+    return UserPublic(**as_public_user(user))
+
+
+@router.post("/signup-requests/{request_id}/reject", response_model=OkResult)
+async def reject_signup_request(request_id: str, actor: dict = Depends(current_user)):
+    if actor["role"] != "admin":
+        raise HTTPException(status_code=403, detail="Director access required")
+    result = await db.signup_requests.update_one(
+        {"id": request_id, "status": "pending"},
+        {"$set": {"status": "rejected", "reviewed_at": datetime.now(timezone.utc), "reviewed_by_id": actor["id"]}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Pending sign-up request not found")
+    return OkResult(ok=True)
+
+
+@router.get("/salespeople", response_model=list[UserPublic])
+async def list_salespeople(user: dict = Depends(current_user)):
+    """Return only active accounts this user may assign as a project salesperson."""
+    if user["role"] == "admin":
+        query = {"is_active": True}
+    elif user["role"] == "manager":
+        query = {
+            "is_active": True,
+            "$or": [
+                {"id": user["id"]},
+                {"manager_id": user["id"], "role": "coordinator"},
+            ],
+        }
+    else:
+        query = {"id": user["id"], "is_active": True}
+    docs = await db.users.find(query, {"_id": 0}).sort("name", 1).to_list(1000)
+    return [UserPublic(**as_public_user(doc)) for doc in docs]
+
+
+@router.get("/reporting-manager")
+async def reporting_manager(user: dict = Depends(current_user)):
+    """Return the manager whose workspace is represented on printable reports."""
+    if user["role"] == "manager":
+        return {"name": user.get("name", "")}
+    if user["role"] == "coordinator" and user.get("manager_id"):
+        manager = await db.users.find_one(
+            {"id": user["manager_id"], "role": "manager"},
+            {"_id": 0, "name": 1},
+        )
+        return {"name": manager.get("name", "") if manager else ""}
+    return {"name": ""}
+
+
 @router.post("/users", response_model=UserPublic, status_code=201)
 async def create_user(body: UserCreate, creator: dict = Depends(current_user)):
     if creator["role"] == "admin" and body.role == "coordinator":
@@ -224,20 +457,26 @@ async def create_user(body: UserCreate, creator: dict = Depends(current_user)):
         manager_id = creator["id"]
     else:
         raise HTTPException(status_code=403, detail="Directors create Sales/Product Managers; managers create coordinators")
-    user = _new_user(name=body.name, email=body.email, password=body.password, role=body.role, manager_id=manager_id)
+    user = _new_user(name=body.name, email=body.email, password=secrets.token_urlsafe(32), role=body.role, manager_id=manager_id)
+    user.update({"is_active": False, "must_set_password": True})
     user["created_by_id"] = creator["id"]
     user["created_by_name"] = creator["name"]
-    try:
-        await db.users.insert_one(user)
-    except DuplicateKeyError as exc:
-        raise HTTPException(status_code=409, detail="A user with this email already exists") from exc
     owner_id = manager_id or (creator["id"] if creator["role"] == "manager" else None)
-    await record_audit(
-        "created", "users", user["id"], user["name"],
-        after={key: user.get(key) for key in ("name", "email", "role", "manager_id", "is_active")},
-        owner_id=owner_id, actor=creator,
-    )
+    await _create_invited_user(user, creator, owner_id)
     return UserPublic(**as_public_user(user))
+
+
+@router.post("/users/{user_id}/invite", response_model=OkResult)
+async def resend_user_invitation(user_id: str, actor: dict = Depends(current_user)):
+    target = await db.users.find_one({"id": user_id}, {"_id": 0})
+    if not target:
+        raise HTTPException(status_code=404, detail="User not found")
+    if actor["role"] != "admin" and not (actor["role"] == "manager" and target.get("role") == "coordinator" and target.get("manager_id") == actor["id"]):
+        raise HTTPException(status_code=403, detail="You cannot invite this user")
+    if not target.get("must_set_password"):
+        raise HTTPException(status_code=409, detail="This account has already set its password")
+    await _send_activation_email(target)
+    return OkResult(ok=True)
 
 
 @router.patch("/users/{user_id}", response_model=UserPublic)
@@ -257,6 +496,8 @@ async def update_user(user_id: str, body: UserUpdate, actor: dict = Depends(curr
         raise HTTPException(status_code=422, detail="Role cannot be empty")
     if actor["role"] == "admin" and target["id"] == actor["id"] and updates.get("role", target["role"]) != "admin":
         raise HTTPException(status_code=409, detail="You cannot change your own Director role")
+    if target.get("must_set_password") and updates.get("is_active") is True:
+        raise HTTPException(status_code=409, detail="The user must set their password from the emailed invitation first")
 
     next_role = updates.get("role", target["role"])
     if next_role == "coordinator":

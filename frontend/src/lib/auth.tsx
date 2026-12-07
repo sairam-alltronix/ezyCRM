@@ -1,5 +1,6 @@
 import { createContext, useContext, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useLocation } from "react-router-dom";
 import { apiGet } from "@/lib/api";
 import { endSession } from "@/lib/session";
 import type { AuthSession, UserPublic } from "@/lib/types";
@@ -20,12 +21,19 @@ export function useAuth(): AuthContextValue {
 
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
+  const location = useLocation();
   const sessionQuery = useQuery({
     queryKey: ["auth-session"],
     queryFn: () => apiGet<AuthSession>("/auth/session"),
     retry: false,
     staleTime: 0,
   });
+
+  // Activation links must work even when the invitation is opened in a browser
+  // that currently has another user's authenticated session.
+  if (location.pathname === "/activate") {
+    return <AuthScreen setupRequired={false} onAuthenticated={() => undefined} />;
+  }
 
   if (sessionQuery.isPending) {
     return <div className="grid min-h-screen place-items-center bg-background text-sm text-muted-foreground">Checking your session…</div>;

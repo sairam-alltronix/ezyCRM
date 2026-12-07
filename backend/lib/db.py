@@ -89,6 +89,19 @@ INDEXES["google_calendar_connections"] = [
 INDEXES["login_attempts"] = [
     IndexModel([("expires_at", ASCENDING)], name="attempt_expiry", expireAfterSeconds=0),
 ]
+INDEXES["activation_tokens"] = [
+    IndexModel([("token_hash", ASCENDING)], name="activation_token_unique", unique=True),
+    IndexModel([("user_id", ASCENDING)], name="activation_user"),
+    IndexModel([("expires_at", ASCENDING)], name="activation_expiry", expireAfterSeconds=0),
+]
+INDEXES["signup_requests"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="signup_status_created"),
+    IndexModel(
+        [("email", ASCENDING)], name="pending_signup_email_unique", unique=True,
+        partialFilterExpression={"status": "pending"},
+    ),
+]
 
 
 async def ensure_indexes() -> None:

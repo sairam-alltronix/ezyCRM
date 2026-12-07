@@ -1,8 +1,8 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, ChevronDown, ExternalLink, Pencil, Plus, FileSpreadsheet } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { ArrowRightLeft, ChevronDown, ExternalLink, Pencil, Plus, FileSpreadsheet, Printer } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiGet, apiPost } from "@/lib/api";
@@ -16,8 +16,11 @@ import { DeleteButton } from "@/components/DeleteButton";
 import { cn } from "@/lib/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
+import { useAuth } from "@/lib/auth";
 
 export default function Leads() {
+  const { user } = useAuth();
+  const isDirector = user.role === "admin";
   const nav = useNavigate();
   const [searchParams] = useSearchParams();
   const q = useQuery({ queryKey: ["leads"], queryFn: () => apiGet<Lead[]>("/leads") });
@@ -45,7 +48,7 @@ export default function Leads() {
         eyebrow="Sales funnel"
         title="Leads"
         subtitle="Capture enquiries, track follow-ups, and convert qualified leads into projects or quotes."
-        actions={<LeadDialog trigger={<Button data-testid="new-lead-button"><Plus className="size-4" /> New lead</Button>} />}
+        actions={<><Link to="/print/leads" target="_blank" className={buttonVariants({ variant: "outline" })} data-testid="leads-report-button"><Printer className="size-4" /> Lead report</Link><LeadDialog trigger={<Button data-testid="new-lead-button"><Plus className="size-4" /> New lead</Button>} /></>}
       />
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
@@ -89,6 +92,7 @@ export default function Leads() {
                 <TableCell>
                   <div className="font-medium">{l.company}</div>
                   <div className="text-xs text-muted-foreground">{l.contact_name}{l.phone ? ` · ${l.phone}` : ""}</div>
+                  {isDirector && <div className="mt-1 text-[11px] text-muted-foreground" data-testid={`lead-creator-${l.id}`}>Created by: <span className="text-foreground">{l.created_by_name || "Unknown"}</span></div>}
                 </TableCell>
                 <TableCell className="text-sm text-muted-foreground">{l.segment || "—"}</TableCell>
                 <TableCell className="max-w-64 truncate text-sm text-muted-foreground">{l.requirement || "—"}</TableCell>

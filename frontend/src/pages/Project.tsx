@@ -1,7 +1,7 @@
 import { useState } from "react";
-import { useNavigate } from "react-router-dom";
-import { Plus } from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { Link, useNavigate } from "react-router-dom";
+import { Plus, Printer } from "lucide-react";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PROJECT_STATUSES, fmtDate, fmtDateTime, statusLabel } from "@/lib/format";
 import { EmptyState, PageHeader, Panel } from "@/components/Field";
@@ -33,7 +33,7 @@ export default function Projects() {
         eyebrow="Execution pipeline"
         title="Projects"
         subtitle="Track trading orders through procurement and delivery, or manufacturing orders through In-Discussion and Manufacturing."
-        actions={<ProjectDialog onCreated={(p) => nav(`/projects/${p.id}`)} trigger={<Button data-testid="new-project-button"><Plus className="size-4" /> New project</Button>} />}
+        actions={<><Link to="/print/projects" target="_blank" className={buttonVariants({ variant: "outline" })} data-testid="projects-report-button"><Printer className="size-4" /> Project report</Link><ProjectDialog onCreated={(p) => nav(`/projects/${p.id}`)} trigger={<Button data-testid="new-project-button"><Plus className="size-4" /> New project</Button>} /></>}
       />
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">

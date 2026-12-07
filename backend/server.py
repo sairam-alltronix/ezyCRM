@@ -49,6 +49,8 @@ if APP_ENV == "production" and not COOKIE_SECURE:
     raise RuntimeError("COOKIE_SECURE=true is required when APP_ENV=production")
 if APP_ENV == "production" and not CORS_ORIGINS:
     raise RuntimeError("Set CORS_ORIGINS to the exact production frontend origin(s)")
+if APP_ENV == "production" and not os.environ.get("RECAPTCHA_SECRET_KEY", "").strip():
+    raise RuntimeError("RECAPTCHA_SECRET_KEY is required when APP_ENV=production")
 DEV_LAN_ORIGIN_REGEX = (
     r"^http://(?:localhost|127\.0\.0\.1|10\.\d{1,3}\.\d{1,3}\.\d{1,3}|"
     r"192\.168\.\d{1,3}\.\d{1,3}|172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}):5173$"

@@ -15,6 +15,7 @@ def normalize_email(value: str) -> str:
 class LoginInput(BaseModel):
     email: EmailStr
     password: str = Field(min_length=1, max_length=72)
+    recaptcha_token: str | None = Field(default=None, max_length=4096)
 
     @field_validator("email")
     @classmethod
@@ -22,10 +23,40 @@ class LoginInput(BaseModel):
         return normalize_email(value)
 
 
+class SignupRequestInput(BaseModel):
+    name: str = Field(min_length=1, max_length=100)
+    email: EmailStr
+    recaptcha_token: str | None = Field(default=None, max_length=4096)
+
+    @field_validator("name")
+    @classmethod
+    def trim_signup_name(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("Name cannot be blank")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_signup_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class SignupApproval(BaseModel):
+    role: Literal["manager", "coordinator", "staff"]
+    manager_id: str | None = None
+
+
+class PasswordActivation(BaseModel):
+    token: str = Field(min_length=32, max_length=200)
+    password: str = Field(min_length=12, max_length=72)
+
+
 class SetupInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: EmailStr
     password: str = Field(min_length=12, max_length=72)
+    recaptcha_token: str | None = Field(default=None, max_length=4096)
 
     @field_validator("name")
     @classmethod
@@ -44,7 +75,6 @@ class SetupInput(BaseModel):
 class UserCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: EmailStr
-    password: str = Field(min_length=12, max_length=72)
     role: UserRole = "staff"
     manager_id: str | None = None
 
@@ -103,6 +133,7 @@ class UserPublic(BaseModel):
     created_by_id: str | None = None
     created_by_name: str | None = None
     is_active: bool
+    must_set_password: bool = False
     created_at: datetime
     last_login_at: datetime | None = None
 
@@ -114,3 +145,10 @@ class AuthSession(BaseModel):
 
 class OkResult(BaseModel):
     ok: bool
+
+
+class SignupRequestPublic(BaseModel):
+    id: str
+    name: str
+    email: EmailStr
+    created_at: datetime

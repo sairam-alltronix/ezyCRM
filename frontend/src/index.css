@@ -142,6 +142,33 @@
     --sidebar-ring: #38bdf8;
 }
 
+.login-background {
+  position: relative;
+  isolation: isolate;
+  background-image:
+    radial-gradient(ellipse at 12% 18%, rgba(239, 68, 68, 0.11), transparent 38%),
+    radial-gradient(ellipse at 88% 82%, rgba(14, 165, 233, 0.12), transparent 42%);
+}
+
+.dark .login-background {
+  background-image:
+    radial-gradient(ellipse at 12% 18%, rgba(239, 68, 68, 0.16), transparent 38%),
+    radial-gradient(ellipse at 88% 82%, rgba(14, 165, 233, 0.16), transparent 42%);
+}
+
+.login-background::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image:
+    linear-gradient(to right, rgba(100, 116, 139, 0.07) 1px, transparent 1px),
+    linear-gradient(to bottom, rgba(100, 116, 139, 0.07) 1px, transparent 1px);
+  background-size: 56px 56px;
+  mask-image: radial-gradient(ellipse at center, black 5%, transparent 78%);
+  content: "";
+  pointer-events: none;
+}
+
 @layer base {
   * {
     @apply border-border outline-ring/50;
@@ -178,5 +205,10 @@ html:not(.dark) .text-slate-300 { color: #334155; }
   html, body { background: #ffffff !important; color: #0f172a !important; }
   .no-print { display: none !important; }
   .print-sheet { box-shadow: none !important; border: none !important; margin: 0 !important; max-width: none !important; }
+  .print-report-scroll { overflow: visible !important; }
+  .print-report-table { width: 100% !important; min-width: 0 !important; table-layout: fixed !important; }
+  .print-report-table th, .print-report-table td { min-width: 0 !important; white-space: normal !important; overflow-wrap: anywhere !important; word-break: normal !important; }
+  .print-report-table tr { break-inside: avoid; page-break-inside: avoid; }
+  .print-report-table thead { display: table-header-group; }
   @page { size: A4; margin: 12mm; }
 }

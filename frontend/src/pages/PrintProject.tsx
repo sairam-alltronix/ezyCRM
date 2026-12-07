@@ -53,7 +53,7 @@ export default function PrintProject() {
           <div className="py-24 text-center text-sm text-slate-500">{q.isLoading ? "Loading report…" : "Project not found or unavailable."}</div>
         ) : (
           <div className="border border-slate-500">
-            <Letterhead s={s} title="Project Report" right={
+            <Letterhead s={s} title="Project Report" showCompanyName={false} right={
               <div className="mt-2 text-[11px] text-slate-600">
                 <div className="font-mono" data-testid="print-project-number">{p.number}</div>
                 <div>Printed {fmtDate(new Date().toISOString().slice(0, 10))}</div>
@@ -73,6 +73,10 @@ export default function PrintProject() {
               <Grid testId="print-project-steps" head={["Stage", "Status", "Detail"]}
                 rows={p.steps.map((st) => [st.label, st.state === "done" ? "Done" : st.state === "active" ? "In progress" : "Pending", st.detail])} />
             </Section>
+            {p.business_type === "trading" && p.items?.length > 0 && <Section title="Trading line items">
+              <Grid testId="print-project-items" head={["Product / description", "Brand / Model / Part No", "Quantity", "Lead time", "BOM"]}
+                rows={p.items.map((item) => [item.product, [item.brand, item.model_no && `Model ${item.model_no}`, item.part_number && `PN ${item.part_number}`].filter(Boolean).join(" · ") || "—", `${item.qty} ${item.unit}`, item.lead_time || "—", item.bom_components?.length ? `${item.bom_components.length} components` : "—"])} />
+            </Section>}
             <Section title="Quotations (INR)">
               <Grid testId="print-project-quotes" head={["Quote", "Subject", "Status", "Value excl. GST", "Total incl. GST"]}
                 rows={d.quotes.map((x) => [`${x.number} R${x.revision}`, x.subject, statusLabel(x.status), inr(x.totals.subtotal), inr(x.totals.total)])} />

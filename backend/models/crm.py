@@ -139,6 +139,8 @@ class LeadInput(BaseModel):
 
 class Lead(LeadInput):
     id: str = Field(default_factory=_id)
+    created_by_id: Optional[str] = None
+    created_by_name: Optional[str] = None
     status: str = "new"
     project_id: Optional[str] = None
     created_at: datetime = Field(default_factory=_now)
@@ -148,6 +150,7 @@ class Lead(LeadInput):
 # ---------- projects ----------
 class ProjectInput(BaseModel):
     business_type: Literal["trading", "manufacturing"] = "trading"
+    items: list[LineItem] = Field(default_factory=list)
     customer_id: Optional[str] = None
     name: str = Field(min_length=1)
     customer_company: str = Field(min_length=1)

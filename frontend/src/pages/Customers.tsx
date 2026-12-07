@@ -13,10 +13,13 @@ import { useCrmMutation } from "@/lib/format";
 import type { Customer, CustomerInput } from "@/lib/types";
 import { OptionSelect } from "@/components/ProjectSelect";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
+import { useAuth } from "@/lib/auth";
 
 const blankCustomer = (): CustomerInput => ({ company: "", segment: "", division_department: "", contact_name: "", email: "", phone: "", gstin: "", billing_address: "", notes: "" });
 
 export default function Customers() {
+  const { user } = useAuth();
+  const isDirector = user.role === "admin";
   const [search, setSearch] = useState("");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
@@ -48,7 +51,7 @@ export default function Customers() {
       </div>
       <div className="divide-y divide-border">
         {rows.map((customer) => <div key={customer.id} className="grid gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center" data-testid={`customer-row-${customer.id}`}>
-          <div className="min-w-0"><div className="flex items-center gap-2 font-medium"><Building2 className="size-4 shrink-0 text-sky-500" /><Link to={`/customers/${customer.id}`} className="truncate hover:text-sky-400 hover:underline" data-testid={`customer-detail-link-${customer.id}`}>{customer.company}</Link></div><div className="mt-1 pl-6 font-mono text-[11px] text-muted-foreground">{customer.customer_number}{customer.division_department ? ` · ${customer.division_department}` : ""}</div>{customer.segment && <div className="mt-1 pl-6 text-[11px] text-sky-500">{customer.segment}</div>}{customer.gstin && <div className="mt-1 pl-6 font-mono text-[11px] text-muted-foreground">GSTIN {customer.gstin}</div>}</div>
+          <div className="min-w-0"><div className="flex items-center gap-2 font-medium"><Building2 className="size-4 shrink-0 text-sky-500" /><Link to={`/customers/${customer.id}`} className="truncate hover:text-sky-400 hover:underline" data-testid={`customer-detail-link-${customer.id}`}>{customer.company}</Link></div><div className="mt-1 pl-6 font-mono text-[11px] text-muted-foreground">{customer.customer_number}{customer.division_department ? ` · ${customer.division_department}` : ""}</div>{customer.segment && <div className="mt-1 pl-6 text-[11px] text-sky-500">{customer.segment}</div>}{customer.gstin && <div className="mt-1 pl-6 font-mono text-[11px] text-muted-foreground">GSTIN {customer.gstin}</div>}{isDirector && <div className="mt-1 pl-6 text-[11px] text-muted-foreground" data-testid={`customer-creator-${customer.id}`}>Created by: <span className="text-foreground">{customer.created_by_name || "Unknown"}</span></div>}</div>
           <div className="min-w-0 text-xs text-muted-foreground">{customer.contact_name && <div className="truncate text-foreground">{customer.contact_name}</div>}{customer.email && <div className="mt-1 flex items-center gap-1.5 truncate"><Mail className="size-3 shrink-0" />{customer.email}</div>}</div>
           <div className="min-w-0 text-xs text-muted-foreground">{customer.phone && <div className="flex items-center gap-1.5"><Phone className="size-3 shrink-0" />{customer.phone}</div>}{customer.billing_address && <div className="mt-1 flex items-start gap-1.5"><MapPin className="mt-0.5 size-3 shrink-0" /><span className="line-clamp-2">{customer.billing_address}</span></div>}</div>
           <div className="flex justify-end gap-1"><Button variant="ghost" size="icon-sm" title="Edit customer" data-testid={`edit-customer-${customer.id}`} onClick={() => editCustomer(customer)}><Pencil className="size-3.5" /></Button><DeleteButton path={`/customers/${customer.id}`} label="Customer" testId={`delete-customer-${customer.id}`} /></div>

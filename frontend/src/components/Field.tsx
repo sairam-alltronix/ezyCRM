@@ -13,20 +13,20 @@ export function Field({ label, children, className }: { label: string; children:
 
 export function PageHeader({ eyebrow, title, subtitle, actions }: { eyebrow: string; title: string; subtitle?: string; actions?: ReactNode }) {
   return (
-    <div className="mb-6 flex flex-wrap items-end justify-between gap-4 animate-rise">
-      <div>
+    <div className="mb-4 flex flex-col items-stretch justify-between gap-3 animate-rise sm:mb-6 sm:flex-row sm:items-end sm:gap-4">
+      <div className="min-w-0">
         <div className="text-[11px] font-medium uppercase tracking-[0.15em] text-sky-400">{eyebrow}</div>
-        <h1 className="mt-1 text-[28px] font-bold leading-tight tracking-[-0.02em]" data-testid="page-title">{title}</h1>
+        <h1 className="mt-1 text-2xl font-bold leading-tight tracking-[-0.02em] sm:text-[28px]" data-testid="page-title">{title}</h1>
         {subtitle && <p className="mt-1 max-w-2xl text-sm text-muted-foreground">{subtitle}</p>}
       </div>
-      {actions && <div className="flex flex-wrap items-center gap-2">{actions}</div>}
+      {actions && <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0">{actions}</div>}
     </div>
   );
 }
 
 export function Panel({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) {
   return (
-    <section data-testid={testId} className={cn("rounded-xl border border-border bg-card animate-rise", className)}>
+    <section data-testid={testId} className={cn("min-w-0 rounded-xl border border-border bg-card animate-rise", className)}>
       {children}
     </section>
   );
