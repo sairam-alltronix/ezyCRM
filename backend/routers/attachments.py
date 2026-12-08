@@ -31,7 +31,10 @@ ENTITY_COLLECTIONS = {
     "pi": ("proforma_invoices", "customer_company"), "po": ("purchase_orders", "customer_company"),
     "delivery": ("deliveries", "customer_company"),
 }
-bucket = AsyncIOMotorGridFSBucket(db, bucket_name="crm_files")
+def _gridfs_bucket() -> AsyncIOMotorGridFSBucket:
+    # Build the bucket inside the active async request loop. Creating it during
+    # module import binds Motor's client to a different event loop under Uvicorn.
+    return AsyncIOMotorGridFSBucket(db, bucket_name="crm_files")
 
 
 async def _entity(entity_type: str, entity_id: str) -> tuple[dict, str]:
@@ -70,6 +73,7 @@ async def upload_attachment(
     content = await file.read(MAX_FILE_SIZE + 1)
     if len(content) > MAX_FILE_SIZE:
         raise HTTPException(status_code=413, detail="Files must be 15 MB or smaller")
+    bucket = _gridfs_bucket()
     file_id = await bucket.upload_from_stream(filename, content, metadata={"content_type": content_type})
     row = {
         "id": str(uuid.uuid4()), "file_id": str(file_id), "filename": filename,
@@ -96,7 +100,7 @@ async def download_attachment(attachment_id: str):
     if not row:
         raise HTTPException(status_code=404, detail="Attachment not found")
     try:
-        stream = await bucket.open_download_stream(ObjectId(row["file_id"]))
+        stream = await _gridfs_bucket().open_download_stream(ObjectId(row["file_id"]))
     except Exception as exc:
         raise HTTPException(status_code=404, detail="Attachment data not found") from exc
 
@@ -116,7 +120,7 @@ async def delete_attachment(attachment_id: str):
     row = await db.attachments.find_one(scoped_query({"id": attachment_id}), {"_id": 0})
     if not row:
         raise HTTPException(status_code=404, detail="Attachment not found")
-    await bucket.delete(ObjectId(row["file_id"]))
+    await _gridfs_bucket().delete(ObjectId(row["file_id"]))
     await db.attachments.delete_one(scoped_query({"id": attachment_id}))
     await record_audit(
         "attachment_removed", ENTITY_COLLECTIONS[row["entity_type"]][0], row["entity_id"], row["entity_label"],

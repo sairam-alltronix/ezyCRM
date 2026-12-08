@@ -35,7 +35,9 @@ BACKUP_COLLECTIONS = (
 RESTORE_DATA_COLLECTIONS = BACKUP_COLLECTIONS
 MAX_BACKUP_SIZE = 512 * 1024 * 1024
 RESTORE_CONFIRMATION = "RESTORE ALL CRM DATA"
-gridfs_bucket = AsyncIOMotorGridFSBucket(db, bucket_name="crm_files")
+def _gridfs_bucket() -> AsyncIOMotorGridFSBucket:
+    # Construct lazily after the app's async event loop is running.
+    return AsyncIOMotorGridFSBucket(db, bucket_name="crm_files")
 
 
 async def _export_collection(name: str) -> list[dict[str, Any]]:
@@ -46,7 +48,7 @@ async def _export_collection(name: str) -> list[dict[str, Any]]:
         if name == "attachments":
             file_id = record.pop("file_id", None)
             if file_id:
-                stream = await gridfs_bucket.open_download_stream(ObjectId(file_id))
+                stream = await _gridfs_bucket().open_download_stream(ObjectId(file_id))
                 record["content_base64"] = base64.b64encode(await stream.read()).decode("ascii")
         # Preserve the string keys used by settings and sequence counters without
         # including Mongo's ObjectId implementation details in the export.
@@ -149,7 +151,7 @@ async def restore_backup(
                 row = dict(attachment)
                 content = base64.b64decode(row.pop("content_base64"))
                 filename = row["filename"]
-                row["file_id"] = str(await gridfs_bucket.upload_from_stream(filename, content, metadata={"content_type": row.get("content_type", "application/octet-stream")}))
+                row["file_id"] = str(await _gridfs_bucket().upload_from_stream(filename, content, metadata={"content_type": row.get("content_type", "application/octet-stream")}))
                 row.pop("_id", None)
                 await db.attachments.insert_one(row)
             continue
