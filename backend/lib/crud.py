@@ -145,7 +145,7 @@ async def migrate_customer_links() -> None:
             else:
                 by_owner_and_company[owner_and_company] = customer["id"]
     for collection, name_field in (
-        ("leads", "company"), ("projects", "customer_company"), ("quotes", "customer_company"),
+        ("leads", "company"), ("projects", "customer_company"), ("quotes", "customer_company"), ("invoices", "customer_company"),
         ("proforma_invoices", "customer_company"), ("purchase_orders", "customer_company"), ("deliveries", "customer_company"),
     ):
         cursor = db[collection].find(

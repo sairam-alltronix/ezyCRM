@@ -7,7 +7,7 @@ from pymongo.errors import DuplicateKeyError
 
 from lib.crud import audit_created, audit_updated, backfill_creator_names, migrate_customer_links, next_number, record_audit, scoped_query, stamp_creator, stamp_owner
 from lib.db import db
-from models.customers import Customer, CustomerInput, CustomerResult
+from models.customers import Company, CompanyInput, Customer, CustomerInput, CustomerResult
 
 router = APIRouter(tags=["customers"])
 
@@ -20,9 +20,88 @@ def _division_key(division: str) -> str:
     return " ".join(division.casefold().split())
 
 
+async def _ensure_company_links(customers: list[dict]) -> None:
+    """Create parent companies for legacy customer rows and link each row to its parent."""
+    for customer in customers:
+        if customer.get("company_id") or not customer.get("company"):
+            continue
+        name = customer["company"].strip()
+        key = _company_key(name)
+        owner_id = customer.get("owner_id")
+        candidate = Company(name=name)
+        await db.companies.update_one(
+            {"owner_id": owner_id, "name_key": key},
+            {"$setOnInsert": {**candidate.model_dump(), "name_key": key, **({"owner_id": owner_id} if owner_id else {})}},
+            upsert=True,
+        )
+        parent = await db.companies.find_one({"owner_id": owner_id, "name_key": key}, {"_id": 0, "id": 1})
+        if parent:
+            await db.customers.update_one({"id": customer["id"], "company_id": {"$exists": False}}, {"$set": {"company_id": parent["id"]}})
+            customer["company_id"] = parent["id"]
+
+
+async def _resolve_company(body: CustomerInput) -> tuple[str, str]:
+    if body.company_id:
+        parent = await db.companies.find_one(scoped_query({"id": body.company_id}), {"_id": 0, "id": 1, "name": 1})
+        if not parent:
+            raise HTTPException(status_code=422, detail="Select a valid company")
+        return parent["id"], parent["name"]
+    name = body.company.strip()
+    key = _company_key(name)
+    company = await db.companies.find_one(scoped_query({"name_key": key}), {"_id": 0})
+    if not company:
+        candidate = Company(name=name)
+        stored = stamp_owner({**candidate.model_dump(), "name_key": key})
+        try:
+            await db.companies.insert_one(stored)
+        except DuplicateKeyError:
+            company = await db.companies.find_one(scoped_query({"name_key": key}), {"_id": 0})
+        else:
+            await audit_created("companies", stored)
+            company = stored
+    return company["id"], company["name"]
+
+
+@router.get("/companies", response_model=list[Company])
+async def list_companies():
+    customer_docs = await db.customers.find(scoped_query(), {"_id": 0, "id": 1, "company": 1, "company_id": 1, "owner_id": 1}).to_list(10000)
+    await _ensure_company_links(customer_docs)
+    docs = await db.companies.find(scoped_query(), {"_id": 0}).sort("name", 1).to_list(10000)
+    counts: dict[str, int] = {}
+    for row in customer_docs:
+        if row.get("company_id"):
+            counts[row["company_id"]] = counts.get(row["company_id"], 0) + 1
+    return [Company(**{**doc, "customer_count": counts.get(doc["id"], 0)}) for doc in docs]
+
+
+@router.post("/companies", response_model=Company, status_code=201)
+async def create_company(body: CompanyInput):
+    company = Company(name=body.name)
+    stored = stamp_owner({**company.model_dump(), "name_key": _company_key(company.name)})
+    try:
+        await db.companies.insert_one(stored)
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="This company already exists") from exc
+    await audit_created("companies", stored)
+    return company
+
+
+@router.delete("/companies/{company_id}", response_model=CustomerResult)
+async def delete_company(company_id: str):
+    before = await db.companies.find_one(scoped_query({"id": company_id}), {"_id": 0})
+    if not before:
+        raise HTTPException(status_code=404, detail="Company not found")
+    if await db.customers.count_documents(scoped_query({"company_id": company_id})):
+        raise HTTPException(status_code=409, detail="This company has customer records. Remove or move them before deleting the company.")
+    await db.companies.delete_one(scoped_query({"id": company_id}))
+    await record_audit("deleted", "companies", company_id, before.get("name", company_id), before=before, owner_id=before.get("owner_id"))
+    return CustomerResult(ok=True)
+
+
 @router.get("/customers", response_model=list[Customer])
 async def list_customers():
     docs = await db.customers.find(scoped_query(), {"_id": 0}).sort("company", 1).to_list(10000)
+    await _ensure_company_links(docs)
     await backfill_creator_names("customers", docs)
     # Assign stable human-readable IDs to customer records created before this field existed.
     for doc in docs:
@@ -41,14 +120,12 @@ async def list_customers():
 @router.post("/customers", response_model=Customer, status_code=201)
 async def create_customer(body: CustomerInput):
     now = datetime.now(timezone.utc)
-    customer = Customer(**body.model_dump(), customer_number=await next_number("CUST"), created_at=now, updated_at=now)
-    try:
-        stored = stamp_owner(stamp_creator({**customer.model_dump(), "company_key": _company_key(customer.company), "division_key": _division_key(customer.division_department)}))
-        await db.customers.insert_one(stored)
-        await migrate_customer_links()
-        await audit_created("customers", stored)
-    except DuplicateKeyError as exc:
-        raise HTTPException(status_code=409, detail="This company and division already exist in Customer Master") from exc
+    company_id, company_name = await _resolve_company(body)
+    customer = Customer(**{**body.model_dump(), "company": company_name, "company_id": company_id}, customer_number=await next_number("CUST"), created_at=now, updated_at=now)
+    stored = stamp_owner(stamp_creator({**customer.model_dump(), "company_key": _company_key(customer.company), "division_key": _division_key(customer.division_department)}))
+    await db.customers.insert_one(stored)
+    await migrate_customer_links()
+    await audit_created("customers", stored)
     return customer
 
 
@@ -57,20 +134,18 @@ async def update_customer(customer_id: str, body: CustomerInput):
     current = await db.customers.find_one(scoped_query({"id": customer_id}), {"_id": 0})
     if not current:
         raise HTTPException(status_code=404, detail="Customer not found")
+    company_id, company_name = await _resolve_company(body)
     customer_number = current.get("customer_number") or await next_number("CUST")
     customer = Customer(
-        **body.model_dump(), customer_number=customer_number, id=customer_id,
+        **{**body.model_dump(), "company": company_name, "company_id": company_id}, customer_number=customer_number, id=customer_id,
         created_by_id=current.get("created_by_id"), created_by_name=current.get("created_by_name"),
         created_at=current["created_at"], updated_at=datetime.now(timezone.utc),
     )
-    try:
-        stored = {**customer.model_dump(), "company_key": _company_key(customer.company), "division_key": _division_key(customer.division_department)}
-        await db.customers.update_one(
-            scoped_query({"id": customer_id}),
-            {"$set": stored},
-        )
-    except DuplicateKeyError as exc:
-        raise HTTPException(status_code=409, detail="This company and division already exist in Customer Master") from exc
+    stored = {**customer.model_dump(), "company_key": _company_key(customer.company), "division_key": _division_key(customer.division_department)}
+    await db.customers.update_one(
+        scoped_query({"id": customer_id}),
+        {"$set": stored},
+    )
     await audit_updated("customers", current, {**stored, "owner_id": current.get("owner_id")})
     return customer
 
@@ -83,7 +158,7 @@ async def delete_customer(customer_id: str):
     result = await db.customers.delete_one(scoped_query({"id": customer_id}))
     if not result.deleted_count:
         raise HTTPException(status_code=404, detail="Customer not found")
-    for collection in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries"):
+    for collection in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries", "invoices"):
         await db[collection].update_many(scoped_query({"customer_id": customer_id}), {"$unset": {"customer_id": ""}})
     await record_audit("deleted", "customers", customer_id, before.get("company", customer_id), before=before, owner_id=before.get("owner_id"))
     return CustomerResult(ok=True)

@@ -20,15 +20,21 @@ logger = logging.getLogger(__name__)
 INDEXES: dict[str, list[IndexModel]] = {
     "status_checks": [IndexModel([("timestamp", DESCENDING)], name="timestamp_desc")],
 }
-for _coll in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries", "rmas"):
+for _coll in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries", "rmas", "invoices"):
     INDEXES[_coll] = [
         IndexModel([("id", ASCENDING)], name="id", unique=True),
         IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
         IndexModel([("created_at", DESCENDING)], name="created_desc"),
+        IndexModel([("owner_id", ASCENDING), ("created_at", DESCENDING)], name="owner_created_desc"),
     ]
     if _coll not in ("leads", "projects", "rmas"):
         INDEXES[_coll].append(IndexModel([("project_id", ASCENDING), ("created_at", DESCENDING)], name="project_created"))
     INDEXES[_coll].append(IndexModel([("customer_id", ASCENDING), ("owner_id", ASCENDING)], name="customer_owner"))
+INDEXES["invoices"].extend([
+    IndexModel([("owner_id", ASCENDING), ("invoice_date", DESCENDING)], name="owner_invoice_date"),
+    IndexModel([("number", ASCENDING)], name="invoice_number_unique", unique=True),
+    IndexModel([("owner_id", ASCENDING), ("project_id", ASCENDING), ("invoice_date", DESCENDING)], name="owner_project_invoice_date"),
+])
 INDEXES["attachments"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
     IndexModel([("owner_id", ASCENDING), ("entity_type", ASCENDING), ("entity_id", ASCENDING), ("created_at", DESCENDING)], name="owner_entity_created"),
@@ -42,8 +48,14 @@ INDEXES["customers"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
     IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
     IndexModel([("customer_number", ASCENDING)], name="customer_number_unique", unique=True, sparse=True),
-    IndexModel([("owner_id", ASCENDING), ("company_key", ASCENDING), ("division_key", ASCENDING)], name="customer_company_unique", unique=True),
+    IndexModel([("owner_id", ASCENDING), ("source_lead_id", ASCENDING)], name="customer_source_lead_unique", unique=True, partialFilterExpression={"source_lead_id": {"$type": "string"}}),
+    IndexModel([("owner_id", ASCENDING), ("company_id", ASCENDING)], name="customer_company"),
     IndexModel([("updated_at", DESCENDING)], name="customer_updated_desc"),
+]
+INDEXES["companies"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
+    IndexModel([("owner_id", ASCENDING), ("name_key", ASCENDING)], name="company_name_unique", unique=True),
 ]
 INDEXES["products"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
@@ -56,6 +68,8 @@ INDEXES["reminders"] = [
     IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
     IndexModel([("done", ASCENDING), ("due_date", ASCENDING)], name="done_due"),
     IndexModel([("entity_id", ASCENDING)], name="entity_id"),
+    IndexModel([("automation_key", ASCENDING)], name="automation_key_unique", unique=True, partialFilterExpression={"automation_key": {"$type": "string"}}),
+    IndexModel([("assigned_to_id", ASCENDING), ("due_date", ASCENDING)], name="assignee_due"),
 ]
 INDEXES["users"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
@@ -105,6 +119,13 @@ INDEXES["signup_requests"] = [
 
 
 async def ensure_indexes() -> None:
+    # Allow multiple customer/contact records under the same company and division.
+    try:
+        existing_customer_indexes = await db.customers.index_information()
+        if "customer_company_unique" in existing_customer_indexes:
+            await db.customers.drop_index("customer_company_unique")
+    except Exception as exc:
+        logger.error("ensure_indexes(customers.legacy_company_unique): %s", exc)
     for collection, models in INDEXES.items():
         for model in models:  # one at a time so a bad spec skips only itself
             try:

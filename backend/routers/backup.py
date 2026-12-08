@@ -22,6 +22,7 @@ BACKUP_COLLECTIONS = (
     "quotes",
     "proforma_invoices",
     "purchase_orders",
+    "invoices",
     "deliveries",
     "rmas",
     "reminders",
@@ -91,9 +92,11 @@ async def _read_backup(backup_file: UploadFile) -> dict[str, Any]:
     if data.get("format_version") != 1 or not isinstance(data.get("collections"), dict):
         raise HTTPException(status_code=400, detail="Backup format version is not supported")
     collections = data["collections"]
-    required = set(BACKUP_COLLECTIONS) - {"attachments"}
+    # New collections are optional for format v1 so older exports remain restorable.
+    required = set(BACKUP_COLLECTIONS) - {"attachments", "invoices"}
     if not required.issubset(collections):
         raise HTTPException(status_code=400, detail="Backup is missing one or more required CRM collections")
+    collections.setdefault("invoices", [])
     for name, rows in collections.items():
         if name not in {*BACKUP_COLLECTIONS, "users"} or not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise HTTPException(status_code=400, detail=f"Backup collection '{name}' is invalid")

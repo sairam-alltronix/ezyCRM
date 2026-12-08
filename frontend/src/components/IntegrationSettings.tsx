@@ -4,6 +4,7 @@ import { CheckCircle2, Copy, Mail, Save, Send, ShieldCheck } from "lucide-react"
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Field, Panel } from "@/components/Field";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import type { IntegrationConfiguration } from "@/lib/types";
@@ -41,6 +42,7 @@ export function IntegrationSettings() {
   const query = useQuery({ queryKey: ["integration-configuration"], queryFn: () => apiGet<IntegrationConfiguration>("/integrations/configuration") });
   const [form, setForm] = useState<IntegrationForm>(emptyForm);
   const [testPending, setTestPending] = useState(false);
+  const mailProvider = form.smtp_host === "smtp.gmail.com" ? "gmail" : form.smtp_host === "smtp.office365.com" ? "microsoft365" : "custom";
 
   useEffect(() => {
     if (!query.data) return;
@@ -87,6 +89,10 @@ export function IntegrationSettings() {
   const text = (key: "smtp_host" | "smtp_username" | "smtp_from_address" | "smtp_reply_to" | "email_from_name" | "google_client_id" | "google_redirect_uri", label: string, placeholder = "") => (
     <Field label={label}><Input value={form[key]} placeholder={placeholder} onChange={(event) => setForm({ ...form, [key]: event.target.value })} /></Field>
   );
+  const chooseMailProvider = (provider: string) => {
+    if (provider === "gmail") setForm((current) => ({ ...current, smtp_host: "smtp.gmail.com", smtp_port: 587, smtp_use_ssl: false }));
+    else if (provider === "microsoft365") setForm((current) => ({ ...current, smtp_host: "smtp.office365.com", smtp_port: 587, smtp_use_ssl: false }));
+  };
 
   if (query.isError) return <Panel className="p-5"><p className="text-sm text-destructive">Service configuration could not be loaded. Director access is required.</p></Panel>;
 
@@ -98,14 +104,24 @@ export function IntegrationSettings() {
           {query.data?.smtp_configured && <span className="flex items-center gap-1 text-xs text-emerald-600"><CheckCircle2 className="size-3.5" /> Configured</span>}
         </div>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-          {text("smtp_host", "SMTP host", "smtp.office365.com")}
+          <Field label="Email provider"><Select value={mailProvider} onValueChange={chooseMailProvider}><SelectTrigger className="w-full" data-testid="smtp-provider"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="gmail">Gmail / Google Workspace</SelectItem><SelectItem value="microsoft365">Microsoft 365</SelectItem><SelectItem value="custom">Other SMTP</SelectItem></SelectContent></Select></Field>
+          {text("smtp_host", "SMTP host", "smtp.gmail.com")}
           <Field label="SMTP port"><Input type="number" min={1} max={65535} value={form.smtp_port} onChange={(event) => setForm({ ...form, smtp_port: Number(event.target.value || 587) })} /></Field>
-          {text("smtp_username", "SMTP username", "mailbox@company.com")}
-          <Field label="SMTP password"><Input type="password" autoComplete="new-password" value={form.smtp_password} placeholder={query.data?.smtp_password_configured ? "Saved; leave blank to keep current password" : "Enter mailbox password or app password"} onChange={(event) => setForm({ ...form, smtp_password: event.target.value, clear_smtp_password: false })} /></Field>
-          {text("smtp_from_address", "From address", "mailbox@company.com")}
+          {text("smtp_username", "SMTP username", mailProvider === "gmail" ? "youraddress@gmail.com" : "mailbox@company.com")}
+          <Field label={mailProvider === "gmail" ? "Google app password" : "SMTP password"}><Input type="password" autoComplete="new-password" value={form.smtp_password} placeholder={query.data?.smtp_password_configured ? "Saved; leave blank to keep current password" : mailProvider === "gmail" ? "Use a Google app password, not your account password" : "Enter mailbox password or app password"} onChange={(event) => setForm({ ...form, smtp_password: event.target.value, clear_smtp_password: false })} /></Field>
+          {text("smtp_from_address", "From address", mailProvider === "gmail" ? "youraddress@gmail.com" : "mailbox@company.com")}
           {text("email_from_name", "From name", "EzyCRM by Alltronix")}
           {text("smtp_reply_to", "Reply-to address (optional)")}
         </div>
+        {mailProvider === "gmail" && <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3 text-xs leading-relaxed text-muted-foreground" data-testid="gmail-smtp-guide">
+          <p className="font-medium text-foreground">Gmail setup</p>
+          <ol className="mt-1 list-decimal space-y-1 pl-4">
+            <li>Turn on <a className="text-primary underline" href="https://myaccount.google.com/signinoptions/two-step-verification" target="_blank" rel="noreferrer">2-Step Verification</a> for the sending Google account.</li>
+            <li>Create a <a className="text-primary underline" href="https://myaccount.google.com/apppasswords" target="_blank" rel="noreferrer">Google app password</a> and enter it above. Google requires 2-Step Verification for app passwords; use this generated password instead of your normal account password.</li>
+            <li>Use the full Gmail address for both SMTP username and From address. This preset uses <code>smtp.gmail.com</code>, port <code>587</code>, and STARTTLS.</li>
+          </ol>
+          <p className="mt-2">For Google Workspace accounts, your administrator may need to allow SMTP access for the account.</p>
+        </div>}
         <label className="flex items-start gap-2 text-sm"><Checkbox checked={form.smtp_use_ssl} onCheckedChange={(checked) => setForm({ ...form, smtp_use_ssl: checked === true })} /><span><span className="font-medium">Use implicit SSL</span><span className="block text-xs text-muted-foreground">Leave off for STARTTLS, normally port 587. Enable for providers requiring SSL, often port 465.</span></span></label>
         {query.data?.smtp_password_configured && <label className="flex items-center gap-2 text-xs text-muted-foreground"><Checkbox checked={form.clear_smtp_password} onCheckedChange={(checked) => setForm({ ...form, clear_smtp_password: checked === true, smtp_password: "" })} /> Clear saved SMTP password</label>}
         <div className="flex flex-wrap items-center gap-2 border-t border-border pt-4">

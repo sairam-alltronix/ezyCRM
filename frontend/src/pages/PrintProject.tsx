@@ -51,7 +51,7 @@ export default function PrintProject() {
       { name: "Execution", headers: ["Stage", "Status", "Detail"], rows: p.steps.map((step) => [step.label, step.state === "done" ? "Done" : step.state === "active" ? "In progress" : "Pending", step.detail]) },
       { name: "Trading items", headers: ["Product / description", "Brand", "Model No", "Part No", "Quantity", "Unit", "Lead time", "BOM components"], rows: p.items.map((item) => [item.product, item.brand, item.model_no, item.part_number, item.qty, item.unit, item.lead_time, item.bom_components?.length ?? 0]) },
       { name: "Quotations", headers: ["Quote", "Subject", "Status", "Value excl. GST (INR)", "Total incl. GST (INR)"], rows: d.quotes.map((quote) => [`${quote.number} R${quote.revision}`, quote.subject, statusLabel(quote.status), quote.totals.subtotal, quote.totals.total]) },
-      { name: "Customer PI", headers: ["PI no.", "PI date", "Customer PO", "OA no.", "OA date", "Amount", "Received", "Status"], rows: d.pis.map((pi) => [pi.number, pi.pi_date, pi.customer_po_number, pi.oa_number, pi.oa_date, pi.amount, pi.amount_received, statusLabel(pi.status)]) },
+      { name: "Customer orders", headers: ["Document type", "Document no.", "Date", "Customer PO", "Order value", "Advance received", "Status"], rows: d.pis.map((pi) => [(pi.document_type ?? "pi") === "oa" ? "Sales Order / OA" : "PI", (pi.document_type ?? "pi") === "oa" ? pi.oa_number : pi.number, (pi.document_type ?? "pi") === "oa" ? pi.oa_date : pi.pi_date, pi.customer_po_number, pi.amount, (pi.document_type ?? "pi") === "oa" ? "—" : pi.amount_received, statusLabel(pi.status)]) },
       { name: "OEM purchase orders", headers: ["PO no.", "PO date", "OEM", "Value (USD)", "Payment terms", "Freight terms", "Material ETA", "Status"], rows: d.pos.map((po) => [po.number, po.po_date, po.oem_name, po.amount, po.payment_terms, po.freight_terms, po.expected_date, statusLabel(po.status)]) },
       { name: "Deliveries", headers: ["Delivery", "Material", "Transporter", "LR no.", "Dispatch date", "Invoice", "Expected date", "Delivered date", "Status"], rows: d.deliveries.map((delivery) => [delivery.number, delivery.description, delivery.carrier, delivery.tracking_number, delivery.dispatch_date, delivery.invoice_number, delivery.expected_date, delivery.delivered_date, statusLabel(delivery.status)]) },
       { name: "Open reminders", headers: ["Due", "Action", "Linked to"], rows: d.reminders.filter((reminder) => !reminder.done).map((reminder) => [reminder.due_date, reminder.title, `${ENTITY_LABEL[reminder.entity_type]} · ${reminder.entity_label}`]) },
@@ -106,9 +106,9 @@ export default function PrintProject() {
               <Grid testId="print-project-quotes" head={["Quote", "Subject", "Status", "Value excl. GST", "Total incl. GST"]}
                 rows={d.quotes.map((x) => [`${x.number} R${x.revision}`, x.subject, statusLabel(x.status), inr(x.totals.subtotal), inr(x.totals.total)])} />
             </Section>
-            <Section title="Customer PI & order acknowledgement">
-              <Grid testId="print-project-pis" head={["PI no. / date", "Customer PO", "OA no. / date", "Amount", "Received", "Status"]}
-                rows={d.pis.map((x) => [`${x.number} · ${fmtDate(x.pi_date)}`, x.customer_po_number || "—", x.oa_number ? `${x.oa_number} · ${fmtDate(x.oa_date)}` : "—", inr(x.amount), inr(x.amount_received), statusLabel(x.status)])} />
+            <Section title="Customer PI / Sales Orders">
+              <Grid testId="print-project-pis" head={["Type / document", "Customer PO", "Order value", "Advance received", "Status"]}
+                rows={d.pis.map((x) => [(x.document_type ?? "pi") === "oa" ? `Sales Order / OA ${x.oa_number} · ${fmtDate(x.oa_date)}` : `PI ${x.number} · ${fmtDate(x.pi_date)}`, x.customer_po_number || "—", inr(x.amount), (x.document_type ?? "pi") === "oa" ? "—" : inr(x.amount_received), statusLabel(x.status)])} />
             </Section>
             <Section title="Purchase orders to OEM (USD)">
               <Grid testId="print-project-pos" head={["PO no. / date", "OEM", "Value", "Terms", "Material ETA", "Status"]}

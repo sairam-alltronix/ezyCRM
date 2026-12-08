@@ -18,13 +18,13 @@ ENTITY_COLLECTIONS = {
     "lead": ("leads", lambda d: f"{d['company']} · {d['contact_name']}"),
     "project": ("projects", lambda d: f"{d['number']} · {d['name']}"),
     "quote": ("quotes", lambda d: f"{d['number']} · {d['customer_company']}"),
-    "pi": ("proforma_invoices", lambda d: f"{d['number']} · {d['customer_company']}"),
+    "pi": ("proforma_invoices", lambda d: f"{d.get('number') or d.get('oa_number') or 'Customer order'} · {d['customer_company']}"),
     "po": ("purchase_orders", lambda d: f"{d['number']} · {d['oem_name']}"),
     "delivery": ("deliveries", lambda d: f"{d['number']} · {d['customer_company']}"),
     "rma": ("rmas", lambda d: f"{d['rma_no']} · {d['customer_company']}"),
 }
 ENTITY_NAMES = {"general": "General", "lead": "Lead", "project": "Project", "quote": "Quote",
-                "pi": "Customer PI", "po": "OEM PO", "delivery": "Delivery", "rma": "RMA"}
+                "pi": "Customer PI / Sales Order", "po": "OEM PO", "delivery": "Delivery", "rma": "RMA"}
 
 
 def to_out(doc: dict, today: str) -> ReminderOut:
@@ -51,16 +51,38 @@ async def _entity_label(entity_type: str, entity_id: str | None) -> str:
 
 
 @router.get("/reminders", response_model=list[ReminderOut])
-async def list_reminders():
+async def list_reminders(user: dict = Depends(current_user)):
     today = today_iso()
-    docs = await db.reminders.find(scoped_query(), {"_id": 0}).sort("due_date", 1).to_list(2000)
+    scope = scoped_query()
+    if user.get("role") == "coordinator":
+        scope = {"$and": [scope, {"assigned_to_id": user["id"]}]}
+    docs = await db.reminders.find(scope, {"_id": 0}).sort("due_date", 1).to_list(2000)
     return [to_out(d, today) for d in docs]
+
+
+async def _task_assignment(body: ReminderInput, user: dict) -> tuple[str, str, str | None]:
+    owner_id = user.get("manager_id") if user.get("role") == "coordinator" else user.get("id")
+    target_id = body.assigned_to_id or user["id"]
+    target = await db.users.find_one({"id": target_id, "is_active": True}, {"_id": 0, "id": 1, "name": 1, "role": 1, "manager_id": 1})
+    if not target:
+        raise HTTPException(status_code=422, detail="Select an active employee")
+    if user.get("role") == "manager" and target_id != user["id"] and (target.get("role") != "coordinator" or target.get("manager_id") != user["id"]):
+        raise HTTPException(status_code=403, detail="Managers can assign tasks only to their own coordinators")
+    if user.get("role") == "coordinator" and target_id != user["id"]:
+        raise HTTPException(status_code=403, detail="Coordinators can assign tasks only to themselves")
+    if user.get("role") == "admin":
+        if target.get("role") == "coordinator":
+            owner_id = target.get("manager_id")
+        elif target.get("role") == "manager":
+            owner_id = target["id"]
+    return target_id, target.get("name", ""), owner_id
 
 
 @router.post("/reminders", response_model=ReminderOut)
 async def create_reminder(body: ReminderInput, user: dict = Depends(current_user)):
     label = await _entity_label(body.entity_type, body.entity_id)
-    r = Reminder(**body.model_dump(), entity_label=label)
+    target_id, target_name, owner_id = await _task_assignment(body, user)
+    r = Reminder(**{**body.model_dump(), "entity_label": label, "assigned_to_id": target_id, "assigned_to_name": target_name, "owner_id": owner_id})
     stored = stamp_owner(r.model_dump())
     stored.update(await sync_reminder_calendar(stored, user["id"]))
     await db.reminders.insert_one(stored)
@@ -71,10 +93,14 @@ async def create_reminder(body: ReminderInput, user: dict = Depends(current_user
 @router.put("/reminders/{id}", response_model=ReminderOut)
 async def update_reminder(id: str, body: ReminderInput, user: dict = Depends(current_user)):
     before = await get_or_404("reminders", id, "Reminder")
+    if user.get("role") == "coordinator" and before.get("assigned_to_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="This task is assigned to another employee")
     label = await _entity_label(body.entity_type, body.entity_id)
-    updated_candidate = {**before, **body.model_dump(), "entity_label": label}
+    target_id, target_name, _ = await _task_assignment(body, user)
+    updates = {**body.model_dump(), "entity_label": label, "assigned_to_id": target_id, "assigned_to_name": target_name}
+    updated_candidate = {**before, **updates}
     sync_updates = await sync_reminder_calendar(updated_candidate, user["id"])
-    await db.reminders.update_one({"id": id}, {"$set": {**body.model_dump(), "entity_label": label, **sync_updates}})
+    await db.reminders.update_one({"id": id}, {"$set": {**updates, **sync_updates}})
     updated = await get_or_404("reminders", id)
     await audit_updated("reminders", before, updated)
     return to_out(updated, today_iso())
@@ -83,6 +109,8 @@ async def update_reminder(id: str, body: ReminderInput, user: dict = Depends(cur
 @router.patch("/reminders/{id}/toggle", response_model=ReminderOut)
 async def toggle_reminder(id: str, user: dict = Depends(current_user)):
     doc = await get_or_404("reminders", id, "Reminder")
+    if user.get("role") == "coordinator" and doc.get("assigned_to_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="This task is assigned to another employee")
     done = not doc.get("done", False)
     candidate = {**doc, "done": done}
     sync_updates = await sync_reminder_calendar(candidate, user["id"])
@@ -95,6 +123,8 @@ async def toggle_reminder(id: str, user: dict = Depends(current_user)):
 @router.delete("/reminders/{id}")
 async def delete_reminder(id: str, user: dict = Depends(current_user)):
     reminder = await get_or_404("reminders", id, "Reminder")
+    if user.get("role") == "coordinator" and reminder.get("assigned_to_id") != user["id"]:
+        raise HTTPException(status_code=403, detail="This task is assigned to another employee")
     await sync_reminder_calendar(reminder, user["id"], remove=True)
     return await delete_or_404("reminders", id)
 

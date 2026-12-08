@@ -113,6 +113,19 @@ async def test_backup_validation_accepts_versioned_export_and_reports_collection
 
 
 @pytest.mark.asyncio
+async def test_backup_validation_migrates_older_exports_without_invoice_collection():
+    from routers.backup import BACKUP_COLLECTIONS, _read_backup
+
+    collections = {name: [] for name in BACKUP_COLLECTIONS if name != "invoices"}
+    payload = {"format": "bizaxis-crm-backup", "format_version": 1, "collections": collections}
+    uploaded = UploadFile(filename="older-crm.json", file=io.BytesIO(json.dumps(payload).encode()))
+
+    result = await _read_backup(uploaded)
+
+    assert result["collections"]["invoices"] == []
+
+
+@pytest.mark.asyncio
 async def test_backup_validation_rejects_wrong_format():
     from routers.backup import _read_backup
 

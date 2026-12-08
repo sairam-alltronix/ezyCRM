@@ -10,6 +10,7 @@ type Props = {
   updates: HistoryEvent[];
   fallbackUpdate?: string;
   testId: string;
+  iconOnly?: boolean;
 };
 
 function whatsappNumber(value: string) {
@@ -22,7 +23,7 @@ function whatsappNumber(value: string) {
   return digits.length >= 8 && digits.length <= 15 ? digits : "";
 }
 
-export function WhatsAppFollowUp({ phone, contactName, companyName, recordLabel, updates, fallbackUpdate, testId }: Props) {
+export function WhatsAppFollowUp({ phone, contactName, companyName, recordLabel, updates, fallbackUpdate, testId, iconOnly = false }: Props) {
   const number = whatsappNumber(phone);
   const recentUpdates = updates
     .filter((update) => update.note.trim())
@@ -42,15 +43,16 @@ export function WhatsAppFollowUp({ phone, contactName, companyName, recordLabel,
   return (
     <Button
       type="button"
-      size="sm"
+      size={iconOnly ? "icon-sm" : "sm"}
       variant="outline"
-      className="border-[#25D366] bg-[#25D366] text-xs font-medium text-white hover:border-[#20bd5a] hover:bg-[#20bd5a] hover:text-white focus-visible:ring-[#25D366]/30"
+      className={`border-[#25D366] bg-[#25D366] text-xs font-medium text-white hover:border-[#20bd5a] hover:bg-[#20bd5a] hover:text-white focus-visible:ring-[#25D366]/30 ${iconOnly ? "p-0" : ""}`}
       data-testid={testId}
+      aria-label={iconOnly ? "WhatsApp follow-up" : undefined}
       title={number ? "Open a WhatsApp follow-up draft" : "Add a valid customer phone number to use WhatsApp"}
       disabled={!number}
       onClick={() => window.open(`https://wa.me/${number}?text=${encodeURIComponent(draft)}`, "_blank", "noopener,noreferrer")}
     >
-      <SiWhatsapp className="size-3.5 shrink-0" /> WhatsApp
+      <SiWhatsapp className="size-3.5 shrink-0" /> {!iconOnly && "WhatsApp"}
     </Button>
   );
 }

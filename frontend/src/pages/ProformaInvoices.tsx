@@ -24,14 +24,14 @@ export default function ProformaInvoices() {
   const rows = all.filter(
     (x) => (filter === "all" || x.status === filter) && (!term || `${x.number} ${x.oa_number} ${x.customer_po_number} ${x.customer_company}`.toLowerCase().includes(term)),
   );
-  const outstanding = all.filter((x) => !["paid", "cancelled"].includes(x.status)).reduce((a, x) => a + Math.max(x.amount - x.amount_received, 0), 0);
+  const outstanding = all.filter((x) => (x.document_type ?? "pi") === "pi" && !["paid", "cancelled"].includes(x.status)).reduce((a, x) => a + Math.max(x.amount - x.amount_received, 0), 0);
 
   return (
     <div>
       <PageHeader
         eyebrow="Customer orders · INR"
-        title="Customer PI & OA tracking"
-        subtitle="Record the PI and Order Acknowledgement made in your ERP, then track customer confirmation, advance and balance payments."
+        title="Customer PI & Sales Order tracking"
+        subtitle="Advance terms use a PI; credit-only terms use a Sales Order / Order Acknowledgement (OA). Track order value and PI receivables separately."
         actions={
           <>
             <div className="mr-2 text-right">
@@ -57,11 +57,11 @@ export default function ProformaInvoices() {
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead>PI no. / date</TableHead>
+            <TableHead>Document no. / date</TableHead>
               <TableHead>Customer</TableHead>
               <TableHead>Customer PO</TableHead>
               <TableHead>OA no. / date</TableHead>
-              <TableHead className="text-right">Amount</TableHead>
+              <TableHead className="text-right">PI / order value</TableHead>
               <TableHead className="text-right">Received / balance</TableHead>
               <TableHead>Exp. delivery</TableHead>
               <TableHead>Status</TableHead>
@@ -72,8 +72,9 @@ export default function ProformaInvoices() {
             {rows.map((x) => (
               <TableRow key={x.id} data-testid={`pi-row-${x.id}`}>
                 <TableCell>
-                  <div className="font-mono text-xs text-sky-300" data-testid={`pi-number-${x.id}`}>{x.number}</div>
-                  <div className="font-mono text-[11px] text-muted-foreground">{fmtDate(x.pi_date)}</div>
+                  <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{(x.document_type ?? "pi") === "oa" ? "Sales Order / OA" : "Proforma invoice"}</div>
+                  <div className="font-mono text-xs text-sky-300" data-testid={`pi-number-${x.id}`}>{(x.document_type ?? "pi") === "oa" ? x.oa_number : x.number}</div>
+                  <div className="font-mono text-[11px] text-muted-foreground">{fmtDate((x.document_type ?? "pi") === "oa" ? x.oa_date : x.pi_date)}</div>
                 </TableCell>
                 <TableCell>
                   <Link to={`/projects/${x.project_id}`} className="font-medium hover:text-sky-300">{x.customer_company}</Link>
@@ -84,23 +85,22 @@ export default function ProformaInvoices() {
                   <div className="font-mono text-[11px] text-muted-foreground">{x.customer_po_date ? fmtDate(x.customer_po_date) : ""}</div>
                 </TableCell>
                 <TableCell>
-                  <div className="font-mono text-xs" data-testid={`pi-oa-${x.id}`}>{x.oa_number || "—"}</div>
-                  <div className="font-mono text-[11px] text-muted-foreground">{x.oa_date ? fmtDate(x.oa_date) : ""}</div>
+                  <div className="font-mono text-xs" data-testid={`pi-oa-${x.id}`}>{(x.document_type ?? "pi") === "oa" ? "—" : x.oa_number || "—"}</div>
+                  <div className="font-mono text-[11px] text-muted-foreground">{(x.document_type ?? "pi") === "oa" || !x.oa_date ? "" : fmtDate(x.oa_date)}</div>
                 </TableCell>
                 <TableCell className="text-right font-mono text-inr tabular">{inr(x.amount)}</TableCell>
                 <TableCell className="text-right font-mono text-xs tabular">
-                  <div>{inr(x.amount_received)}</div>
-                  <div className="text-muted-foreground" data-testid={`pi-balance-${x.id}`}>{inr(Math.max(x.amount - x.amount_received, 0))}</div>
+                  {(x.document_type ?? "pi") === "oa" ? <span className="text-muted-foreground">Not a PI</span> : <><div>{inr(x.amount_received)}</div><div className="text-muted-foreground" data-testid={`pi-balance-${x.id}`}>{inr(Math.max(x.amount - x.amount_received, 0))}</div></>}
                 </TableCell>
                 <TableCell className="font-mono text-xs">{fmtDate(x.expected_delivery_date)}</TableCell>
                 <TableCell><StatusMenu path={`/proforma-invoices/${x.id}`} status={x.status} options={PI_STATUSES} testId={`pi-status-${x.id}`} /></TableCell>
                 <TableCell>
                   <div className="flex items-center justify-end gap-1">
                     <PODialog fromPi={x} trigger={<Button variant="ghost" size="icon-sm" title="Record PO to OEM" data-testid={`pi-create-po-${x.id}`}><ShoppingBag className="size-3.5" /></Button>} />
-                    <ReminderDialog compact entityType="pi" entityId={x.id} entityLabel={`${x.number} · ${x.customer_company}`} defaultTitle={`Collect payment for ${x.number}`} triggerTestId={`pi-reminder-${x.id}`} />
-                    <HistorySheet title={x.number} history={x.history} testId={`pi-history-${x.id}`} />
+                    <ReminderDialog compact entityType="pi" entityId={x.id} entityLabel={`${x.number || x.oa_number} · ${x.customer_company}`} defaultTitle={(x.document_type ?? "pi") === "oa" ? `Follow up on Sales Order / OA ${x.oa_number}` : `Collect payment for ${x.number}`} triggerTestId={`pi-reminder-${x.id}`} />
+                    <HistorySheet title={x.number || `OA ${x.oa_number}`} history={x.history} testId={`pi-history-${x.id}`} />
                     <PIDialog pi={x} trigger={<Button variant="ghost" size="icon-sm" data-testid={`pi-edit-${x.id}`}><Pencil className="size-3.5" /></Button>} />
-                    <DeleteButton path={`/proforma-invoices/${x.id}`} label="PI" testId={`pi-delete-${x.id}`} />
+                    <DeleteButton path={`/proforma-invoices/${x.id}`} label={(x.document_type ?? "pi") === "oa" ? "Sales Order / OA" : "PI"} testId={`pi-delete-${x.id}`} />
                   </div>
                 </TableCell>
               </TableRow>

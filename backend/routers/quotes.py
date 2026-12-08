@@ -41,15 +41,100 @@ def _priced(items: list[LineItem], b) -> list[LineItem]:
 
 
 @router.get("/reports/margin", response_model=MarginReport)
-async def margin_report(manager_id: str | None = Query(default=None), user: dict = Depends(current_user)):
-    """Quoted margin = selling subtotal − landed cost, for every quote not lost; won = status won."""
-    months: dict[str, MarginRow] = {}
-    customers: dict[str, MarginRow] = {}
-    segments: dict[str, MarginRow] = {}
+async def margin_report(
+    manager_id: str | None = Query(default=None),
+    start_date: date | None = Query(default=None),
+    end_date: date | None = Query(default=None),
+    user: dict = Depends(current_user),
+):
+    """Historical quoted margin from saved quote snapshots; dates filter quote creation date."""
+    if start_date and end_date and start_date > end_date:
+        raise HTTPException(status_code=422, detail="start_date must be on or before end_date")
+    if user.get("role") not in {"admin", "manager"}:
+        raise HTTPException(status_code=403, detail="Manager access required for profitability reports")
+
+    buckets: dict[str, dict[str, dict[str, object]]] = {
+        name: {} for name in ("months", "customers", "segments", "brands", "products", "employees")
+    }
+
+    def add(bucket_name: str, key: str, label: str, quote_id: str, value: float, margin: float, won: bool):
+        bucket = buckets[bucket_name]
+        row = bucket.setdefault(key, {
+            "label": label, "quote_ids": set(), "all_quote_ids": set(), "won_quote_ids": set(), "quoted_value": 0.0, "quoted_margin": 0.0,
+            "won_value": 0.0, "won_margin": 0.0, "invoice_ids": set(), "realized_revenue": 0.0,
+            "realized_profit": 0.0, "actual_lines": 0, "cost_lines": 0, "pi_ids": set(),
+            "pi_value": 0.0, "received": 0.0, "outstanding": 0.0, "overdue": 0.0,
+        })
+        row["quote_ids"].add(quote_id)
+        row["all_quote_ids"].add(quote_id)
+        row["quoted_value"] += value
+        row["quoted_margin"] += margin
+        if won:
+            row["won_quote_ids"].add(quote_id)
+            row["won_value"] += value
+            row["won_margin"] += margin
+
+    def add_actual(bucket_name: str, key: str, label: str, invoice_id: str, revenue: float, cost: float | None, sign: int):
+        row = buckets[bucket_name].setdefault(key, {
+            "label": label, "quote_ids": set(), "all_quote_ids": set(), "won_quote_ids": set(), "quoted_value": 0.0, "quoted_margin": 0.0,
+            "won_value": 0.0, "won_margin": 0.0, "invoice_ids": set(), "realized_revenue": 0.0,
+            "realized_profit": 0.0, "actual_lines": 0, "cost_lines": 0, "pi_ids": set(),
+            "pi_value": 0.0, "received": 0.0, "outstanding": 0.0, "overdue": 0.0,
+        })
+        row["invoice_ids"].add(invoice_id)
+        row["realized_revenue"] += sign * revenue
+        row["actual_lines"] += 1
+        if cost is not None:
+            row["cost_lines"] += 1
+            row["realized_profit"] += sign * (revenue - cost)
+
+    def rows(name: str, sort_by: str):
+        result = [MarginRow(
+            key=key, label=str(row["label"]), quotes=len(row["quote_ids"]),
+            quoted_value=round(float(row["quoted_value"]), 2),
+            quoted_margin=round(float(row["quoted_margin"]), 2),
+            won_value=round(float(row["won_value"]), 2),
+            won_margin=round(float(row["won_margin"]), 2),
+            invoices=len(row["invoice_ids"]),
+            won_quotes=len(row["won_quote_ids"]),
+            all_quotes=len(row["all_quote_ids"]),
+            realized_revenue=round(float(row["realized_revenue"]), 2),
+            realized_gross_profit=round(float(row["realized_profit"]), 2) if row["actual_lines"] and row["actual_lines"] == row["cost_lines"] else None,
+            realized_margin_percent=round(float(row["realized_profit"]) / float(row["realized_revenue"]) * 100, 2)
+            if row["actual_lines"] == row["cost_lines"] and row["realized_revenue"] > 0 else None,
+            actual_cost_coverage_percent=round(row["cost_lines"] / row["actual_lines"] * 100, 2) if row["actual_lines"] else 100,
+            orders=len(row["pi_ids"]),
+            pi_value_inr=round(float(row["pi_value"]), 2),
+            received_inr=round(float(row["received"]), 2),
+            outstanding_inr=round(float(row["outstanding"]), 2),
+            overdue_inr=round(float(row["overdue"]), 2),
+        ) for key, row in buckets[name].items()]
+        return sorted(result, key=lambda row: getattr(row, sort_by), reverse=True)
+
     owner_id = await selected_manager_owner(manager_id, user)
-    customer_names = {row["id"]: row["company"] for row in await list_docs("customers", owner_id=owner_id)}
-    for d in await list_docs("quotes", owner_id=owner_id):
+    customer_docs = await list_docs("customers", owner_id=owner_id)
+    customer_names = {row["id"]: row["company"] for row in customer_docs}
+    customer_segments = {row["id"]: row.get("segment", "") for row in customer_docs}
+    date_query: dict = {}
+    if start_date:
+        date_query["$gte"] = datetime.combine(start_date, datetime.min.time(), tzinfo=timezone.utc)
+    if end_date:
+        date_query["$lt"] = datetime.combine(end_date + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
+    quote_query: dict = {"created_at": date_query} if date_query else {}
+    quotes = db.quotes.find(scoped_query(quote_query, owner_id), {"_id": 0}).sort("created_at", 1)
+    user_names = {row["id"]: row.get("name", "") for row in await db.users.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(10000)}
+    async for d in quotes:
         if d["status"] == "lost":
+            customer_key = d.get("customer_id") or d.get("customer_company", "").casefold().strip()
+            if customer_key:
+                row = buckets["customers"].setdefault(customer_key, {
+                    "label": customer_names.get(d.get("customer_id") or "", d.get("customer_company", "Unknown customer")),
+                    "quote_ids": set(), "all_quote_ids": set(), "won_quote_ids": set(), "quoted_value": 0.0, "quoted_margin": 0.0,
+                    "won_value": 0.0, "won_margin": 0.0, "invoice_ids": set(), "realized_revenue": 0.0,
+                    "realized_profit": 0.0, "actual_lines": 0, "cost_lines": 0, "pi_ids": set(),
+                    "pi_value": 0.0, "received": 0.0, "outstanding": 0.0, "overdue": 0.0,
+                })
+                row["all_quote_ids"].add(d["id"])
             continue
         q = Quote(**d)
         f = landed_factor(q.freight_percent, q.duty_percent, q.clearing_percent)
@@ -61,22 +146,94 @@ async def margin_report(manager_id: str | None = Query(default=None), user: dict
         customer_key = q.customer_id or q.customer_company.casefold().strip()
         customer_label = customer_names.get(q.customer_id or "", q.customer_company)
         segment_label = (q.customer.segment if q.customer else "").strip() or "Uncategorized"
+        employee_id = d.get("owner_id") or d.get("created_by_id") or "director"
+        employee_label = user_names.get(employee_id) or ("Director" if employee_id == "director" else "Unknown employee")
         for bucket, key, label in (
-            (months, mkey, q.created_at.strftime("%b %Y")),
-            (customers, customer_key, customer_label),
-            (segments, segment_label.casefold(), segment_label),
+            ("months", mkey, q.created_at.strftime("%b %Y")),
+            ("customers", customer_key, customer_label),
+            ("segments", segment_label.casefold(), segment_label),
+            ("employees", employee_id, employee_label),
         ):
-            r = bucket.setdefault(key, MarginRow(key=key, label=label, quotes=0, quoted_value=0, quoted_margin=0, won_value=0, won_margin=0))
-            r.quotes += 1
-            r.quoted_value += value
-            r.quoted_margin += margin
-            if won:
-                r.won_value += value
-                r.won_margin += margin
+            add(bucket, key, label, q.id, value, margin, won)
+        for item in q.items:
+            line_value = item.unit_price * item.qty
+            line_cost = unit_cost_inr(item, q.usd_rate, f, q.eur_rate) * item.qty
+            line_margin = line_value - line_cost
+            brand = item.brand.strip() or "Unspecified brand"
+            product_label = " · ".join(part for part in (brand, item.model_no.strip(), item.part_number.strip(), item.product.strip()) if part)
+            product_key = "|".join((brand.casefold(), item.model_no.casefold(), item.part_number.casefold(), item.product.casefold()))
+            add("brands", brand.casefold(), brand, q.id, line_value, line_margin, won)
+            add("products", product_key, product_label, q.id, line_value, line_margin, won)
+    invoice_date_query: dict = {}
+    if start_date:
+        invoice_date_query["$gte"] = start_date.isoformat()
+    if end_date:
+        invoice_date_query["$lte"] = end_date.isoformat()
+    invoice_filter: dict = {"status": "posted"}
+    if invoice_date_query:
+        invoice_filter["invoice_date"] = invoice_date_query
+    invoice_cursor = db.invoices.find(scoped_query(invoice_filter, owner_id), {"_id": 0}).sort("invoice_date", 1)
+    async for invoice in invoice_cursor:
+        invoice_date = date.fromisoformat(invoice["invoice_date"])
+        month_key = invoice_date.strftime("%Y-%m")
+        customer_id = invoice.get("customer_id") or ""
+        customer_label = invoice.get("customer_company", "Unknown customer")
+        customer_segment = customer_segments.get(customer_id, "").strip() or "Uncategorized"
+        employee_id = invoice.get("owner_id") or invoice.get("created_by_id") or "director"
+        employee_label = user_names.get(employee_id) or ("Director" if employee_id == "director" else "Unknown employee")
+        sign = -1 if invoice.get("document_type") == "credit_note" else 1
+        for line in invoice.get("lines", []):
+            line_revenue = float(line.get("revenue_ex_gst_inr", 0))
+            line_cost = line.get("actual_cost_inr")
+            actual_segment = (line.get("segment") or customer_segment).strip() or "Uncategorized"
+            brand = (line.get("brand") or "").strip() or "Unspecified brand"
+            model = (line.get("model_no") or "").strip()
+            part = (line.get("part_number") or "").strip()
+            product = (line.get("product") or "").strip()
+            product_label = " · ".join(part for part in (brand, model, part, product) if part)
+            product_key = "|".join((brand.casefold(), model.casefold(), part.casefold(), product.casefold()))
+            for bucket, key, label in (
+                ("months", month_key, invoice_date.strftime("%b %Y")),
+                ("customers", customer_id or customer_label.casefold().strip(), customer_label),
+                ("segments", actual_segment.casefold(), actual_segment),
+                ("employees", employee_id, employee_label),
+                ("brands", brand.casefold(), brand),
+                ("products", product_key, product_label),
+            ):
+                add_actual(bucket, key, label, invoice["id"], line_revenue, line_cost, sign)
+    pi_cursor = db.proforma_invoices.find(scoped_query({}, owner_id), {"_id": 0})
+    async for pi in pi_cursor:
+        if pi.get("status") == "cancelled":
+            continue
+        customer_key = pi.get("customer_id") or pi.get("customer_company", "").casefold().strip()
+        if not customer_key:
+            continue
+        row = buckets["customers"].setdefault(customer_key, {
+            "label": customer_names.get(pi.get("customer_id") or "", pi.get("customer_company", "Unknown customer")),
+            "quote_ids": set(), "all_quote_ids": set(), "won_quote_ids": set(), "quoted_value": 0.0, "quoted_margin": 0.0,
+            "won_value": 0.0, "won_margin": 0.0, "invoice_ids": set(), "realized_revenue": 0.0,
+            "realized_profit": 0.0, "actual_lines": 0, "cost_lines": 0, "pi_ids": set(),
+            "pi_value": 0.0, "received": 0.0, "outstanding": 0.0, "overdue": 0.0,
+        })
+        is_pi = pi.get("document_type", "pi") == "pi"
+        amount = float(pi.get("amount", 0)) if is_pi else 0.0
+        received = min(float(pi.get("amount_received", 0)), amount) if is_pi else 0.0
+        outstanding = max(amount - received, 0) if is_pi else 0.0
+        row["pi_ids"].add(pi["id"])
+        row["pi_value"] += amount
+        row["received"] += received
+        row["outstanding"] += outstanding
+        if outstanding and pi.get("payment_due_date") and pi["payment_due_date"] < today_iso():
+            row["overdue"] += outstanding
     return MarginReport(
-        by_month=sorted(months.values(), key=lambda r: r.key, reverse=True)[:12],
-        by_customer=sorted(customers.values(), key=lambda r: r.quoted_margin, reverse=True),
-        by_segment=sorted(segments.values(), key=lambda r: r.quoted_margin, reverse=True),
+        by_month=rows("months", "key"),
+        by_customer=rows("customers", "quoted_margin"),
+        by_segment=rows("segments", "quoted_margin"),
+        by_brand=rows("brands", "quoted_margin"),
+        by_product=rows("products", "quoted_margin"),
+        by_employee=rows("employees", "quoted_margin"),
+        start_date=start_date.isoformat() if start_date else None,
+        end_date=end_date.isoformat() if end_date else None,
     )
 
 

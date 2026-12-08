@@ -40,6 +40,7 @@ export interface Brand {
 
 export interface CustomerInput {
   company: string;
+  company_id?: string | null;
   segment: string;
   division_department: string;
   contact_name: string;
@@ -50,9 +51,21 @@ export interface CustomerInput {
   notes: string;
 }
 
+export interface Company {
+  id: string;
+  name: string;
+  customer_count: number;
+  created_at: string;
+}
+
+export interface CompanyInput {
+  name: string;
+}
+
 export interface Customer extends CustomerInput {
   id: string;
   customer_number: string;
+  source_lead_id?: string | null;
   created_by_id?: string | null;
   created_by_name?: string | null;
   created_at: string;
@@ -64,6 +77,8 @@ export interface ProductInput {
   model_no: string;
   part_no: string;
   description: string;
+  hsn: string;
+  unit: string;
   cost_currency: "INR" | "USD" | "EUR";
   cost_price: number;
   bom_components: BOMComponent[];
@@ -192,6 +207,7 @@ export interface LeadInput {
 
 export interface Lead extends LeadInput {
   id: string;
+  converted_customer_id?: string | null;
   created_by_id?: string | null;
   created_by_name?: string | null;
   status: string;
@@ -311,6 +327,7 @@ export interface Quote extends QuoteInput {
 
 // PI + OA are made in the ERP — the CRM only tracks their details.
 export interface PIInput {
+  document_type?: "pi" | "oa";
   project_id: string;
   customer_id?: string | null;
   quote_id: string | null;
@@ -429,6 +446,8 @@ export interface ReminderInput {
   entity_type: EntityType;
   entity_id: string | null;
   notes: string;
+  assigned_to_id?: string | null;
+  priority?: "low" | "normal" | "high" | "urgent";
 }
 
 export interface Reminder extends ReminderInput {
@@ -440,6 +459,9 @@ export interface Reminder extends ReminderInput {
   bucket: "overdue" | "today" | "upcoming" | "done";
   calendar_sync_status: "not_connected" | "synced" | "error";
   calendar_sync_error: string;
+  assigned_to_name?: string;
+  automated?: boolean;
+  automation_rule?: string;
 }
 
 export interface GoogleCalendarStatus {
@@ -472,6 +494,8 @@ export interface CompanySettings {
   bank_account: string;
   bank_ifsc: string;
   quote_terms: string;
+  payment_term_options: string[];
+  unit_options: string[];
   default_usd_rate: number;
   default_eur_rate: number;
   default_margin_percent: number;
@@ -483,6 +507,69 @@ export interface CompanySettings {
   logo_theme_enabled: boolean;
   sales_email: string; // sales inbox CC'd on every despatch email
   notify_email: string;
+  monthly_sales_targets: MonthlySalesTarget[];
+}
+
+export interface MonthlySalesTarget {
+  manager_id: string;
+  month: string;
+  target_inr: number;
+}
+
+export interface AutomationRule {
+  key: string;
+  enabled: boolean;
+  threshold_days: number;
+  lead_days: number;
+  min_value_inr: number;
+  priority: "low" | "normal" | "high" | "urgent";
+  assigned_to_id: string | null;
+}
+
+export interface InvoiceLine {
+  brand: string;
+  model_no: string;
+  part_number: string;
+  product: string;
+  segment: string;
+  qty: number;
+  revenue_ex_gst_inr: number;
+  actual_cost_inr: number | null;
+}
+
+export interface InvoiceRecord {
+  id: string;
+  number: string;
+  document_type: "invoice" | "credit_note";
+  invoice_date: string;
+  customer_id: string;
+  customer_company: string;
+  project_id: string | null;
+  project_name: string;
+  quote_id: string | null;
+  gst_inr: number;
+  lines: InvoiceLine[];
+  notes: string;
+  status: "draft" | "posted" | "cancelled";
+  revenue_ex_gst_inr: number;
+  actual_cost_inr: number | null;
+  created_by_id?: string | null;
+  created_by_name?: string | null;
+  owner_id?: string | null;
+  created_at: string;
+  history: HistoryEvent[];
+}
+
+export interface InvoiceInput {
+  number: string;
+  document_type: "invoice" | "credit_note";
+  invoice_date: string;
+  customer_id: string;
+  project_id: string | null;
+  quote_id: string | null;
+  gst_inr: number;
+  lines: InvoiceLine[];
+  notes: string;
 }
 
 export interface SettingsOut extends CompanySettings {}
@@ -521,6 +608,9 @@ export interface Dashboard {
   projects_active: number;
   quotes_open_value_inr: number;
   quotes_won_value_inr: number;
+  won_quote_margin_inr: number;
+  order_booking_value_inr: number;
+  monthly_order_booking_inr: number;
   pi_outstanding_inr: number;
   po_open_value_usd: number;
   po_open_count: number;
@@ -534,6 +624,29 @@ export interface Dashboard {
   manufacturing_queue: ProjectSummary[];
   activity: ActivityItem[];
   lost_reasons: LostReasonStat[];
+  coaching: DashboardCoaching;
+  project_coaching: DashboardCoaching;
+  actual_revenue_inr: number | null;
+  actual_gross_profit_inr: number | null;
+  actual_margin_percent: number | null;
+  actual_cost_coverage_percent: number;
+  monthly_target_inr: number | null;
+  target_achievement_percent: number | null;
+}
+
+export interface DashboardCoaching {
+  headline: string;
+  message: string;
+  actions: DashboardCoachAction[];
+}
+
+export interface DashboardCoachAction {
+  id: string;
+  kind: "win" | "focus" | "opportunity";
+  title: string;
+  detail: string;
+  action_label: string;
+  href: string;
 }
 
 export interface DashboardFollowUp {
@@ -580,10 +693,31 @@ export interface MarginRow {
   quoted_margin: number;
   won_value: number;
   won_margin: number;
+  quoted_margin_percent: number;
+  won_margin_percent: number;
+  invoices: number;
+  won_quotes: number;
+  all_quotes: number;
+  realized_revenue: number;
+  realized_gross_profit: number | null;
+  realized_margin_percent: number | null;
+  actual_cost_coverage_percent: number;
+  orders: number;
+  pi_value_inr: number;
+  received_inr: number;
+  outstanding_inr: number;
+  overdue_inr: number;
+  quotation_conversion_percent: number;
+  collection_percent: number;
 }
 
 export interface MarginReport {
   by_month: MarginRow[];
   by_customer: MarginRow[];
   by_segment: MarginRow[];
+  by_brand: MarginRow[];
+  by_product: MarginRow[];
+  by_employee: MarginRow[];
+  start_date?: string | null;
+  end_date?: string | null;
 }

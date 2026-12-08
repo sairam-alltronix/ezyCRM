@@ -42,17 +42,24 @@ class ProductInput(BaseModel):
     model_no: str = Field(min_length=1, max_length=120)
     part_no: str = Field(min_length=1, max_length=120)
     description: str = Field(min_length=1, max_length=2000)
+    hsn: str = Field(default="", max_length=30)
+    unit: str = Field(default="Nos", min_length=1, max_length=40)
     cost_currency: Literal["INR", "USD", "EUR"] = "INR"
     cost_price: float = Field(default=0, ge=0)
     bom_components: list[BOMComponent] = Field(default_factory=list)
 
-    @field_validator("model_no", "part_no", "description")
+    @field_validator("model_no", "part_no", "description", "unit")
     @classmethod
     def trim_required(cls, value: str) -> str:
         value = value.strip()
         if not value:
             raise ValueError("This field cannot be blank")
         return value
+
+    @field_validator("hsn")
+    @classmethod
+    def trim_hsn(cls, value: str) -> str:
+        return value.strip()
 
 
 class Product(ProductInput):

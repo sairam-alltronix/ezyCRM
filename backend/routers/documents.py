@@ -13,12 +13,12 @@ from models.crm import (
 router = APIRouter(tags=["documents"])
 
 
-async def _mark_quote_won(quote_id: str | None, pi_number: str) -> None:
+async def _mark_quote_won(quote_id: str | None, order_reference: str) -> None:
     if not quote_id:
         return
     q = await db.quotes.find_one(scoped_query({"id": quote_id}), {"_id": 0, "status": 1})
     if q and q["status"] != "won":
-        await set_status("quotes", quote_id, "won", f"PI {pi_number} recorded", QUOTE_STATUSES)
+        await set_status("quotes", quote_id, "won", f"Customer order {order_reference} recorded", QUOTE_STATUSES)
 
 
 # ---------- PI / OA ----------
@@ -30,7 +30,8 @@ async def list_pis():
 @router.post("/proforma-invoices", response_model=ProformaInvoice)
 async def create_pi(body: PIInput):
     project = await project_or_400(body.project_id)
-    note = f"PI {body.number} recorded" + (f", OA {body.oa_number}" if body.oa_number else "")
+    reference = f"PI {body.number}" if body.document_type == "pi" else f"Sales Order / OA {body.oa_number}"
+    note = reference + (f", OA {body.oa_number}" if body.document_type == "pi" and body.oa_number else "")
     pi = ProformaInvoice(
         **{**body.model_dump(), "customer_id": project.get("customer_id")},
         customer_company=project["customer_company"],
@@ -40,7 +41,7 @@ async def create_pi(body: PIInput):
     stored = stamp_owner(pi.model_dump())
     await db.proforma_invoices.insert_one(stored)
     await audit_created("proforma_invoices", stored)
-    await _mark_quote_won(body.quote_id, body.number)
+    await _mark_quote_won(body.quote_id, body.number if body.document_type == "pi" else body.oa_number)
     return pi
 
 
@@ -56,7 +57,7 @@ async def update_pi(id: str, body: PIInput):
     await db.proforma_invoices.update_one({"id": id}, {"$set": {
         **body.model_dump(), "customer_id": project.get("customer_id"), "customer_company": project["customer_company"], "project_name": project["name"],
     }})
-    await _mark_quote_won(body.quote_id, body.number)
+    await _mark_quote_won(body.quote_id, body.number if body.document_type == "pi" else body.oa_number)
     updated = await get_or_404("proforma_invoices", id)
     await audit_updated("proforma_invoices", before, updated)
     return ProformaInvoice(**updated)

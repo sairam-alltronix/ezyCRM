@@ -101,6 +101,9 @@ export default function Reminders() {
                           "General"
                         )}
                         {r.notes && <span> · {r.notes}</span>}
+                        <span className={cn("ml-2 rounded border px-1.5 py-0.5 text-[10px] uppercase tracking-wide", r.priority === "urgent" ? "border-red-500/40 text-red-600" : r.priority === "high" ? "border-amber-500/40 text-amber-600" : r.priority === "low" ? "border-border text-muted-foreground" : "border-sky-500/30 text-sky-600")}>{r.priority ?? "normal"}</span>
+                        {r.assigned_to_name && <span className="ml-2">Assigned to {r.assigned_to_name}</span>}
+                        {r.automated && <span className="ml-2 text-sky-600">Automation</span>}
                         {r.calendar_sync_status === "error" && <span className="ml-2 text-destructive" title={r.calendar_sync_error}>Calendar sync needs attention</span>}
                       </div>
                     </div>

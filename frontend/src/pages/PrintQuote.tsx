@@ -24,17 +24,22 @@ export default function PrintQuote() {
   const { id = "" } = useParams();
   const { user } = useAuth();
   const [showLinePrices, setShowLinePrices] = useState(true);
+  const [printView, setPrintView] = useState<"customer" | "internal">("customer");
   const settings = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const quoteQ = useQuery({ queryKey: ["quote", id], queryFn: () => apiGet<Quote>(`/quotes/${id}`) });
   const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
   const quote = quoteQ.isError ? undefined : quoteQ.data;
+  const quoteIsWon = quote?.status === "won";
+  useEffect(() => {
+    if (quote && quote.status !== "won") setPrintView("customer");
+  }, [quote?.id, quote?.status]);
   useEffect(() => {
     if (!quote) return;
     const previousTitle = document.title;
     const customerName = quote.customer_company.replace(/[<>:"/\\|?*]/g, " ").trim().slice(0, 80);
-    document.title = `${quote.number} - ${customerName} - Quotation - Rev ${quote.revision}`;
+    document.title = `${quote.number} - ${customerName} - ${printView === "internal" ? "Internal Sales Order Copy" : "Quotation"} - Rev ${quote.revision}`;
     return () => { document.title = previousTitle; };
-  }, [quote?.number, quote?.customer_company, quote?.revision]);
+  }, [quote?.number, quote?.customer_company, quote?.revision, printView]);
   const projQ = useQuery({
     queryKey: ["project", quote?.project_id],
     queryFn: () => apiGet<ProjectDetail>(`/projects/${quote?.project_id}`),
@@ -63,25 +68,84 @@ export default function PrintQuote() {
   const grand = Math.round(exact);
   const roundOff = grand - exact;
   const totalQty = quote?.items.reduce((a, i) => a + i.qty, 0) ?? 0;
+  const currencyAmount = (amount: number, currency: "INR" | "USD" | "EUR") => new Intl.NumberFormat("en-IN", {
+    style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2,
+  }).format(amount || 0);
+  const linkedPi = projQ.data?.pis.find((pi) => pi.quote_id === quote?.id);
 
   return (
     <div className="min-h-screen bg-slate-200 py-8 text-slate-900 print:bg-white print:py-0">
-      <div className="no-print mx-auto mb-4 flex max-w-[840px] flex-wrap items-center justify-between gap-3 px-2">
+      <div className={`no-print mx-auto mb-4 flex flex-wrap items-center justify-between gap-3 px-2 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`}>
         <div className="flex flex-wrap items-center gap-3">
-          <span className="text-sm text-slate-600">Quotation to customer ? print or save as PDF</span>
           <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white p-1">
-            <Button type="button" size="sm" variant={showLinePrices ? "default" : "ghost"} aria-pressed={showLinePrices} data-testid="print-show-line-prices" onClick={() => setShowLinePrices(true)}>Show line prices</Button>
-            <Button type="button" size="sm" variant={!showLinePrices ? "default" : "ghost"} aria-pressed={!showLinePrices} data-testid="print-grand-total-only" onClick={() => setShowLinePrices(false)}>Grand total only</Button>
+            <Button type="button" size="sm" variant={printView === "customer" ? "default" : "ghost"} aria-pressed={printView === "customer"} data-testid="print-customer-copy" onClick={() => setPrintView("customer")}>Customer quotation</Button>
+            <Button type="button" size="sm" variant={printView === "internal" ? "default" : "ghost"} aria-pressed={printView === "internal"} data-testid="print-internal-copy" disabled={!quoteIsWon} title={!quoteIsWon ? "Available after the quote is marked Won" : undefined} onClick={() => setPrintView("internal")}>Sales order copy{!quoteIsWon ? " · Won only" : ""}</Button>
           </div>
+          {printView === "customer" && <>
+            <span className="text-sm text-slate-600">Customer print settings</span>
+            <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white p-1">
+              <Button type="button" size="sm" variant={showLinePrices ? "default" : "ghost"} aria-pressed={showLinePrices} data-testid="print-show-line-prices" onClick={() => setShowLinePrices(true)}>Show line prices</Button>
+              <Button type="button" size="sm" variant={!showLinePrices ? "default" : "ghost"} aria-pressed={!showLinePrices} data-testid="print-grand-total-only" onClick={() => setShowLinePrices(false)}>Grand total only</Button>
+            </div>
+          </>}
         </div>
         <Button data-testid="print-button" onClick={() => window.print()} disabled={!quote}>
           <Printer className="size-4" /> Print / Save PDF
         </Button>
       </div>
-      <div className="print-sheet mx-auto max-w-[840px] bg-white p-8 text-[11.5px] shadow-xl" data-testid="print-sheet">
+      <div className={`print-sheet mx-auto bg-white p-4 text-[11.5px] shadow-xl sm:p-8 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`} data-testid="print-sheet">
         {!quote ? (
           <div className="py-24 text-center text-sm text-slate-500">{quoteQ.isLoading ? "Loading quotation…" : "Quotation not found or unavailable."}</div>
         ) : (
+          printView === "internal" ? (
+            <div className="border border-slate-500 text-[10px]" data-testid="sales-order-print-sheet">
+              <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } .internal-break { break-inside: avoid; } }"}</style>
+              <Letterhead s={s} title="Sales Order Preparation Copy" showCompanyName={false} />
+              <div className="border-b border-slate-500 bg-slate-100 px-3 py-2 text-center font-semibold uppercase tracking-[0.2em] text-slate-700">Internal copy · Not for customer circulation</div>
+              <section className="grid grid-cols-2 border-b border-slate-500">
+                <div className="border-r border-slate-500 p-3">
+                  <div className="mb-1 font-semibold uppercase tracking-wider text-slate-500">Customer</div>
+                  <div className="font-semibold">{quote.customer_company}</div>
+                  {billingAddress && <div className="whitespace-pre-line">{billingAddress}</div>}
+                  {customerGstin && <div>GSTIN: {customerGstin}</div>}
+                  {(contactName || contactPhone || contactEmail) && <div className="mt-1">Attention: {[contactName, contactPhone, contactEmail].filter(Boolean).join(" · ")}</div>}
+                </div>
+                <table className="w-full"><tbody>{[
+                  ["Quotation", `${quote.number}${quote.revision > 1 ? ` / R${quote.revision}` : ""}`],
+                  ["Quote date", fmtDate(quote.updated_at.slice(0, 10))],
+                  ["Project", p?.number ? `${p.number} · ${p.name}` : quote.project_name],
+                  ["Subject", quote.subject || quote.project_name],
+                  ["Customer PO", linkedPi?.customer_po_number || "To be entered on PI record"],
+                  ["Customer PO date", linkedPi?.customer_po_date ? fmtDate(linkedPi.customer_po_date) : "—"],
+                  ...(user.role === "admin" ? [["Sales / Product Manager", managerName] as [string, string]] : []),
+                ].map(([label, value]) => <tr key={label} className="border-b border-slate-300 last:border-0"><td className="w-36 px-3 py-1.5 text-slate-500">{label}</td><td className="px-3 py-1.5 font-medium">{value}</td></tr>)}</tbody></table>
+              </section>
+              <div className="grid grid-cols-3 border-b border-slate-500">
+                <div className="border-r border-slate-400 p-3"><div className="text-slate-500">Quote subtotal (ex GST)</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.subtotal)}</div></div>
+                <div className="border-r border-slate-400 p-3"><div className="text-slate-500">GST</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.tax)}</div></div>
+                <div className="p-3"><div className="text-slate-500">Quote total (incl GST)</div><div className="mt-1 font-mono font-semibold">₹ {n2(grand)}</div></div>
+              </div>
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-[9px]" data-testid="sales-order-items-table">
+                  <thead><tr><Head>S.No</Head><Head className="text-left">Model No</Head><Head className="text-left">Part No</Head><Head>HSN Code</Head><Head className="text-left">Product / description</Head><Head className="text-left">Lead time</Head><Head className="text-right">Qty</Head><Head>UOM</Head><Head className="text-right">Quote rate (INR)</Head><Head>GST</Head><Head className="text-right">Quoted line subtotal (INR)</Head><Head>Cost currency</Head><Head className="text-right">Cost / unit</Head><Head className="text-right">Extended cost</Head></tr></thead>
+                  <tbody>{quote.items.map((item, index) => <>
+                    <tr key={`item-${index}`} className="internal-break">
+                      <Cell className="text-center">{index + 1}</Cell><Cell className="font-mono">{item.model_no || "—"}</Cell><Cell className="font-mono">{item.part_number || "—"}</Cell><Cell className="font-mono">{item.hsn || "—"}</Cell><Cell>{item.brand && <><strong>{item.brand}</strong><br /></>}{item.product}</Cell><Cell>{item.lead_time || "—"}</Cell><Cell className="text-right">{item.qty}</Cell><Cell className="text-center">{item.unit || "Nos"}</Cell><Cell className="text-right font-mono">{n2(item.unit_price)}</Cell><Cell className="text-center">{item.tax_percent}%</Cell><Cell className="text-right font-mono">{n2(item.qty * item.unit_price)}</Cell><Cell className="text-center font-mono">{item.cost_currency}</Cell><Cell className="text-right font-mono">{currencyAmount(item.cost_price, item.cost_currency)}</Cell><Cell className="text-right font-mono">{currencyAmount(item.cost_price * item.qty, item.cost_currency)}</Cell>
+                    </tr>
+                    {!!item.bom_components?.length && <tr key={`bom-${index}`}><td colSpan={14} className="border border-slate-400 bg-slate-50 px-3 py-2">
+                      <div className="mb-1 font-semibold uppercase tracking-wide text-slate-600">BOM component breakdown · {item.model_no} / {item.part_number} · {item.qty} {item.unit}</div>
+                      <table className="w-full border-collapse text-[9px]"><thead><tr><Head className="text-left">Component model / PN</Head><Head className="text-left">Brand and description</Head><Head className="text-left">Lead time</Head><Head className="text-right">Qty per BOM</Head><Head className="text-right">Total required</Head><Head>Currency</Head><Head className="text-right">Component cost / unit</Head><Head className="text-right">Extended component cost</Head></tr></thead><tbody>{item.bom_components.map((component, componentIndex) => {
+                        const required = component.qty * item.qty;
+                        return <tr key={componentIndex}><Cell>{component.model_no || "—"} / {component.part_number || "—"}</Cell><Cell>{component.brand ? `${component.brand} · ` : ""}{component.product}</Cell><Cell>{component.lead_time || "—"}</Cell><Cell className="text-right">{component.qty} {component.unit}</Cell><Cell className="text-right">{required} {component.unit}</Cell><Cell className="text-center font-mono">{component.cost_currency}</Cell><Cell className="text-right font-mono">{currencyAmount(component.cost_price, component.cost_currency)}</Cell><Cell className="text-right font-mono">{currencyAmount(component.cost_price * required, component.cost_currency)}</Cell></tr>;
+                      })}</tbody></table>
+                    </td></tr>}
+                  </>)}
+                  <tr className="bg-slate-100 font-semibold"><td colSpan={10} className="border border-slate-400 px-2 py-2 text-right">Quote total (incl GST)</td><Cell className="text-right font-mono">₹ {n2(grand)}</Cell><td colSpan={3} className="border border-slate-400 px-2 py-2 text-right">Top-level cost lines shown above; BOM components are supporting detail.</td></tr>
+                </tbody></table>
+              </div>
+              <footer className="border-t border-slate-500 p-3 text-[9px] text-slate-500">Internal costing and order preparation document. Verify the customer purchase order, tax details, quantities, delivery terms, and actual supplier costs before issuing the PI.</footer>
+            </div>
+          ) : (
           <div className="border border-slate-500">
             <Letterhead s={s} title="Quotation" showCompanyName={false} />
 
@@ -225,6 +289,7 @@ export default function PrintQuote() {
               </div>
             </footer>
           </div>
+          )
         )}
       </div>
     </div>

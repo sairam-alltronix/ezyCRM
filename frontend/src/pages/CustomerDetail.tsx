@@ -74,9 +74,9 @@ export default function CustomerDetail() {
       {!loading && quotes.length === 0 && <EmptyState text="No quotes are linked to this customer." />}
     </Section>
 
-    <Section title="Customer PI" count={pis.length} testId="customer-pis">
+    <Section title="Customer PI / Sales Orders" count={pis.length} testId="customer-pis">
       {pis.map((pi) => <RecordRow key={pi.id} testId={`customer-pi-${pi.id}`}>
-        <Link to={`/projects/${pi.project_id}`} className="font-mono text-xs text-sky-500 hover:underline">{pi.number}</Link><span className="min-w-40 flex-1 truncate">{pi.project_name}{pi.oa_number ? ` · OA ${pi.oa_number}` : ""}</span><span className="text-xs">{statusLabel(pi.status)}</span><span className="font-mono text-xs tabular">{inr(pi.amount)}</span><span className="text-xs text-muted-foreground">{fmtDate(pi.pi_date)}</span>
+        <Link to={`/projects/${pi.project_id}`} className="font-mono text-xs text-sky-500 hover:underline">{(pi.document_type ?? "pi") === "oa" ? `SO / OA ${pi.oa_number}` : `PI ${pi.number}`}</Link><span className="min-w-40 flex-1 truncate">{pi.project_name}{pi.customer_po_number ? ` · PO ${pi.customer_po_number}` : ""}</span><span className="text-xs">{statusLabel(pi.status)}</span><span className="font-mono text-xs tabular">{inr(pi.amount)}</span><span className="text-xs text-muted-foreground">{fmtDate((pi.document_type ?? "pi") === "oa" ? pi.oa_date : pi.pi_date)}</span>
       </RecordRow>)}
       {!loading && pis.length === 0 && <EmptyState text="No Customer PI records are linked to this customer." />}
     </Section>

@@ -120,12 +120,15 @@ export default function RMAs() {
             <label className="flex items-center gap-2 self-end rounded-md border border-border px-3 py-2 text-sm"><Checkbox checked={form.material_sent} onCheckedChange={(checked) => setForm({ ...form, material_sent: Boolean(checked) })} data-testid="rma-material-sent-checkbox" /> Material sent to OEM</label>
           </div>
           <div className="rounded-lg border border-border">
-            <div className="flex items-center justify-between border-b border-border px-3 py-2"><h3 className="text-sm font-semibold">Products sent for repair</h3><Button type="button" variant="outline" size="xs" onClick={() => setForm({ ...form, items: [...form.items, { part_number: "", qty: 1 }] })} data-testid="rma-add-item"><Plus className="size-3.5" /> Add product</Button></div>
-            <div className="grid gap-2 p-3">{form.items.map((item, index) => <div key={index} className="grid grid-cols-[minmax(0,1fr)_7rem_2.25rem] items-end gap-2">
-              <Field label={index === 0 ? "Part number *" : `Part number ${index + 1} *`}><Input required maxLength={120} value={item.part_number} onChange={(e) => updateItem(index, { part_number: e.target.value })} placeholder="OEM / customer PN" data-testid={`rma-part-number-${index}`} /></Field>
-              <Field label={index === 0 ? "Quantity *" : "Qty *"}><Input required type="number" min="0.001" step="any" value={item.qty} onChange={(e) => updateItem(index, { qty: Number(e.target.value) })} data-testid={`rma-item-qty-${index}`} /></Field>
-              <Button type="button" variant="ghost" size="icon-sm" title="Remove product" disabled={form.items.length <= 1} onClick={() => setForm({ ...form, items: form.items.filter((_, i) => i !== index) })}><Trash2 className="size-4" /></Button>
-            </div>)}</div>
+            <div className="border-b border-border px-3 py-2"><h3 className="text-sm font-semibold">Products sent for repair</h3><p className="mt-0.5 text-xs text-muted-foreground">Add each part number and quantity.</p></div>
+            <div className="grid gap-3 p-3">{form.items.map((item, index) => <div key={index} className="grid grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_2rem] items-end gap-2">
+              <Field label={index === 0 ? "S.No" : ""}><div className="flex h-9 items-center justify-center rounded-md border border-input bg-muted/40 font-mono text-xs text-muted-foreground" data-testid={`rma-item-serial-${index}`}>{index + 1}</div></Field>
+              <Field label="Part number *"><Input required maxLength={120} value={item.part_number} onChange={(e) => updateItem(index, { part_number: e.target.value })} placeholder="OEM / customer PN" data-testid={`rma-part-number-${index}`} /></Field>
+              <Field label="Quantity *"><Input required type="number" min="0.001" step="any" value={item.qty} onChange={(e) => updateItem(index, { qty: Number(e.target.value) })} data-testid={`rma-item-qty-${index}`} /></Field>
+              <Button type="button" variant="ghost" size="icon-sm" title="Remove product" aria-label={`Remove product ${index + 1}`} disabled={form.items.length <= 1} onClick={() => setForm((current) => ({ ...current, items: current.items.filter((_, i) => i !== index) }))}><Trash2 className="size-4" /></Button>
+            </div>)}
+              <Button type="button" variant="outline" size="xs" className="justify-self-start" onClick={() => setForm((current) => ({ ...current, items: [...current.items, { part_number: "", qty: 1 }] }))} data-testid="rma-add-item"><Plus className="size-3.5" /> Add product</Button>
+            </div>
           </div>
           <Field label="Notes"><Textarea maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Fault details, warranty, repair notes…" data-testid="rma-notes-input" /></Field>
           <DialogFooter><Button type="submit" disabled={save.isPending || !form.customer_id || !form.oem_brand.trim() || customers.length === 0} data-testid="rma-save-button">{save.isPending ? "Saving…" : editing ? "Save changes" : "Create RMA record"}</Button></DialogFooter>

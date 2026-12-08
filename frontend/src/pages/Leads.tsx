@@ -1,12 +1,12 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, ChevronDown, ExternalLink, Pencil, Plus, FileSpreadsheet, Printer } from "lucide-react";
+import { ArrowRightLeft, Building2, ChevronDown, ExternalLink, Pencil, Plus, FileSpreadsheet, Printer } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiGet, apiPost } from "@/lib/api";
-import type { Lead, Project, Quote } from "@/lib/types";
+import type { Customer, Lead, Project, Quote } from "@/lib/types";
 import { LEAD_STATUSES, fmtDate, inr, statusLabel, useCrmMutation } from "@/lib/format";
 import { EmptyState, PageHeader, Panel } from "@/components/Field";
 import { StatusMenu } from "@/components/StatusBadge";
@@ -30,6 +30,10 @@ export default function Leads() {
   const convert = useCrmMutation(({ id, business_type }: { id: string; business_type: Project["business_type"] }) => apiPost<Project>(`/leads/${id}/convert`, { business_type }), {
     success: "Lead converted to project",
     onSuccess: (p) => nav(`/projects/${p.id}`),
+  });
+  const convertCustomer = useCrmMutation(({ id }: { id: string }) => apiPost<Customer>(`/leads/${id}/convert-to-customer`, {}), {
+    success: "Lead saved as a customer record",
+    onSuccess: (customer) => nav(`/customers/${customer.id}`),
   });
   const leads = q.isError ? [] : q.data ?? [];
   const quotesQuery = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes") });
@@ -74,54 +78,58 @@ export default function Leads() {
           </div>
           <Input data-testid="lead-search-input" placeholder="Search company, contact, requirement…" value={search} onChange={(e) => setSearch(e.target.value)} className="w-72" />
         </div>
-        <Table className="table-fixed min-w-[1060px]">
+        <Table className="table-fixed min-w-[1020px]">
           <TableHeader>
             <TableRow>
               <TableHead className="w-[180px]">Company / contact</TableHead>
-              <TableHead className="w-[110px]">Segment</TableHead>
-              <TableHead className="w-[110px]">Requirement</TableHead>
-              <TableHead className="w-[70px]">Source</TableHead>
-              <TableHead className="w-[90px] text-right">Est. value</TableHead>
-              <TableHead className="w-[85px]">Follow-up</TableHead>
-              <TableHead className="w-[90px]">Status</TableHead>
-              <TableHead className="sticky right-0 z-20 w-[325px] bg-card text-right shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.5)]">Actions</TableHead>
+              <TableHead className="w-[105px]">Segment</TableHead>
+              <TableHead className="w-[145px]">Requirement</TableHead>
+              <TableHead className="w-[90px]">Source</TableHead>
+              <TableHead className="w-[105px] text-right">Est. value</TableHead>
+              <TableHead className="w-[95px]">Follow-up</TableHead>
+              <TableHead className="w-[110px]">Status</TableHead>
+              <TableHead className="w-[190px] text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map((l) => (
               <TableRow key={l.id} data-testid={`lead-row-${l.id}`}>
                 <TableCell>
-                  <div className="font-medium">{l.company}</div>
-                  <div className="text-xs text-muted-foreground">{l.contact_name}{l.phone ? ` · ${l.phone}` : ""}</div>
+                  <div className="max-w-[160px] truncate font-medium" title={l.company}>{l.company}</div>
+                  <div className="max-w-[160px] truncate text-xs text-muted-foreground" title={`${l.contact_name}${l.phone ? ` · ${l.phone}` : ""}`}>{l.contact_name}{l.phone ? ` · ${l.phone}` : ""}</div>
                   {isDirector && <div className="mt-1 text-[11px] text-muted-foreground" data-testid={`lead-creator-${l.id}`}>Created by: <span className="text-foreground">{l.created_by_name || "Unknown"}</span></div>}
                 </TableCell>
-                <TableCell className="truncate text-sm text-muted-foreground" title={l.segment}>{l.segment || "—"}</TableCell>
-                <TableCell className="max-w-64 truncate text-sm text-muted-foreground">{l.requirement || "—"}</TableCell>
-                <TableCell className="text-sm">{l.source || "—"}</TableCell>
-                <TableCell className="text-right font-mono text-sm text-inr tabular">{inr(l.estimated_value)}</TableCell>
+                <TableCell className="max-w-[105px] truncate text-sm text-muted-foreground" title={l.segment}>{l.segment || "—"}</TableCell>
+                <TableCell className="max-w-[145px] truncate text-sm text-muted-foreground" title={l.requirement}>{l.requirement || "—"}</TableCell>
+                <TableCell className="max-w-[90px] truncate text-sm" title={l.source}>{l.source || "—"}</TableCell>
+                <TableCell className="max-w-[105px] truncate text-right font-mono text-xs text-inr tabular" title={inr(l.estimated_value)}>{inr(l.estimated_value)}</TableCell>
                 <TableCell className="font-mono text-xs">{fmtDate(l.follow_up_date)}</TableCell>
                 <TableCell>
                   <StatusMenu path={`/leads/${l.id}`} status={l.status} options={LEAD_STATUSES} testId={`lead-status-${l.id}`} />
                 </TableCell>
-                <TableCell className="sticky right-0 z-10 w-[325px] bg-card shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.5)]">
-                  <div className="ml-auto flex max-w-[309px] flex-wrap items-center justify-end gap-1">
+                <TableCell className="w-[190px]">
+                  <div className="flex w-full flex-col items-end gap-1.5">
+                    <div className="flex w-full flex-wrap items-center justify-end gap-1">
                     {l.project_id ? (
-                      <Link to={`/projects/${l.project_id}`} data-testid={`lead-open-project-${l.id}`} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/10">
-                        Project <ExternalLink className="size-3" />
+                      <Link to={`/projects/${l.project_id}`} data-testid={`lead-open-project-${l.id}`} aria-label="Open project" title="Open project" className="grid size-8 place-items-center rounded text-emerald-600 hover:bg-emerald-500/10">
+                        <ExternalLink className="size-4" />
                       </Link>
                     ) : (
                       <DropdownMenu>
-                        <DropdownMenuTrigger render={<Button size="xs" variant="outline" data-testid={`lead-convert-project-${l.id}`} disabled={convert.isPending || l.status === "lost"}><ArrowRightLeft className="size-3" /> Project <ChevronDown className="size-3" /></Button>} />
+                        <DropdownMenuTrigger render={<Button size="icon-sm" variant="outline" aria-label="Create project" title="Create project" data-testid={`lead-convert-project-${l.id}`} disabled={convert.isPending || l.status === "lost"}><ArrowRightLeft className="size-4" /><ChevronDown className="size-3" /></Button>} />
                         <DropdownMenuContent align="end">
                           <DropdownMenuItem data-testid={`lead-convert-trading-${l.id}`} onClick={() => convert.mutate({ id: l.id, business_type: "trading" })}>Trading project</DropdownMenuItem>
                           <DropdownMenuItem data-testid={`lead-convert-manufacturing-${l.id}`} onClick={() => convert.mutate({ id: l.id, business_type: "manufacturing" })}>Manufacturing project</DropdownMenuItem>
                         </DropdownMenuContent>
                       </DropdownMenu>
                     )}
-                    <Button size="xs" variant="outline" data-testid={`lead-create-quote-${l.id}`} disabled={l.status === "lost"} onClick={() => nav(`/quotes/new?leadId=${encodeURIComponent(l.id)}`)}>
-                      <FileSpreadsheet className="size-3" /> Quote
+                    {l.converted_customer_id ? <Link to={`/customers/${l.converted_customer_id}`} data-testid={`lead-open-customer-${l.id}`} aria-label="Open customer" title="Open customer" className="grid size-8 place-items-center rounded text-emerald-600 hover:bg-emerald-500/10"><Building2 className="size-4" /></Link> : <Button size="icon-sm" variant="outline" aria-label="Convert to customer" title="Convert lead to a company and customer record" data-testid={`lead-convert-customer-${l.id}`} disabled={convertCustomer.isPending || l.status === "lost"} onClick={() => convertCustomer.mutate({ id: l.id })}><Building2 className="size-4" /></Button>}
+                    <Button size="icon-sm" variant="outline" aria-label="Create quote" title="Create quote" data-testid={`lead-create-quote-${l.id}`} disabled={l.status === "lost"} onClick={() => nav(`/quotes/new?leadId=${encodeURIComponent(l.id)}`)}>
+                      <FileSpreadsheet className="size-4" />
                     </Button>
-                    <WhatsAppFollowUp phone={l.phone} contactName={l.contact_name} companyName={l.company} recordLabel={l.requirement || "your enquiry"} updates={l.history} fallbackUpdate={l.notes} testId={`lead-whatsapp-${l.id}`} />
+                    <WhatsAppFollowUp iconOnly phone={l.phone} contactName={l.contact_name} companyName={l.company} recordLabel={l.requirement || "your enquiry"} updates={l.history} fallbackUpdate={l.notes} testId={`lead-whatsapp-${l.id}`} />
+                    </div>
+                    <div className="flex w-full flex-wrap items-center justify-end gap-1">
                     {quotesByLead.get(l.id)?.slice(0, 2).map((quote) => (
                       <Link key={quote.id} to={`/quotes/${quote.id}`} data-testid={`lead-open-quote-${quote.id}`} className="rounded px-1.5 py-1 text-[11px] text-sky-300 hover:bg-sky-500/10">
                         {quote.number}
@@ -132,6 +140,7 @@ export default function Leads() {
                     <AttachmentsPanel compact entityType="lead" entityId={l.id} title={l.company} />
                     <LeadDialog lead={l} trigger={<Button variant="ghost" size="icon-sm" data-testid={`lead-edit-${l.id}`}><Pencil className="size-3.5" /></Button>} />
                     <DeleteButton path={`/leads/${l.id}`} label="Lead" testId={`lead-delete-${l.id}`} />
+                    </div>
                   </div>
                 </TableCell>
               </TableRow>

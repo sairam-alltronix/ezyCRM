@@ -36,17 +36,23 @@ def compute_steps(project: dict, quotes: list[dict], pis: list[dict], pos: list[
         discussion_complete = bool(won) or bool(live_pis) or bool(q and q["status"] == "lost")
         discussion_active = bool(q and q["status"] in ("sent", "negotiation")) and not discussion_complete
         discussion_state = "done" if discussion_complete else "active" if discussion_active else "pending"
-        discussion_detail = "Customer PI recorded" if live_pis else "Quote discussion completed" if discussion_complete else "Following up on sent quote" if discussion_active else "Starts after quote is sent"
+        discussion_detail = "Customer order recorded" if live_pis else "Quote discussion completed" if discussion_complete else "Following up on sent quote" if discussion_active else "Starts after quote is sent"
         steps.append(ExecutionStep(key="discussion", label="In-Discussion", state=discussion_state, detail=discussion_detail))
 
     done_pis = [p for p in live_pis if p["status"] in ("confirmed", "partially_paid", "paid")]
     p = _latest(done_pis) or _latest(live_pis)
+    order_is_oa = bool(p and p.get("document_type") == "oa")
+    order_label = "Sales Order / OA" if order_is_oa else "Customer PI"
+    order_number = "" if not p else (
+        (p.get("oa_number") or p.get("number"))
+        if order_is_oa else (p.get("number") or p.get("oa_number"))
+    )
     if done_pis and p:
-        steps.append(ExecutionStep(key="pi", label="Customer PI", state="done", detail=f"{p['number']} · {p['status'].replace('_', ' ')}" + (f" · {p['oa_number']}" if p.get('oa_number') else "")))
+        steps.append(ExecutionStep(key="pi", label=order_label, state="done", detail=f"{order_number} · {p['status'].replace('_', ' ')}"))
     elif p:
-        steps.append(ExecutionStep(key="pi", label="Customer PI", state="active", detail=f"{p['number']} · {p['status']}"))
+        steps.append(ExecutionStep(key="pi", label=order_label, state="active", detail=f"{order_number} · {p['status']}"))
     else:
-        steps.append(ExecutionStep(key="pi", label="Customer PI", state="pending", detail="PI not raised"))
+        steps.append(ExecutionStep(key="pi", label="Customer PI / OA", state="pending", detail="Customer order not recorded"))
 
     if manufacturing:
         manufacturing_status = project.get("manufacturing_status", "not_started")

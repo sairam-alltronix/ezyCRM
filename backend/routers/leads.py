@@ -1,8 +1,12 @@
-from fastapi import APIRouter
+from datetime import datetime, timezone
 
-from lib.crud import audit_created, audit_updated, backfill_creator_names, delete_or_404, get_or_404, list_docs, next_number, resolve_customer_id, set_status, stamp_creator, stamp_owner, scoped_query
+from fastapi import APIRouter, HTTPException
+from pymongo.errors import DuplicateKeyError
+
+from lib.crud import audit_created, audit_updated, backfill_creator_names, delete_or_404, get_or_404, list_docs, next_number, resolve_customer_id, set_status, stamp_creator, stamp_owner, scoped_query, record_audit
 from lib.db import db
 from models.crm import LEAD_STATUSES, HistoryEvent, Lead, LeadInput, Project, ProjectConversionInput, StatusUpdate
+from models.customers import Company, Customer
 
 router = APIRouter(tags=["leads"])
 
@@ -38,6 +42,77 @@ async def update_lead(id: str, body: LeadInput):
 @router.patch("/leads/{id}/status", response_model=Lead)
 async def update_lead_status(id: str, body: StatusUpdate):
     return Lead(**await set_status("leads", id, body.status, body.note, LEAD_STATUSES))
+
+
+@router.post("/leads/{id}/convert-to-customer", response_model=Customer)
+async def convert_lead_to_customer(id: str):
+    lead = await get_or_404("leads", id, "Lead")
+    if lead.get("status") == "lost":
+        raise HTTPException(status_code=409, detail="A lost lead cannot be converted to a customer")
+    owner_id = lead.get("owner_id")
+    customer = None
+    if lead.get("converted_customer_id"):
+        customer = await db.customers.find_one(scoped_query({"id": lead["converted_customer_id"]}), {"_id": 0})
+    if not customer:
+        customer = await db.customers.find_one(scoped_query({"source_lead_id": id}), {"_id": 0})
+    if not customer and lead.get("customer_id"):
+        candidate = await db.customers.find_one(scoped_query({"id": lead["customer_id"]}), {"_id": 0})
+        if candidate:
+            same_email = bool(lead.get("email")) and candidate.get("email", "").strip().casefold() == lead["email"].strip().casefold()
+            same_phone = bool(lead.get("phone")) and "".join(filter(str.isdigit, candidate.get("phone", ""))) == "".join(filter(str.isdigit, lead["phone"]))
+            same_name = bool(lead.get("contact_name")) and candidate.get("contact_name", "").strip().casefold() == lead["contact_name"].strip().casefold()
+            if same_email or same_phone or (not lead.get("email") and not lead.get("phone") and same_name):
+                customer = candidate
+
+    name = lead["company"].strip()
+    name_key = " ".join(name.casefold().split())
+    company_owner_id = customer.get("owner_id", owner_id) if customer else owner_id
+    company_query = {"owner_id": company_owner_id, "name_key": name_key}
+    company = await db.companies.find_one(company_query, {"_id": 0})
+    if not company:
+        parent = Company(name=name)
+        parent_doc = {**parent.model_dump(), "name_key": name_key, **({"owner_id": company_owner_id} if company_owner_id else {})}
+        try:
+            await db.companies.insert_one(parent_doc)
+        except DuplicateKeyError:
+            company = await db.companies.find_one(company_query, {"_id": 0})
+        else:
+            company = parent_doc
+            await audit_created("companies", parent_doc)
+
+    if customer:
+        if customer.get("company_id") != company["id"]:
+            await db.customers.update_one(scoped_query({"id": customer["id"]}), {"$set": {"company_id": company["id"]}})
+            customer["company_id"] = company["id"]
+        customer_model = Customer(**customer)
+    else:
+        now = datetime.now(timezone.utc)
+        notes = "\n".join(part for part in (lead.get("requirement", "").strip(), lead.get("notes", "").strip()) if part)
+        customer_model = Customer(
+            company=company["name"], company_id=company["id"], segment=lead.get("segment", ""),
+            division_department="", contact_name=lead.get("contact_name", ""), email=lead.get("email", ""),
+            phone=lead.get("phone", ""), gstin="", billing_address="", notes=notes,
+            source_lead_id=id, customer_number=await next_number("CUST"), created_at=now, updated_at=now,
+        )
+        customer_doc = stamp_creator({**customer_model.model_dump(), **({"owner_id": owner_id} if owner_id else {})})
+        customer_doc = stamp_owner(customer_doc)
+        try:
+            await db.customers.insert_one(customer_doc)
+        except DuplicateKeyError:
+            customer = await db.customers.find_one(scoped_query({"source_lead_id": id}), {"_id": 0})
+            if not customer:
+                raise HTTPException(status_code=409, detail="A customer record already exists for this lead")
+            customer_model = Customer(**customer)
+        else:
+            await audit_created("customers", customer_doc)
+
+    current_status = lead.get("status")
+    if current_status != "converted" or lead.get("converted_customer_id") != customer_model.id:
+        await set_status("leads", id, "converted", f"Converted to customer {customer_model.customer_number}", LEAD_STATUSES,
+                         {"customer_id": customer_model.id, "converted_customer_id": customer_model.id})
+        refreshed = await get_or_404("leads", id, "Lead")
+        await record_audit("lead_customer_conversion", "leads", id, lead.get("company", id), before=lead, after=refreshed)
+    return customer_model
 
 
 @router.post("/leads/{id}/convert", response_model=Project)

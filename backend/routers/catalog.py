@@ -3,6 +3,7 @@
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from lib.db import db
@@ -10,6 +11,19 @@ from lib.crud import audit_created, audit_updated, record_audit, scoped_query, s
 from models.catalog import Brand, BrandInput, OkResult, Product, ProductInput, normalized
 
 router = APIRouter(tags=["product catalog"])
+
+
+@router.post("/products/next-bom-part-number")
+async def next_bom_part_number():
+    """Reserve a globally unique Alltronix BOM part number."""
+    counter = await db.counters.find_one_and_update(
+        {"_id": "alltronix_bom_part_number"},
+        {"$inc": {"value": 1}},
+        upsert=True,
+        return_document=ReturnDocument.AFTER,
+    )
+    sequence = int(counter["value"])
+    return {"part_number": f"ALT-{(sequence - 1) // 999 + 1:03d}-{(sequence - 1) % 999 + 1:03d}"}
 
 
 @router.get("/brands", response_model=list[Brand])

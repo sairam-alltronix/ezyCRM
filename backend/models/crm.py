@@ -1,10 +1,11 @@
 """Pydantic models for the CRM. Every model here has a hand-written TS twin in frontend/src/lib/types.ts."""
 
 import uuid
+import re
 from datetime import datetime, timezone
 from typing import Literal, Optional
 
-from pydantic import BaseModel, Field, model_validator
+from pydantic import BaseModel, Field, computed_field, field_validator, model_validator
 
 
 def _id() -> str:
@@ -143,6 +144,7 @@ class LeadInput(BaseModel):
 
 class Lead(LeadInput):
     id: str = Field(default_factory=_id)
+    converted_customer_id: Optional[str] = None
     created_by_id: Optional[str] = None
     created_by_name: Optional[str] = None
     status: str = "new"
@@ -271,11 +273,12 @@ class Quote(QuoteInput):
 
 # ---------- proforma invoice + order acknowledgement (customer, INR) — tracking only ----------
 class PIInput(BaseModel):
+    document_type: Literal["pi", "oa"] = "pi"
     project_id: str
     customer_id: Optional[str] = None
     quote_id: Optional[str] = None
-    number: str = Field(min_length=1)  # PI number from the ERP, e.g. PI-2627/0246
-    pi_date: str
+    number: str = ""  # PI number from ERP; blank for credit-only OA records
+    pi_date: str = ""
     customer_po_number: str = ""
     customer_po_date: Optional[str] = None
     oa_number: str = ""
@@ -287,6 +290,23 @@ class PIInput(BaseModel):
     expected_delivery_date: Optional[str] = None
     mode_of_despatch: str = ""
     notes: str = ""
+
+    @model_validator(mode="after")
+    def validate_order_document(self):
+        terms = self.payment_terms.casefold()
+        advance_terms = bool(re.search(r"\b(advance|adv|deposit|upfront)\b|down\s*payment|token\s*payment", terms))
+        advance_explicitly_excluded = bool(re.search(r"\b(no|without|zero)\s+(any\s+)?advance\b", terms))
+        if self.document_type == "pi":
+            if not self.number.strip() or not self.pi_date.strip():
+                raise ValueError("PI number and PI date are required when advance payment applies")
+        else:
+            if advance_terms and not advance_explicitly_excluded:
+                raise ValueError("Advance-payment terms must be recorded with a PI")
+            if not self.oa_number.strip() or not self.oa_date:
+                raise ValueError("Sales Order / OA number and date are required for credit terms")
+            if self.amount_received > 0:
+                raise ValueError("An advance received must be recorded with a PI")
+        return self
 
 
 class ProformaInvoice(PIInput):
@@ -357,6 +377,54 @@ class Delivery(DeliveryInput):
     history: list[HistoryEvent] = []
 
 
+# ---------- posted sales invoices and credit notes (actuals, INR) ----------
+class InvoiceLine(BaseModel):
+    brand: str = ""
+    model_no: str = ""
+    part_number: str = ""
+    product: str = Field(min_length=1)
+    segment: str = ""
+    qty: float = Field(gt=0)
+    revenue_ex_gst_inr: float = Field(gt=0)
+    actual_cost_inr: Optional[float] = Field(default=None, ge=0)
+
+
+class InvoiceInput(BaseModel):
+    number: str = Field(min_length=1, max_length=100)
+    document_type: Literal["invoice", "credit_note"] = "invoice"
+    invoice_date: str
+    customer_id: str = Field(min_length=1)
+    project_id: Optional[str] = None
+    quote_id: Optional[str] = None
+    gst_inr: float = Field(default=0, ge=0)
+    lines: list[InvoiceLine] = Field(min_length=1)
+    notes: str = ""
+
+
+class InvoiceRecord(InvoiceInput):
+    id: str = Field(default_factory=_id)
+    customer_company: str = ""
+    project_name: str = ""
+    status: Literal["draft", "posted", "cancelled"] = "draft"
+    created_by_id: Optional[str] = None
+    created_by_name: Optional[str] = None
+    owner_id: Optional[str] = None
+    created_at: datetime = Field(default_factory=_now)
+    history: list[HistoryEvent] = []
+
+    @computed_field
+    @property
+    def revenue_ex_gst_inr(self) -> float:
+        return round(sum(line.revenue_ex_gst_inr for line in self.lines), 2)
+
+    @computed_field
+    @property
+    def actual_cost_inr(self) -> Optional[float]:
+        if any(line.actual_cost_inr is None for line in self.lines):
+            return None
+        return round(sum(line.actual_cost_inr or 0 for line in self.lines), 2)
+
+
 # ---------- customer material returns sent to OEM for repair ----------
 class RMAItem(BaseModel):
     part_number: str = Field(min_length=1, max_length=120)
@@ -392,14 +460,21 @@ class ReminderInput(BaseModel):
     entity_type: EntityType = "general"
     entity_id: Optional[str] = None
     notes: str = ""
+    assigned_to_id: Optional[str] = None
+    priority: Literal["low", "normal", "high", "urgent"] = "normal"
 
 
 class Reminder(ReminderInput):
     id: str = Field(default_factory=_id)
+    owner_id: Optional[str] = None
     entity_label: str = ""
     done: bool = False
     done_at: Optional[datetime] = None
     created_at: datetime = Field(default_factory=_now)
+    assigned_to_name: str = ""
+    automated: bool = False
+    automation_rule: str = ""
+    automation_key: Optional[str] = None
 
 
 class ReminderOut(Reminder):
@@ -421,6 +496,40 @@ class DigestResult(BaseModel):
 
 
 # ---------- settings ----------
+class MonthlySalesTarget(BaseModel):
+    manager_id: str = Field(min_length=1)
+    month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
+    target_inr: float = Field(ge=0)
+
+
+AutomationRuleKey = Literal[
+    "quote_no_followup", "lead_no_contact", "project_stale", "upcoming_po",
+    "quote_expiring", "pending_oem_quote", "upcoming_delivery", "overdue_payment",
+    "overdue_task", "inactive_high_value", "pending_sample", "pending_technical_support",
+    "pending_rma",
+]
+
+
+class AutomationRule(BaseModel):
+    key: AutomationRuleKey
+    enabled: bool = True
+    threshold_days: int = Field(default=3, ge=0, le=365)
+    lead_days: int = Field(default=7, ge=0, le=90)
+    min_value_inr: float = Field(default=100000, ge=0)
+    priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    assigned_to_id: Optional[str] = None
+
+
+def _default_task_automation_rules() -> list[AutomationRule]:
+    keys: list[AutomationRuleKey] = [
+        "quote_no_followup", "lead_no_contact", "project_stale", "upcoming_po", "quote_expiring",
+        "pending_oem_quote", "upcoming_delivery", "overdue_payment", "overdue_task", "inactive_high_value",
+        "pending_sample", "pending_technical_support", "pending_rma",
+    ]
+    return [AutomationRule(key=key, enabled=key not in {"pending_sample", "pending_technical_support", "pending_oem_quote"},
+                           priority="high" if key in {"overdue_payment", "overdue_task", "pending_rma"} else "normal") for key in keys]
+
+
 class CompanySettings(BaseModel):
     company_name: str = Field(default="ALLTRONIX", min_length=1, max_length=200, pattern=r"^[^\r\n]+$")
     address: str = ""
@@ -434,6 +543,17 @@ class CompanySettings(BaseModel):
     bank_account: str = ""
     bank_ifsc: str = ""
     quote_terms: str = ""
+    payment_term_options: list[str] = Field(default_factory=lambda: [
+        "100% Advance",
+        "50% Advance, balance before dispatch",
+        "50% Advance, balance 30 days PDC",
+        "30 days credit",
+        "45 days credit",
+        "60 days credit",
+        "30 days PDC",
+        "100% against delivery",
+    ], max_length=40)
+    unit_options: list[str] = Field(default_factory=lambda: ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"], max_length=40)
     default_usd_rate: float = Field(default=84.0, ge=0)
     default_eur_rate: float = Field(default=0, ge=0)
     default_margin_percent: float = Field(default=15.0, ge=0)
@@ -445,6 +565,42 @@ class CompanySettings(BaseModel):
     logo_theme_enabled: bool = False
     sales_email: str = Field(default="", pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")  # sales inbox CC'd on every despatch email
     notify_email: str = Field(default="", pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")  # reminder digest recipient
+    monthly_sales_targets: list[MonthlySalesTarget] = Field(default_factory=list)
+    task_automation_rules: list[AutomationRule] = Field(default_factory=_default_task_automation_rules, max_length=20)
+
+    @field_validator("payment_term_options")
+    @classmethod
+    def normalize_payment_term_options(cls, values: list[str]) -> list[str]:
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            term = value.strip()
+            if not term:
+                continue
+            if len(term) > 160:
+                raise ValueError("Payment terms must be 160 characters or fewer")
+            key = term.casefold()
+            if key not in seen:
+                seen.add(key)
+                result.append(term)
+        return result
+
+    @field_validator("unit_options")
+    @classmethod
+    def normalize_unit_options(cls, values: list[str]) -> list[str]:
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            unit = value.strip()
+            if not unit:
+                continue
+            if len(unit) > 40:
+                raise ValueError("Units must be 40 characters or fewer")
+            key = unit.casefold()
+            if key not in seen:
+                seen.add(key)
+                result.append(unit)
+        return result
 
 
 class SettingsOut(CompanySettings):
@@ -488,6 +644,21 @@ class DashboardQuoteSummary(BaseModel):
     total: float
 
 
+class DashboardCoachAction(BaseModel):
+    id: str
+    kind: Literal["win", "focus", "opportunity"] = "opportunity"
+    title: str
+    detail: str
+    action_label: str
+    href: str
+
+
+class DashboardCoaching(BaseModel):
+    headline: str = "Every customer conversation moves the pipeline forward."
+    message: str = "Choose one practical next step to build momentum today."
+    actions: list[DashboardCoachAction] = Field(default_factory=list)
+
+
 class Dashboard(BaseModel):
     today: str
     leads_open: int
@@ -495,6 +666,9 @@ class Dashboard(BaseModel):
     projects_active: int
     quotes_open_value_inr: float
     quotes_won_value_inr: float
+    won_quote_margin_inr: float = 0
+    order_booking_value_inr: float = 0
+    monthly_order_booking_inr: float = 0
     pi_outstanding_inr: float
     po_open_value_usd: float
     po_open_count: int
@@ -508,6 +682,14 @@ class Dashboard(BaseModel):
     manufacturing_queue: list[ProjectSummary]
     activity: list[ActivityItem]
     lost_reasons: list[LostReasonStat]
+    coaching: DashboardCoaching = Field(default_factory=DashboardCoaching)
+    project_coaching: DashboardCoaching = Field(default_factory=DashboardCoaching)
+    actual_revenue_inr: Optional[float] = None
+    actual_gross_profit_inr: Optional[float] = None
+    actual_margin_percent: Optional[float] = None
+    actual_cost_coverage_percent: float = 0
+    monthly_target_inr: Optional[float] = None
+    target_achievement_percent: Optional[float] = None
 
 
 # ---------- margin report ----------
@@ -519,9 +701,46 @@ class MarginRow(BaseModel):
     quoted_margin: float
     won_value: float
     won_margin: float
+    invoices: int = 0
+    won_quotes: int = 0
+    all_quotes: int = 0
+    realized_revenue: float = 0
+    realized_gross_profit: Optional[float] = None
+    realized_margin_percent: Optional[float] = None
+    actual_cost_coverage_percent: float = 100
+    orders: int = 0
+    pi_value_inr: float = 0
+    received_inr: float = 0
+    outstanding_inr: float = 0
+    overdue_inr: float = 0
+
+    @computed_field
+    @property
+    def quoted_margin_percent(self) -> float:
+        return round(self.quoted_margin / self.quoted_value * 100, 2) if self.quoted_value else 0.0
+
+    @computed_field
+    @property
+    def won_margin_percent(self) -> float:
+        return round(self.won_margin / self.won_value * 100, 2) if self.won_value else 0.0
+
+    @computed_field
+    @property
+    def quotation_conversion_percent(self) -> float:
+        return round(self.won_quotes / self.all_quotes * 100, 2) if self.all_quotes else 0.0
+
+    @computed_field
+    @property
+    def collection_percent(self) -> float:
+        return round(self.received_inr / self.pi_value_inr * 100, 2) if self.pi_value_inr else 0.0
 
 
 class MarginReport(BaseModel):
     by_month: list[MarginRow]
     by_customer: list[MarginRow]
     by_segment: list[MarginRow]
+    by_brand: list[MarginRow] = Field(default_factory=list)
+    by_product: list[MarginRow] = Field(default_factory=list)
+    by_employee: list[MarginRow] = Field(default_factory=list)
+    start_date: Optional[str] = None
+    end_date: Optional[str] = None

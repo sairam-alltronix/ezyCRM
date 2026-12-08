@@ -110,4 +110,6 @@ async def add_project_update(id: str, body: NoteInput):
 
 @router.delete("/projects/{id}")
 async def delete_project(id: str):
+    if await db.invoices.find_one(scoped_query({"project_id": id, "status": {"$in": ["posted", "cancelled"]}}), {"_id": 1}):
+        raise HTTPException(status_code=409, detail="This project has a posted financial document and cannot be deleted")
     return await delete_or_404("projects", id)

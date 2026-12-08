@@ -11,10 +11,10 @@ import { EmptyState, Field, PageHeader, Panel } from "@/components/Field";
 import { DeleteButton } from "@/components/DeleteButton";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { money, useCrmMutation } from "@/lib/format";
-import type { Brand, Product, ProductInput } from "@/lib/types";
+import type { Brand, OperationalSettings, Product, ProductInput } from "@/lib/types";
 
 const blankProduct = (brand_id = ""): ProductInput => ({
-  brand_id, model_no: "", part_no: "", description: "", cost_currency: "INR", cost_price: 0, bom_components: [],
+  brand_id, model_no: "", part_no: "", description: "", hsn: "", unit: "Nos", cost_currency: "INR", cost_price: 0, bom_components: [],
 });
 
 export default function ProductMaster() {
@@ -28,8 +28,10 @@ export default function ProductMaster() {
   const [brandName, setBrandName] = useState("");
   const brandsQuery = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands") });
   const productsQuery = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
+  const settingsQuery = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const brands = brandsQuery.data ?? [];
   const products = productsQuery.data ?? [];
+  const unitOptions = Array.from(new Set([...(settingsQuery.data?.unit_options?.length ? settingsQuery.data.unit_options : ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"]), productForm.unit].filter(Boolean)));
   const saveProduct = useCrmMutation(({ id, body }: { id?: string; body: ProductInput }) =>
     id ? apiPut<Product>(`/products/${id}`, body) : apiPost<Product>("/products", body), {
     success: editingProduct ? "Product updated" : "Product added to master",
@@ -52,7 +54,7 @@ export default function ProductMaster() {
   };
   const editProduct = (product: Product) => {
     setEditingProduct(product);
-    setProductForm({ brand_id: product.brand_id, model_no: product.model_no, part_no: product.part_no, description: product.description, cost_currency: product.cost_currency, cost_price: product.cost_price, bom_components: product.bom_components ?? [] });
+    setProductForm({ brand_id: product.brand_id, model_no: product.model_no, part_no: product.part_no, description: product.description, hsn: product.hsn ?? "", unit: product.unit || "Nos", cost_currency: product.cost_currency, cost_price: product.cost_price, bom_components: product.bom_components ?? [] });
     setProductOpen(true);
   };
   const newBrand = () => {
@@ -81,13 +83,13 @@ export default function ProductMaster() {
               <div className="relative w-full sm:w-72"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input className="pl-9" data-testid="product-search-input" placeholder="Search products..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
             </div>
             <div className="overflow-x-auto">
-              <table className="w-full min-w-[900px] text-left text-sm">
+              <table className="w-full min-w-[1100px] text-left text-sm">
                 <thead className="border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground"><tr>
-                  <th className="px-4 py-3">Brand</th><th className="px-4 py-3">Model No</th><th className="px-4 py-3">Part No</th><th className="px-4 py-3">Description</th><th className="px-4 py-3 text-right">Catalog price</th><th className="w-24 px-4 py-3" />
+                  <th className="px-4 py-3">Brand</th><th className="px-4 py-3">Model No</th><th className="px-4 py-3">Part No</th><th className="px-4 py-3">HSN</th><th className="px-4 py-3">UOM</th><th className="px-4 py-3">Description</th><th className="px-4 py-3 text-right">Catalog price</th><th className="w-24 px-4 py-3" />
                 </tr></thead>
                 <tbody className="divide-y divide-border">
                   {rows.map((product) => <tr key={product.id} data-testid={`product-row-${product.id}`}>
-                    <td className="px-4 py-3 font-medium">{product.brand_name}</td><td className="px-4 py-3 font-mono text-xs">{product.model_no}</td><td className="px-4 py-3 font-mono text-xs">{product.part_no}</td><td className="max-w-md px-4 py-3">{product.description}</td><td className="px-4 py-3 text-right font-mono">{money(product.cost_price, product.cost_currency)} <span className="text-muted-foreground">/ unit</span></td>
+                    <td className="px-4 py-3 font-medium">{product.brand_name}</td><td className="px-4 py-3 font-mono text-xs">{product.model_no}</td><td className="px-4 py-3 font-mono text-xs">{product.part_no}</td><td className="px-4 py-3 font-mono text-xs">{product.hsn || "—"}</td><td className="px-4 py-3">{product.unit || "Nos"}</td><td className="max-w-md px-4 py-3">{product.description}</td><td className="px-4 py-3 text-right font-mono">{money(product.cost_price, product.cost_currency)} <span className="text-muted-foreground">/ {product.unit || "unit"}</span></td>
                     <td className="px-4 py-3"><div className="flex justify-end"><Button variant="ghost" size="icon-sm" title="Edit product" data-testid={`edit-product-${product.id}`} onClick={() => editProduct(product)}><Pencil className="size-3.5" /></Button><DeleteButton path={`/products/${product.id}`} label="Product" testId={`delete-product-${product.id}`} /></div></td>
                   </tr>)}
                 </tbody>
@@ -116,6 +118,7 @@ export default function ProductMaster() {
           <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); saveProduct.mutate({ id: editingProduct?.id, body: productForm }); }}>
             <Field label="Brand *"><Select value={productForm.brand_id} items={brands.map((brand) => ({ value: brand.id, label: brand.name }))} onValueChange={(brand_id) => setProductForm({ ...productForm, brand_id })}><SelectTrigger className="w-full" data-testid="product-brand-select"><SelectValue placeholder="Select brand" /></SelectTrigger><SelectContent>{brands.map((brand) => <SelectItem key={brand.id} value={brand.id}>{brand.name}</SelectItem>)}</SelectContent></Select></Field>
             <div className="grid gap-3 sm:grid-cols-2"><Field label="Model No *"><Input required value={productForm.model_no} onChange={(e) => setProductForm({ ...productForm, model_no: e.target.value })} data-testid="product-model-input" /></Field><Field label="Part No *"><Input required value={productForm.part_no} onChange={(e) => setProductForm({ ...productForm, part_no: e.target.value })} data-testid="product-part-input" /></Field></div>
+            <div className="grid gap-3 sm:grid-cols-2"><Field label="HSN Code"><Input maxLength={30} value={productForm.hsn} onChange={(e) => setProductForm({ ...productForm, hsn: e.target.value })} data-testid="product-hsn-input" /></Field><Field label="UOM *"><Select value={productForm.unit} onValueChange={(unit) => setProductForm({ ...productForm, unit })}><SelectTrigger className="w-full" data-testid="product-uom-select"><SelectValue placeholder="Select unit" /></SelectTrigger><SelectContent>{(settingsQuery.data?.unit_options?.length ? settingsQuery.data.unit_options : ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"]).map((unit) => <SelectItem key={unit} value={unit}>{unit}</SelectItem>)}</SelectContent></Select></Field></div>
             <Field label="Description *"><Input required value={productForm.description} onChange={(e) => setProductForm({ ...productForm, description: e.target.value })} data-testid="product-description-input" /></Field>
             <div className="grid gap-3 sm:grid-cols-[1fr_180px]"><Field label="Catalog price per unit"><Input required type="number" min={0} step="0.01" value={productForm.cost_price} onChange={(e) => setProductForm({ ...productForm, cost_price: Number(e.target.value || 0) })} data-testid="product-price-input" /></Field><Field label="Currency"><Select value={productForm.cost_currency} items={[{ value: "INR", label: "INR (₹)" }, { value: "USD", label: "USD ($)" }, { value: "EUR", label: "EUR (€)" }]} onValueChange={(value) => setProductForm({ ...productForm, cost_currency: value as ProductInput["cost_currency"] })}><SelectTrigger className="w-full" data-testid="product-currency-select"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="INR">INR (₹)</SelectItem><SelectItem value="USD">USD ($)</SelectItem><SelectItem value="EUR">EUR (€)</SelectItem></SelectContent></Select></Field></div>
             <DialogFooter><Button type="button" variant="outline" onClick={() => setProductOpen(false)}>Cancel</Button><Button type="submit" disabled={saveProduct.isPending || !brands.length} data-testid="save-product-button">{editingProduct ? "Save product" : "Add product"}</Button></DialogFooter>

@@ -1,6 +1,7 @@
 """Dashboard + company settings."""
 
 import os
+from datetime import date, timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -9,7 +10,7 @@ from lib.crud import list_docs, record_audit, scoped_query
 from lib.dates import today_iso
 from lib.db import db
 from lib.pipeline import summarize_projects
-from models.crm import ActivityItem, CompanySettings, Dashboard, DashboardFollowUp, DashboardQuoteSummary, LostReasonStat, SettingsOut
+from models.crm import ActivityItem, CompanySettings, Dashboard, DashboardCoachAction, DashboardCoaching, DashboardFollowUp, DashboardQuoteSummary, LostReasonStat, Quote, SettingsOut, landed_factor, unit_cost_inr
 from routers.reminders import to_out
 
 router = APIRouter(tags=["overview"])
@@ -41,7 +42,7 @@ async def get_settings():
     return SettingsOut(**s.model_dump())
 
 
-@router.get("/operational-settings", response_model=SettingsOut, response_model_exclude={"notify_email"})
+@router.get("/operational-settings", response_model=SettingsOut, response_model_exclude={"notify_email", "monthly_sales_targets"})
 async def get_operational_settings():
     """Read-only company and pricing details needed to create and print CRM documents."""
     return await load_settings()
@@ -50,9 +51,11 @@ async def get_operational_settings():
 @router.put("/settings", response_model=SettingsOut, dependencies=[Depends(admin_user)])
 async def put_settings(body: CompanySettings):
     before = await load_settings()
-    await db.settings.update_one({"_id": "company"}, {"$set": body.model_dump()}, upsert=True)
-    await record_audit("updated", "settings", "company", "Company settings", before=before.model_dump(), after=body.model_dump())
-    return SettingsOut(**body.model_dump())
+    payload = body.model_dump(exclude={"task_automation_rules"})
+    payload["task_automation_rules"] = before.task_automation_rules
+    await db.settings.update_one({"_id": "company"}, {"$set": payload}, upsert=True)
+    await record_audit("updated", "settings", "company", "Company settings", before=before.model_dump(), after=payload)
+    return SettingsOut(**payload)
 
 
 @router.get("/dashboard", response_model=Dashboard)
@@ -65,6 +68,30 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
     pis = await list_docs("proforma_invoices", owner_id=owner_id)
     pos = await list_docs("purchase_orders", owner_id=owner_id)
     dels = await list_docs("deliveries", owner_id=owner_id)
+    won_quote_margin = 0.0
+    for quote_doc in quotes:
+        if quote_doc.get("status") != "won":
+            continue
+        quote = Quote(**quote_doc)
+        factor = landed_factor(quote.freight_percent, quote.duty_percent, quote.clearing_percent)
+        quote_cost = sum(unit_cost_inr(item, quote.usd_rate, factor, quote.eur_rate) * item.qty for item in quote.items)
+        won_quote_margin += quote.totals.subtotal - quote_cost
+    target_month = today[:7]
+    monthly_order_booking = sum(
+        float(order.get("amount", 0)) for order in pis
+        if order.get("status") != "cancelled"
+        and (order.get("customer_po_date") or (order.get("oa_date") if order.get("document_type") == "oa" else order.get("pi_date")) or "")[:7] == target_month
+    )
+    if user.get("role") in {"admin", "manager"}:
+        settings = await load_settings()
+        targets = [target for target in settings.monthly_sales_targets if target.month == target_month]
+        if user.get("role") == "manager":
+            targets = [target for target in targets if target.manager_id == user.get("id")]
+        elif manager_id:
+            targets = [target for target in targets if target.manager_id == owner_id]
+        monthly_target = sum(target.target_inr for target in targets) if targets else None
+    else:
+        monthly_target = None
     rems = await db.reminders.find(scoped_query({"done": False}, owner_id), {"_id": 0}).sort("due_date", 1).to_list(2000)
     rem_out = [to_out(r, today) for r in rems]
 
@@ -115,7 +142,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         ("lead", leads, lambda d: f"{d['company']}"),
         ("project", projects, lambda d: f"{d['number']} · {d['name']}"),
         ("quote", quotes, lambda d: f"{d['number']} · {d['customer_company']}"),
-        ("pi", pis, lambda d: f"{d['number']} · {d['customer_company']}"),
+        ("pi", pis, lambda d: f"{d.get('number') or d.get('oa_number') or 'Customer order'} · {d['customer_company']}"),
         ("po", pos, lambda d: f"{d['number']} · {d['oem_name']}"),
         ("delivery", dels, lambda d: f"{d['number']} · {d['customer_company']}"),
     ]
@@ -142,6 +169,187 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         and p.status not in ("completed", "cancelled")
         and p.current_stage in ("In-Discussion", "Manufacturing")
     ]
+    coach_actions: list[DashboardCoachAction] = []
+    if monthly_order_booking > 0:
+        coach_actions.append(DashboardCoachAction(
+            id="monthly-booking", kind="win", title="You’ve booked orders this month",
+            detail=f"₹{monthly_order_booking:,.0f} recorded so far. Keep the momentum by confirming next steps on open customer orders.",
+            action_label="Review customer orders", href="/proforma-invoices",
+        ))
+    overdue_count = sum(1 for item in follow_ups if item.bucket == "overdue")
+    if overdue_count:
+        coach_actions.append(DashboardCoachAction(
+            id="overdue-followups", kind="focus", title="Reconnect with overdue follow-ups",
+            detail=f"{overdue_count} follow-up{'' if overdue_count == 1 else 's'} past due. A quick call or WhatsApp update can keep opportunities moving.",
+            action_label="Open follow-ups", href="/reminders",
+        ))
+    unplanned_quotes = sorted(
+        (quote for quote in quotes if quote.get("status") in ("sent", "negotiation") and not quote.get("follow_up_date")),
+        key=lambda quote: float(quote.get("totals", {}).get("total", 0)), reverse=True,
+    )
+    if unplanned_quotes:
+        quote = unplanned_quotes[0]
+        coach_actions.append(DashboardCoachAction(
+            id="quote-followup", kind="opportunity", title=f"Set a next step for {quote['number']}",
+            detail=f"{quote.get('customer_company', 'A customer')} has an open quote without a follow-up date. Agree on a decision date or a short check-in.",
+            action_label="Open quote", href=f"/quotes/{quote['id']}",
+        ))
+    qualified_leads = [lead for lead in leads if lead.get("status") == "qualified"]
+    if qualified_leads:
+        coach_actions.append(DashboardCoachAction(
+            id="qualified-leads", kind="opportunity", title="Turn qualified interest into a clear offer",
+            detail=f"{len(qualified_leads)} qualified lead{'' if len(qualified_leads) == 1 else 's'} ready for a proposal or project plan.",
+            action_label="Review qualified leads", href="/leads",
+        ))
+    elif leads:
+        leads_without_plan = [lead for lead in leads if lead.get("status") in ("new", "contacted") and not lead.get("follow_up_date")]
+        if leads_without_plan:
+            coach_actions.append(DashboardCoachAction(
+                id="lead-followup", kind="opportunity", title="Give new enquiries a next action",
+                detail=f"{len(leads_without_plan)} open lead{'' if len(leads_without_plan) == 1 else 's'} do not have a follow-up date yet. Scheduling one makes the next contact easier to act on.",
+                action_label="Review leads", href="/leads",
+            ))
+    if monthly_target and monthly_order_booking < monthly_target:
+        remaining = monthly_target - monthly_order_booking
+        coach_actions.append(DashboardCoachAction(
+            id="monthly-target", kind="focus", title="Keep working toward this month’s target",
+            detail=f"₹{remaining:,.0f} remains against the ₹{monthly_target:,.0f} target. Prioritize active quotes with an agreed customer decision date.",
+            action_label="Review open quotes", href="/quotes",
+        ))
+    if not coach_actions:
+        coach_actions.append(DashboardCoachAction(
+            id="pipeline-review", kind="opportunity", title="Build the next opportunity",
+            detail="Your current follow-ups are clear. Use the time to reconnect with a customer, qualify an enquiry, or add a new prospect.",
+            action_label="Open leads", href="/leads",
+        ))
+    coach_actions = coach_actions[:3]
+    coach_role = user.get("role")
+    coach_manager_id = user.get("manager_id") if coach_role == "coordinator" else owner_id
+    coach_manager = await db.users.find_one(
+        {"id": coach_manager_id, "role": "manager"}, {"_id": 0, "name": 1}
+    ) if coach_manager_id else None
+    coach_manager_name = coach_manager.get("name") if coach_manager else "your assigned manager"
+    if coach_role == "coordinator":
+        role_action_titles = {
+            "monthly-booking": f"Support {coach_manager_name}'s order momentum",
+            "overdue-followups": "Coordinate the overdue follow-ups",
+            "quote-followup": "Prepare the next customer update",
+            "qualified-leads": "Help prepare a proposal for qualified interest",
+            "lead-followup": "Help schedule the next lead contact",
+            "monthly-target": "Help move the monthly target forward",
+        }
+        coach_actions = [
+            action.model_copy(update={
+                "title": role_action_titles.get(action.id, action.title),
+                "detail": f"{action.detail} Coordinate this next step with {coach_manager_name}.",
+            })
+            for action in coach_actions
+        ]
+    if coach_role == "coordinator":
+        coach_headline = (
+            f"{coach_manager_name}'s workspace: ₹{monthly_order_booking:,.0f} booked this month."
+            if monthly_order_booking > 0 else f"Help {coach_manager_name} keep customer conversations moving."
+        )
+        coach_message = f"You are supporting {coach_manager_name}. These suggestions focus on coordinating the next actions in their workspace."
+    elif coach_role == "manager":
+        coach_headline = (
+            f"Good momentum: ₹{monthly_order_booking:,.0f} booked this month."
+            if monthly_order_booking > 0 else "Your pipeline is ready for a consistent next step."
+        )
+        coach_message = "Your recommendations use the follow-ups, open quotes, qualified leads, and bookings in your workspace."
+    elif coach_role == "admin":
+        workspace_label = f"{coach_manager_name}'s team" if coach_manager else "The team"
+        coach_headline = (
+            f"{workspace_label}: ₹{monthly_order_booking:,.0f} booked this month."
+            if monthly_order_booking > 0 else f"{workspace_label} can build momentum with consistent follow-up."
+        )
+        coach_message = "Use the manager selector to review team-specific priorities, then coach the next practical action."
+    else:
+        coach_headline = "Small, consistent follow-ups build a stronger sales pipeline."
+        coach_message = "Recommendations are based on the follow-ups, open quotes, qualified leads, and bookings in this workspace."
+    coaching = DashboardCoaching(
+        headline=coach_headline,
+        message=coach_message,
+        actions=coach_actions,
+    )
+    project_actions: list[DashboardCoachAction] = []
+    live_projects = [p for p in project_summaries if p.status in ("in_discussion", "active", "on_hold")]
+    project_task_counts: dict[str, int] = {}
+    for reminder in rem_out:
+        if reminder.bucket == "overdue" and reminder.entity_type == "project" and reminder.entity_id:
+            project_task_counts[reminder.entity_id] = project_task_counts.get(reminder.entity_id, 0) + 1
+    if project_task_counts:
+        project_id, count = max(project_task_counts.items(), key=lambda item: item[1])
+        project = next((p for p in live_projects if p.id == project_id), None)
+        if project:
+            project_actions.append(DashboardCoachAction(
+                id="project-overdue-tasks", kind="focus", title=f"Clear overdue work for {project.number}",
+                detail=f"{count} project follow-up task{'' if count == 1 else 's'} overdue. Confirm the owner and reset the next due date.",
+                action_label="Open project", href=f"/projects/{project.id}",
+            ))
+    stale_projects = []
+    today_date = date.fromisoformat(today)
+    for project in live_projects:
+        history_dates = [str(event.at)[:10] for event in project.history if event.at]
+        last_update = max(history_dates, default=str(project.created_at)[:10])
+        try:
+            inactive_days = (today_date - date.fromisoformat(last_update)).days
+        except ValueError:
+            inactive_days = 0
+        if inactive_days >= 7:
+            stale_projects.append((inactive_days, project))
+    if stale_projects and not any(item.id == "project-stale" for item in project_actions):
+        inactive_days, project = max(stale_projects, key=lambda item: item[0])
+        project_actions.append(DashboardCoachAction(
+            id="project-stale", kind="focus", title=f"Refresh progress on {project.number}",
+            detail=f"There has been no timeline update for {inactive_days} days. Add a brief status note and confirm the next customer or supplier milestone.",
+            action_label="Update project", href=f"/projects/{project.id}",
+        ))
+    upcoming_commitments = []
+    commitment_end = today_date + timedelta(days=7)
+    for collection, rows, date_field, label in (
+        ("purchase_orders", pos, "expected_date", "OEM material arrival"),
+        ("deliveries", dels, "expected_date", "customer delivery"),
+    ):
+        for row in rows:
+            if row.get("status") in {"received", "delivered", "cancelled", "closed"}:
+                continue
+            try:
+                expected = date.fromisoformat(str(row.get(date_field, ""))[:10])
+            except ValueError:
+                continue
+            if today_date <= expected <= commitment_end:
+                upcoming_commitments.append((expected, collection, row, label))
+    if upcoming_commitments and len(project_actions) < 3:
+        expected, collection, record, label = min(upcoming_commitments, key=lambda item: item[0])
+        project = next((p for p in project_summaries if p.id == record.get("project_id")), None)
+        if project:
+            project_actions.append(DashboardCoachAction(
+                id="project-commitment", kind="opportunity", title=f"Protect the {label} date for {project.number}",
+                detail=f"Expected {expected.isoformat()}. Check readiness with the OEM or customer and flag any delivery risk early.",
+                action_label="Review project", href=f"/projects/{project.id}",
+            ))
+    if not project_actions and live_projects:
+        project = live_projects[0]
+        next_step = next((step for step in project.steps if step.state != "done"), None)
+        if next_step:
+            project_actions.append(DashboardCoachAction(
+                id="project-next-stage", kind="opportunity", title=f"Move {project.number} toward {next_step.label}",
+                detail=f"{project.customer_company} is at {project.current_stage}. Confirm the owner, blocker, and one next milestone.",
+                action_label="Open project", href=f"/projects/{project.id}",
+            ))
+    if not project_actions:
+        project_actions.append(DashboardCoachAction(
+            id="project-momentum", kind="win" if any(p.status == "completed" for p in project_summaries) else "opportunity",
+            title="Keep project momentum visible",
+            detail="Active projects have no overdue project tasks or near-term commitments flagged. Post short timeline updates as milestones are completed.",
+            action_label="Review projects", href="/projects",
+        ))
+    project_coaching = DashboardCoaching(
+        headline=f"{len(live_projects)} active project{'s' if len(live_projects) != 1 else ''} to move forward",
+        message="Project suggestions use progress history, overdue project tasks, and expected OEM or delivery dates in this workspace.",
+        actions=project_actions[:3],
+    )
     return Dashboard(
         today=today,
         leads_open=sum(1 for lead in leads if lead["status"] in ("new", "contacted", "qualified")),
@@ -149,7 +357,10 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         projects_active=len(active_projects),
         quotes_open_value_inr=sum(q["totals"]["total"] for q in quotes if q["status"] in ("draft", "sent", "negotiation")),
         quotes_won_value_inr=sum(q["totals"]["total"] for q in quotes if q["status"] == "won"),
-        pi_outstanding_inr=sum(max(p["amount"] - p.get("amount_received", 0), 0) for p in pis if p["status"] not in ("paid", "cancelled")),
+        won_quote_margin_inr=round(won_quote_margin, 2),
+        order_booking_value_inr=sum(p["amount"] for p in pis if p["status"] != "cancelled"),
+        monthly_order_booking_inr=round(monthly_order_booking, 2),
+        pi_outstanding_inr=sum(max(p["amount"] - p.get("amount_received", 0), 0) for p in pis if p.get("document_type", "pi") == "pi" and p["status"] not in ("paid", "cancelled")),
         po_open_value_usd=sum(o["amount"] for o in pos if o["status"] not in ("received", "cancelled")),
         po_open_count=sum(1 for o in pos if o["status"] not in ("received", "cancelled")),
         deliveries_in_transit=sum(1 for d in dels if d["status"] in ("dispatched", "in_transit")),
@@ -162,4 +373,8 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         manufacturing_queue=manufacturing_queue[:10],
         activity=activity[:12],
         lost_reasons=sorted(lost.values(), key=lambda r: (r.count, r.value), reverse=True),
+        coaching=coaching,
+        project_coaching=project_coaching,
+        monthly_target_inr=monthly_target,
+        target_achievement_percent=round(monthly_order_booking / monthly_target * 100, 2) if monthly_target and user.get("role") in {"admin", "manager"} else None,
     )

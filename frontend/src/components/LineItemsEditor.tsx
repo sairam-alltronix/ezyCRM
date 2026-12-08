@@ -1,12 +1,13 @@
-import { Boxes, Check, PackagePlus, Plus, Search, Trash2 } from "lucide-react";
+import { Boxes, Check, PackagePlus, Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Combobox } from "@base-ui/react/combobox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Field } from "@/components/Field";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiGet, apiPost } from "@/lib/api";
-import type { BOMComponent, Brand, LineItem, Product } from "@/lib/types";
+import type { BOMComponent, Brand, LineItem, OperationalSettings, Product } from "@/lib/types";
 import { costInr, emptyItem, inr, lineTotals, money, priceItem, useCrmMutation } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
@@ -28,17 +29,29 @@ interface Props {
 export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedFactor = 1, minMargin = 0, defaultTax = 18, defaultMargin = 0, companyName = "Your company", testId = "line-items" }: Props) {
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
   const [bomOpen, setBomOpen] = useState(false);
+  const [productMasterOpen, setProductMasterOpen] = useState(false);
+  const [productMasterIndex, setProductMasterIndex] = useState<number | null>(null);
+  const [productMasterForm, setProductMasterForm] = useState({ brand: "", model_no: "", part_no: "", description: "", hsn: "", unit: "Nos", cost_currency: "INR" as "INR" | "USD" | "EUR", cost_price: 0 });
+  const [editingBomIndex, setEditingBomIndex] = useState<number | null>(null);
+  const [bomComponents, setBomComponents] = useState<BOMComponent[]>([]);
   const [bomComponentQtys, setBomComponentQtys] = useState<Record<number, number>>({});
-  const [bomForm, setBomForm] = useState({ model_no: "", part_number: "", product: "", lead_time: "", qty: 1, margin_percent: defaultMargin, tax_percent: defaultTax });
+  const [bomForm, setBomForm] = useState({ model_no: "", part_number: "", product: "", lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
   const productsQuery = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
   const brandsQuery = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands") });
+  const settingsQuery = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const products = productsQuery.data ?? [];
   const brands = brandsQuery.data ?? [];
+  const configuredUnits = settingsQuery.data?.unit_options?.length ? settingsQuery.data.unit_options : ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"];
+  const unitOptions = Array.from(new Set([...configuredUnits, ...items.map((item) => item.unit).filter(Boolean), bomForm.unit].filter(Boolean)));
+  const reserveBomPartNumber = useCrmMutation(
+    () => apiPost<{ part_number: string }>("/products/next-bom-part-number", {}),
+    { onSuccess: ({ part_number }) => setBomForm((form) => ({ ...form, part_number })) },
+  );
   const set = (i: number, patch: Partial<LineItem>) =>
     onChange(items.map((it, idx) => (idx === i ? priceItem({ ...it, ...patch }, usdRate, landedFactor, eurRate) : it)));
   const applyProduct = (index: number, product: Product) => set(index, {
     product_id: product.id, brand: product.brand_name, model_no: product.model_no, part_number: product.part_no,
-    product: product.description, cost_currency: product.cost_currency, cost_price: product.cost_price,
+    product: product.description, hsn: product.hsn ?? "", unit: product.unit || "Nos", cost_currency: product.cost_currency, cost_price: product.cost_price,
     bom_components: product.bom_components ?? [],
   });
   const saveCatalogProduct = useCrmMutation(async ({ index, item }: { index: number; item: LineItem }) => {
@@ -47,36 +60,87 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
     let brand = brands.find((b) => b.name.trim().toLowerCase() === brandName.toLowerCase());
     if (!brand) brand = await apiPost<Brand>("/brands", { name: brandName });
     const product = await apiPost<Product>("/products", {
-      brand_id: brand.id, model_no: item.model_no, part_no: item.part_number, description: item.product,
+      brand_id: brand.id, model_no: item.model_no, part_no: item.part_number, description: item.product, hsn: item.hsn, unit: item.unit,
       cost_currency: item.cost_currency, cost_price: item.cost_price, bom_components: item.bom_components ?? [],
     });
     return { index, product };
   }, { success: "Product saved to master", onSuccess: ({ index, product }) => applyProduct(index, product) });
+  const createCatalogProduct = useCrmMutation(async () => {
+    const brandName = productMasterForm.brand.trim();
+    let brand = brands.find((candidate) => candidate.name.trim().toLowerCase() === brandName.toLowerCase());
+    if (!brand) brand = await apiPost<Brand>("/brands", { name: brandName });
+    const product = await apiPost<Product>("/products", {
+      brand_id: brand.id,
+      model_no: productMasterForm.model_no,
+      part_no: productMasterForm.part_no,
+      description: productMasterForm.description,
+      hsn: productMasterForm.hsn,
+      unit: productMasterForm.unit,
+      cost_currency: productMasterForm.cost_currency,
+      cost_price: productMasterForm.cost_price,
+      bom_components: [],
+    });
+    return { index: productMasterIndex, product };
+  }, {
+    success: "Product added to master and quote",
+    onSuccess: ({ index, product }) => {
+      if (index !== null) applyProduct(index, product);
+      setProductMasterOpen(false);
+      setProductMasterIndex(null);
+    },
+  });
+  const openProductMaster = (index: number) => {
+    const item = items[index];
+    setProductMasterIndex(index);
+    setProductMasterForm({
+      brand: item.brand ?? "", model_no: item.model_no ?? "", part_no: item.part_number,
+      description: item.product, hsn: item.hsn ?? "", unit: item.unit || "Nos", cost_currency: item.cost_currency, cost_price: item.cost_price,
+    });
+    setProductMasterOpen(true);
+  };
   const openBomBuilder = () => {
     const indices = [...selectedRows].sort((a, b) => a - b);
+    setEditingBomIndex(null);
     setBomComponentQtys(Object.fromEntries(indices.map((index) => [index, items[index].qty])));
-    setBomForm({ model_no: "", part_number: "", product: "", lead_time: "", qty: 1, margin_percent: defaultMargin, tax_percent: defaultTax });
-    setBomOpen(true);
-  };
-  const createBomLine = () => {
-    const indices = [...selectedRows].sort((a, b) => a - b);
-    if (indices.length < 2) return;
-    const components: BOMComponent[] = indices.map((index) => {
+    setBomComponents(indices.map((index) => {
       const item = items[index];
       return {
         product_id: item.product_id ?? null, brand: item.brand ?? "", model_no: item.model_no ?? "",
         part_number: item.part_number, product: item.product, lead_time: item.lead_time ?? "",
-        qty: bomComponentQtys[index] ?? item.qty, unit: item.unit, cost_currency: item.cost_currency,
-        cost_price: item.cost_price,
+        qty: item.qty, unit: item.unit, cost_currency: item.cost_currency, cost_price: item.cost_price,
       };
-    });
+    }));
+    setBomForm({ model_no: "", part_number: "", product: "", lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
+    setBomOpen(true);
+    reserveBomPartNumber.mutate();
+  };
+  const editBomLine = (index: number) => {
+    const item = items[index];
+    setEditingBomIndex(index);
+    setBomComponents((item.bom_components ?? []).map((component) => ({ ...component })));
+    setBomComponentQtys({});
+    setBomForm({ model_no: item.model_no, part_number: item.part_number, product: item.product, lead_time: item.lead_time ?? "", qty: item.qty, unit: item.unit || "Set", margin_percent: item.margin_percent, tax_percent: item.tax_percent });
+    setBomOpen(true);
+  };
+  const createBomLine = () => {
+    const indices = [...selectedRows].sort((a, b) => a - b);
+    if (editingBomIndex === null && indices.length < 2) return;
+    const components = bomComponents;
     if (components.some((component) => !Number.isFinite(component.qty) || component.qty <= 0)) return;
     const cost = components.reduce((sum, component) => sum + costInr(component, usdRate, landedFactor, eurRate) * component.qty, 0);
     const bom = priceItem({
-      ...emptyItem(bomForm.tax_percent, bomForm.margin_percent), brand: companyName.trim() || "Your company", model_no: bomForm.model_no,
+      ...(editingBomIndex === null ? emptyItem(bomForm.tax_percent, bomForm.margin_percent) : items[editingBomIndex]),
+      product_id: null, brand: companyName.trim() || "Your company", model_no: bomForm.model_no,
       part_number: bomForm.part_number, product: bomForm.product, lead_time: bomForm.lead_time,
-      qty: bomForm.qty, unit: "Set", cost_currency: "INR", cost_price: cost, bom_components: components,
+      qty: bomForm.qty, unit: bomForm.unit, cost_currency: "INR", cost_price: cost, margin_percent: bomForm.margin_percent,
+      tax_percent: bomForm.tax_percent, bom_components: components,
     }, usdRate, landedFactor, eurRate);
+    if (editingBomIndex !== null) {
+      onChange(items.map((item, index) => index === editingBomIndex ? bom : item));
+      setBomOpen(false);
+      setEditingBomIndex(null);
+      return;
+    }
     const removed = new Set(indices);
     const next = items.filter((_, index) => !removed.has(index));
     next.splice(indices[0], 0, bom);
@@ -149,7 +213,12 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                       <Combobox.Positioner className="z-50 outline-none" sideOffset={4}>
                         <Combobox.Popup data-testid={`${testId}-part-picker-${i}`} className="w-[var(--anchor-width)] min-w-64 max-w-[var(--available-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl">
                           <div className="flex items-center gap-2 border-b border-border px-3 py-2 text-[11px] text-muted-foreground"><Search className="size-3.5" /> Search product catalog</div>
-                          <Combobox.Empty><div className="px-3 py-3 text-xs text-muted-foreground">No catalog matches. Your custom part number will be kept.</div></Combobox.Empty>
+                          <Combobox.Empty>
+                            <div className="grid gap-2 px-3 py-3">
+                              <p className="text-xs text-muted-foreground">No catalog match for this part number.</p>
+                              {!!it.part_number.trim() && <Button type="button" size="xs" variant="outline" className="justify-start" data-testid={`${testId}-add-part-to-master-${i}`} onClick={() => openProductMaster(i)}><PackagePlus className="size-3.5" /> Add this PN to Product Master</Button>}
+                            </div>
+                          </Combobox.Empty>
                           <Combobox.List className="max-h-56 overflow-y-auto p-1">
                             {(product: Product) => <Combobox.Item key={product.id} value={product} data-testid={`${testId}-part-option-${i}-${product.id}`} className="flex cursor-pointer flex-col items-start rounded-md px-2.5 py-2 text-left outline-none data-highlighted:bg-accent">
                               <span className="font-mono text-xs font-semibold">{product.part_no} <span className="font-sans font-normal text-muted-foreground">· {product.model_no}</span></span>
@@ -169,6 +238,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                       {it.bom_components.map((component, componentIndex) => <li key={componentIndex}>{component.qty} {component.unit} · {component.part_number || component.model_no} · {component.product}</li>)}
                     </ul>
                   </details>}
+                  {!!it.bom_components?.length && <button type="button" className="mt-1 inline-flex items-center gap-1 text-[10px] text-sky-500 hover:text-sky-400" data-testid={`${testId}-edit-bom-${i}`} onClick={() => editBomLine(i)}><Pencil className="size-3" /> Edit BOM</button>}
                 </td>
                 <td className="px-2 py-1.5">
                   <Combobox.Root<string>
@@ -208,7 +278,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                   <Input data-testid={`${testId}-qty-${i}`} type="number" min={0} value={it.qty} className="tabular" onChange={(e) => set(i, { qty: num(e.target.value) })} />
                 </td>
                 <td className="px-2 py-1.5">
-                  <Input data-testid={`${testId}-unit-${i}`} value={it.unit} onChange={(e) => set(i, { unit: e.target.value })} />
+                  <Select value={unitOptions.includes(it.unit) ? it.unit : unitOptions[0]} onValueChange={(unit) => set(i, { unit })}><SelectTrigger className="h-8 min-w-16 text-xs" data-testid={`${testId}-unit-${i}`}><SelectValue /></SelectTrigger><SelectContent>{unitOptions.map((unit) => <SelectItem key={unit} value={unit}>{unit}</SelectItem>)}</SelectContent></Select>
                 </td>
                 <td className="bg-white/[0.02] px-2 py-1.5">
                   <div className="flex items-center gap-1">
@@ -274,7 +344,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
             <dd className="text-right font-mono tabular" data-testid={`${testId}-cost-total`}>{inr(cost)}</dd>
             <dt className="text-muted-foreground">Margin</dt>
             <dd className="text-right font-mono text-emerald-300 tabular" data-testid={`${testId}-margin-total`}>
-              {inr(margin)} <span className="text-xs text-muted-foreground">({cost > 0 ? ((margin / cost) * 100).toFixed(1) : "0.0"}%)</span>
+              {inr(margin)} <span className="text-xs text-muted-foreground">({t.subtotal > 0 ? ((margin / t.subtotal) * 100).toFixed(1) : "0.0"}%)</span>
             </dd>
           </dl>
           <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-0.5 text-sm">
@@ -290,23 +360,28 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
       <Dialog open={bomOpen} onOpenChange={setBomOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
-            <DialogTitle>Create {companyName || "company"} BOM line</DialogTitle>
-            <DialogDescription>The selected quote lines become components of one {companyName || "company"} product. Component quantities are per BOM; their costs are combined using the quote currency settings.</DialogDescription>
+            <DialogTitle>{editingBomIndex === null ? `Create ${companyName || "company"} BOM line` : "Edit BOM line"}</DialogTitle>
+            <DialogDescription>{editingBomIndex === null ? `The selected quote lines become components of one ${companyName || "company"} product. Component quantities are per BOM; their costs are combined using the quote currency settings.` : "Update BOM details and component quantities. The reserved Alltronix part number stays fixed."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label={`${companyName || "Company"} Model No *`}><Input required value={bomForm.model_no} onChange={(e) => setBomForm({ ...bomForm, model_no: e.target.value })} data-testid={`${testId}-bom-model`} /></Field>
-              <Field label={`${companyName || "Company"} PN *`}><Input required value={bomForm.part_number} onChange={(e) => setBomForm({ ...bomForm, part_number: e.target.value })} data-testid={`${testId}-bom-part`} /></Field>
+              <Field label={`${companyName || "Company"} PN *`}><Input required readOnly value={bomForm.part_number} placeholder={reserveBomPartNumber.isPending ? "Generating PN..." : "ALT-001-001"} data-testid={`${testId}-bom-part`} /></Field>
               <Field label="Product / description *" className="sm:col-span-2"><Input required value={bomForm.product} onChange={(e) => setBomForm({ ...bomForm, product: e.target.value })} data-testid={`${testId}-bom-description`} /></Field>
               <Field label="Lead time"><Input value={bomForm.lead_time} onChange={(e) => setBomForm({ ...bomForm, lead_time: e.target.value })} placeholder="e.g. 4-6 weeks" data-testid={`${testId}-bom-lead-time`} /></Field>
               <Field label="Quantity of BOM sets"><Input required type="number" min={0.001} step="any" value={bomForm.qty} onChange={(e) => setBomForm({ ...bomForm, qty: num(e.target.value) })} data-testid={`${testId}-bom-quantity`} /></Field>
+              <Field label="UOM *"><Select value={bomForm.unit} onValueChange={(unit) => setBomForm({ ...bomForm, unit })}><SelectTrigger className="w-full" data-testid={`${testId}-bom-uom`}><SelectValue /></SelectTrigger><SelectContent>{unitOptions.map((unit) => <SelectItem key={unit} value={unit}>{unit}</SelectItem>)}</SelectContent></Select></Field>
               <Field label="Margin %"><Input type="number" min={0} step="0.1" value={bomForm.margin_percent} onChange={(e) => setBomForm({ ...bomForm, margin_percent: num(e.target.value) })} data-testid={`${testId}-bom-margin`} /></Field>
               <Field label="GST %"><Input type="number" min={0} max={100} value={bomForm.tax_percent} onChange={(e) => setBomForm({ ...bomForm, tax_percent: num(e.target.value) })} data-testid={`${testId}-bom-gst`} /></Field>
             </div>
             <div className="rounded-lg border border-border">
               <div className="border-b border-border px-3 py-2 text-xs font-semibold">BOM components</div>
               <div className="divide-y divide-border">
-                {[...selectedRows].sort((a, b) => a - b).map((index) => {
+                {editingBomIndex !== null ? bomComponents.map((component, index) => <div key={`${component.product_id ?? component.part_number}-${index}`} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[1fr_110px_auto]">
+                  <div className="min-w-0"><div className="truncate text-xs font-medium">{component.part_number || component.model_no || component.product}</div><div className="truncate text-[11px] text-muted-foreground">{component.brand} · {component.product}</div></div>
+                  <Field label="Qty per BOM"><Input type="number" min={0.001} step="any" value={component.qty} onChange={(e) => setBomComponents((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, qty: num(e.target.value) } : row))} data-testid={`${testId}-bom-component-qty-${index}`} /></Field>
+                  <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove BOM component" onClick={() => setBomComponents((current) => current.filter((_, rowIndex) => rowIndex !== index))}><Trash2 className="size-3.5" /></Button>
+                </div>) : [...selectedRows].sort((a, b) => a - b).map((index) => {
                   const item = items[index];
                   if (!item) return null;
                   return <div key={index} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[1fr_110px]">
@@ -314,12 +389,54 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                     <Field label="Qty per BOM"><Input type="number" min={0.001} step="any" value={bomComponentQtys[index] ?? item.qty} onChange={(e) => setBomComponentQtys({ ...bomComponentQtys, [index]: num(e.target.value) })} data-testid={`${testId}-bom-component-qty-${index}`} /></Field>
                   </div>;
                 })}
+                {editingBomIndex !== null && <div className="p-3">
+                  <Combobox.Root<Product> items={products} value={null} inputValue="" onValueChange={(product) => {
+                    if (product) setBomComponents((current) => [...current, { product_id: product.id, brand: product.brand_name, model_no: product.model_no, part_number: product.part_no, product: product.description, lead_time: "", qty: 1, unit: "Nos", cost_currency: product.cost_currency, cost_price: product.cost_price }]);
+                  }} itemToStringLabel={(product) => `${product.part_no} - ${product.description}`} filter={(product, query) => `${product.part_no} ${product.model_no} ${product.brand_name} ${product.description}`.toLowerCase().includes(query.toLowerCase())}>
+                    <Combobox.Input placeholder="Search Product Master to add a component..." autoComplete="off" data-testid={`${testId}-bom-add-component`} className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30" />
+                    <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-64 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="px-3 py-2 text-xs text-muted-foreground">No matching products in Product Master.</div></Combobox.Empty><Combobox.List className="max-h-48 overflow-y-auto p-1">{(product: Product) => <Combobox.Item key={product.id} value={product} className="cursor-pointer rounded-md px-2.5 py-2 text-xs outline-none data-highlighted:bg-accent"><span className="font-mono font-semibold">{product.part_no}</span><span className="ml-2 text-muted-foreground">{product.brand_name} · {product.description}</span></Combobox.Item>}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
+                  </Combobox.Root>
+                </div>}
               </div>
             </div>
           </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setBomOpen(false)}>Cancel</Button>
-            <Button type="button" disabled={!bomForm.model_no.trim() || !bomForm.part_number.trim() || !bomForm.product.trim() || !Number.isFinite(bomForm.qty) || bomForm.qty <= 0 || !Number.isFinite(bomForm.margin_percent) || bomForm.margin_percent < 0 || bomForm.margin_percent > 1000 || !Number.isFinite(bomForm.tax_percent) || bomForm.tax_percent < 0 || bomForm.tax_percent > 100 || [...selectedRows].some((index) => !Number.isFinite(bomComponentQtys[index] ?? items[index]?.qty ?? 0) || (bomComponentQtys[index] ?? items[index]?.qty ?? 0) <= 0)} onClick={createBomLine} data-testid={`${testId}-bom-create-button`}>Bundle selected lines</Button>
+            <Button type="button" disabled={!bomForm.model_no.trim() || !bomForm.part_number.trim() || !bomForm.product.trim() || !Number.isFinite(bomForm.qty) || bomForm.qty <= 0 || !Number.isFinite(bomForm.margin_percent) || bomForm.margin_percent < 0 || bomForm.margin_percent > 1000 || !Number.isFinite(bomForm.tax_percent) || bomForm.tax_percent < 0 || bomForm.tax_percent > 100 || !bomComponents.length || bomComponents.some((component) => !Number.isFinite(component.qty) || component.qty <= 0) || (editingBomIndex === null && (reserveBomPartNumber.isPending || selectedRows.size < 2))} onClick={createBomLine} data-testid={`${testId}-bom-create-button`}>{editingBomIndex === null ? "Bundle selected lines" : "Save BOM changes"}</Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+      <Dialog open={productMasterOpen} onOpenChange={setProductMasterOpen}>
+        <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+          <DialogHeader>
+            <DialogTitle>Add part number to Product Master</DialogTitle>
+            <DialogDescription>Save this new catalog item here and it will be selected on the current quote line.</DialogDescription>
+          </DialogHeader>
+          <div className="grid gap-4">
+            <Field label="Brand *"><Combobox.Root<string>
+              items={brands.map((brand) => brand.name)}
+              value={brands.find((brand) => brand.name.toLowerCase() === productMasterForm.brand.toLowerCase())?.name ?? null}
+              inputValue={productMasterForm.brand}
+              onInputValueChange={(brand) => setProductMasterForm((form) => ({ ...form, brand }))}
+              onValueChange={(brand) => { if (brand) setProductMasterForm((form) => ({ ...form, brand })); }}
+            >
+              <Combobox.Input autoComplete="off" placeholder="Search or enter brand" data-testid={`${testId}-new-product-brand`} className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30" />
+              <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="px-3 py-2 text-xs text-muted-foreground">New brand will be created when you save.</div></Combobox.Empty><Combobox.List className="max-h-40 overflow-y-auto p-1">{(brand: string) => <Combobox.Item key={brand} value={brand} className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent">{brand}</Combobox.Item>}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
+            </Combobox.Root></Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Model No *"><Input required maxLength={120} value={productMasterForm.model_no} onChange={(e) => setProductMasterForm((form) => ({ ...form, model_no: e.target.value }))} data-testid={`${testId}-new-product-model`} /></Field>
+              <Field label="Part No *"><Input required maxLength={120} value={productMasterForm.part_no} onChange={(e) => setProductMasterForm((form) => ({ ...form, part_no: e.target.value }))} data-testid={`${testId}-new-product-part`} /></Field>
+            </div>
+            <Field label="Product / description *"><Input required maxLength={2000} value={productMasterForm.description} onChange={(e) => setProductMasterForm((form) => ({ ...form, description: e.target.value }))} data-testid={`${testId}-new-product-description`} /></Field>
+            <div className="grid gap-3 sm:grid-cols-2"><Field label="HSN Code"><Input maxLength={30} value={productMasterForm.hsn} onChange={(e) => setProductMasterForm((form) => ({ ...form, hsn: e.target.value }))} data-testid={`${testId}-new-product-hsn`} /></Field><Field label="UOM *"><Select value={productMasterForm.unit} onValueChange={(unit) => setProductMasterForm((form) => ({ ...form, unit }))}><SelectTrigger className="w-full" data-testid={`${testId}-new-product-uom`}><SelectValue /></SelectTrigger><SelectContent>{unitOptions.map((unit) => <SelectItem key={unit} value={unit}>{unit}</SelectItem>)}</SelectContent></Select></Field></div>
+            <div className="grid gap-3 sm:grid-cols-[1fr_150px]">
+              <Field label="Catalog cost per unit"><Input type="number" min={0} step="0.01" value={productMasterForm.cost_price} onChange={(e) => setProductMasterForm((form) => ({ ...form, cost_price: num(e.target.value) }))} data-testid={`${testId}-new-product-cost`} /></Field>
+              <Field label="Currency"><Select value={productMasterForm.cost_currency} onValueChange={(cost_currency) => setProductMasterForm((form) => ({ ...form, cost_currency: cost_currency as "INR" | "USD" | "EUR" }))}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="INR">INR (₹)</SelectItem><SelectItem value="USD">USD ($)</SelectItem><SelectItem value="EUR">EUR (€)</SelectItem></SelectContent></Select></Field>
+            </div>
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={() => setProductMasterOpen(false)}>Cancel</Button>
+            <Button type="button" disabled={createCatalogProduct.isPending || !productMasterForm.brand.trim() || !productMasterForm.model_no.trim() || !productMasterForm.part_no.trim() || !productMasterForm.description.trim()} onClick={() => createCatalogProduct.mutate()} data-testid={`${testId}-save-new-product`}>Add product and use on quote</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
