@@ -35,7 +35,7 @@ function makeTemporaryPassword() {
   return Array.from(random, (value) => alphabet[value % alphabet.length]).join("");
 }
 
-function UserRow({ user, currentUserId, isDirector, managers, managerOptions, creatorName }: { user: UserPublic; currentUserId: string; isDirector: boolean; managers: UserPublic[]; managerOptions: UserPublic[]; creatorName?: string }) {
+function UserRow({ user, currentUserId, currentUserName, isDirector, managers, managerOptions, creatorName }: { user: UserPublic; currentUserId: string; currentUserName: string; isDirector: boolean; managers: UserPublic[]; managerOptions: UserPublic[]; creatorName?: string }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
@@ -78,7 +78,7 @@ function UserRow({ user, currentUserId, isDirector, managers, managerOptions, cr
       <Field label="Reports to">{role === "coordinator" ? isDirector ? <Select value={managerId} onValueChange={setManagerId}>
         <SelectTrigger className="w-full" aria-label={`Manager for ${user.email}`}><SelectValue>{(value: string | null) => managers.find((manager) => manager.id === value)?.name ?? "Select manager"}</SelectValue></SelectTrigger>
         <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent>
-      </Select> : <div className="h-8 truncate pt-1 text-sm">{managers.find((manager) => manager.id === user.manager_id)?.name ?? "Manager not assigned"}</div>
+      </Select> : <div className="h-8 truncate pt-1 text-sm">{managers.find((manager) => manager.id === user.manager_id)?.name ?? (user.manager_id === currentUserId ? currentUserName : "Manager not assigned")}</div>
         : <div className="h-8 pt-1 text-sm text-muted-foreground">{role === "manager" ? "Director" : "—"}</div>}</Field>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" disabled={update.isPending || (name === user.name && email === user.email && role === user.role && managerId === (user.manager_id ?? "")) || (role === "coordinator" && !managerId)}
@@ -92,7 +92,7 @@ function UserRow({ user, currentUserId, isDirector, managers, managerOptions, cr
         <Button size="sm" variant="ghost" className="text-destructive" disabled={remove.isPending || user.id === currentUserId}
           onClick={() => { if (window.confirm(`Delete ${user.email}?`)) remove.mutate(); }} aria-label={`Delete ${user.email}`}><Trash2 className="size-3.5" /></Button>
       </div>
-      <p className="text-xs text-muted-foreground lg:col-span-5">Added by: <span className="text-foreground">{user.created_by_name || creatorName || "Unknown (created before creator tracking)"}</span>{user.role === "coordinator" && <> · Assigned to: <span className="text-foreground">{managers.find((manager) => manager.id === (role === "coordinator" ? managerId : user.manager_id))?.name ?? "Manager not assigned"}</span></>}</p>
+      <p className="text-xs text-muted-foreground lg:col-span-5">Added by: <span className="text-foreground">{user.created_by_name || creatorName || "Unknown (created before creator tracking)"}</span>{user.role === "coordinator" && <> · Assigned to: <span className="text-foreground">{managers.find((manager) => manager.id === (role === "coordinator" ? managerId : user.manager_id))?.name ?? ((role === "coordinator" ? managerId : user.manager_id) === currentUserId ? currentUserName : "Manager not assigned")}</span></>}</p>
       {issuedPassword && <div className="flex flex-wrap items-end gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 lg:col-span-5"><Field label={`Temporary login for ${user.email}`}><Input readOnly value={issuedPassword} className="font-mono"/></Field><Button type="button" size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(`Login email: ${user.email}\nTemporary password: ${issuedPassword}`).then(() => toast.success("Temporary login copied"), () => toast.error("Could not copy login details")); }}><Copy className="size-3.5"/>Copy login</Button><Button type="button" size="sm" variant="ghost" onClick={() => setIssuedPassword("")}>Dismiss</Button><p className="w-full text-xs text-muted-foreground">Share this securely. The user will be required to set a new password at first sign-in.</p></div>}
       {resetOpen && <form className="flex flex-wrap items-end gap-2 lg:col-span-5" onSubmit={(event) => { event.preventDefault(); reset.mutate(); }}>
         <Field label={`${user.must_set_password ? "Temporary password" : "New password"} for ${user.email}`}><div className="flex gap-2"><Input type="text" required minLength={12} maxLength={72} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /><Button type="button" variant="outline" size="icon" aria-label="Generate temporary password" title="Generate temporary password" onClick={() => setPassword(makeTemporaryPassword())}><WandSparkles className="size-4"/></Button></div></Field>
@@ -163,6 +163,7 @@ export default function Users() {
             <SelectTrigger className="w-full" aria-label="New employee role"><SelectValue>{(value: string | null) => roleLabel((value ?? "") as UserRole)}</SelectValue></SelectTrigger>
             <SelectContent>{ROLE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
           </Select> : <div className="h-8 pt-1 text-sm">Sales Co-Ordinator</div>}</Field>
+          {!isDirector && <Field label="Reports to"><div className="h-8 truncate pt-1 text-sm">{currentUser.name} (you)</div></Field>}
           {form.role === "coordinator" && isDirector && <Field label="Reports to"><Select value={form.manager_id || ""} onValueChange={(value) => setForm({ ...form, manager_id: value })}>
             <SelectTrigger className="w-full" aria-label="Assign coordinator to manager"><SelectValue>{(value: string | null) => managers.find((manager) => manager.id === value)?.name ?? "Select manager"}</SelectValue></SelectTrigger>
             <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent>
@@ -198,7 +199,7 @@ export default function Users() {
       </Panel>}
       <Panel className="p-5">
         <h2 className="mb-3 font-semibold">Accounts</h2>
-        {users.data ? users.data.map((account) => <UserRow key={account.id} user={account} currentUserId={currentUser.id} isDirector={isDirector} managers={managers} managerOptions={managerOptions} creatorName={creatorByUserId.get(account.id)} />)
+        {users.data ? users.data.map((account) => <UserRow key={account.id} user={account} currentUserId={currentUser.id} currentUserName={currentUser.name} isDirector={isDirector} managers={managers} managerOptions={managerOptions} creatorName={creatorByUserId.get(account.id)} />)
           : <EmptyState text={users.isLoading ? "Loading users…" : "Could not load users."} />}
       </Panel>
       <Panel className="mt-6 p-5" testId="team-audit-log">
