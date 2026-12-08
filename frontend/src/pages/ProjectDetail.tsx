@@ -117,7 +117,8 @@ export default function ProjectDetail() {
             </div>
           </Panel>}
 
-          {p.business_type === "trading" && p.items?.length > 0 && <Section testId="project-trading-items" title={`Trading line items · ${p.items.length}`} action={<span className="text-xs text-muted-foreground">Product selection</span>}>
+          {p.business_type === "trading" && p.items?.length > 0 && <div className="mb-6">
+            <Section testId="project-trading-items" title={`Trading line items · ${p.items.length}`} action={<span className="text-xs text-muted-foreground">Product selection</span>}>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[620px] border-collapse text-xs" data-testid="project-trading-items-table">
                 <thead><tr className="border-b border-border text-left text-[10px] uppercase tracking-wide text-muted-foreground">
@@ -132,7 +133,8 @@ export default function ProjectDetail() {
                 </tbody>
               </table>
             </div>
-          </Section>}
+            </Section>
+          </div>}
 
           <div className="grid gap-6 xl:grid-cols-12">
             <div className="grid gap-6 xl:col-span-8">
