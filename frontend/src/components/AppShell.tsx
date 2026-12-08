@@ -2,8 +2,9 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
-  BellRing, BookOpen, Boxes, Building2, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, Receipt, Settings2, ShoppingBag, Truck, UserCheck, UsersRound, Zap,
+  BellRing, BookOpen, Boxes, Building2, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, Receipt, Settings2, ShoppingBag, Truck, UserCheck, UsersRound,
 } from "lucide-react";
+import { BrandMark } from "@/components/BrandMark";
 import { apiGet } from "@/lib/api";
 import type { Dashboard, OperationalSettings, SettingsOut } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -65,9 +66,7 @@ export default function AppShell() {
     <div className="flex min-h-dvh bg-background">
       <aside className="no-print sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex">
         <div className="flex items-center gap-2.5 px-5 py-5">
-          <div className="grid size-8 place-items-center rounded-md bg-primary text-primary-foreground">
-            <Zap className="size-4" />
-          </div>
+          <BrandMark className="size-8 shrink-0" />
           <div>
             <div className="font-heading text-[15px] font-bold tracking-tight" data-testid="brand-name">{CRM_PRODUCT_NAME}</div>
             <div className="max-w-36 truncate text-[10px] font-medium text-muted-foreground" data-testid="sidebar-company-name" title={companyName}>by {companyName}</div>
@@ -122,7 +121,7 @@ export default function AppShell() {
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-background/90 px-3 backdrop-blur-md sm:px-5 md:px-6">
           <div className="flex min-w-0 items-center gap-2 md:hidden">
-            <div className="grid size-8 shrink-0 place-items-center rounded-md bg-primary text-primary-foreground"><Zap className="size-4" /></div>
+            <BrandMark className="size-8 shrink-0" />
             <span className="truncate font-heading text-sm font-bold" data-testid="mobile-brand-name">{CRM_PRODUCT_NAME}</span>
           </div>
           <div className="hidden items-center gap-2 text-xs text-muted-foreground md:flex">

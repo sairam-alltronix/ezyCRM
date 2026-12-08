@@ -1,7 +1,8 @@
 import { useEffect, useState, type FormEvent } from "react";
 import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, KeyRound, Zap } from "lucide-react";
+import { Building2, KeyRound } from "lucide-react";
+import { BrandMark } from "@/components/BrandMark";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -101,7 +102,7 @@ export default function AuthScreen({ setupRequired, onAuthenticated }: {
       <section className="w-full max-w-md rounded-2xl border border-border/80 bg-card/95 p-7 shadow-2xl shadow-slate-900/10 backdrop-blur-xl dark:shadow-black/30 sm:p-8">
         <div className="mb-7 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
-          <div className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary text-primary-foreground"><Zap className="size-5" /></div>
+          <BrandMark className="size-10 shrink-0" />
           <div>
             <div><h1 className="font-heading text-lg font-bold">{CRM_PRODUCT_TITLE}</h1><p className="text-xs text-muted-foreground">by {company.data?.company_name || "your company"}</p></div>
             <p className="text-xs text-muted-foreground">Secure operations workspace</p>
