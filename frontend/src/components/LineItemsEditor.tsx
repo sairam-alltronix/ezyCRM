@@ -7,7 +7,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { Field } from "@/components/Field";
 import { apiGet, apiPost } from "@/lib/api";
 import type { BOMComponent, Brand, LineItem, Product } from "@/lib/types";
-import { costInr, emptyItem, inr, lineTotals, priceItem, usd, useCrmMutation } from "@/lib/format";
+import { costInr, emptyItem, inr, lineTotals, money, priceItem, useCrmMutation } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 
@@ -15,6 +15,7 @@ interface Props {
   items: LineItem[];
   onChange: (items: LineItem[]) => void;
   usdRate: number;
+  eurRate?: number;
   landedFactor?: number;
   minMargin?: number;
   defaultTax?: number;
@@ -23,8 +24,8 @@ interface Props {
   testId?: string;
 }
 
-/** Quote line items: cost in INR or USD + markup % → INR selling rate. Cost & margin stay internal. */
-export function LineItemsEditor({ items, onChange, usdRate, landedFactor = 1, minMargin = 0, defaultTax = 18, defaultMargin = 0, companyName = "Your company", testId = "line-items" }: Props) {
+/** Quote line items: cost in INR, USD, or EUR + markup % → INR selling rate. Cost & margin stay internal. */
+export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedFactor = 1, minMargin = 0, defaultTax = 18, defaultMargin = 0, companyName = "Your company", testId = "line-items" }: Props) {
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
   const [bomOpen, setBomOpen] = useState(false);
   const [bomComponentQtys, setBomComponentQtys] = useState<Record<number, number>>({});
@@ -34,7 +35,7 @@ export function LineItemsEditor({ items, onChange, usdRate, landedFactor = 1, mi
   const products = productsQuery.data ?? [];
   const brands = brandsQuery.data ?? [];
   const set = (i: number, patch: Partial<LineItem>) =>
-    onChange(items.map((it, idx) => (idx === i ? priceItem({ ...it, ...patch }, usdRate, landedFactor) : it)));
+    onChange(items.map((it, idx) => (idx === i ? priceItem({ ...it, ...patch }, usdRate, landedFactor, eurRate) : it)));
   const applyProduct = (index: number, product: Product) => set(index, {
     product_id: product.id, brand: product.brand_name, model_no: product.model_no, part_number: product.part_no,
     product: product.description, cost_currency: product.cost_currency, cost_price: product.cost_price,
@@ -70,12 +71,12 @@ export function LineItemsEditor({ items, onChange, usdRate, landedFactor = 1, mi
       };
     });
     if (components.some((component) => !Number.isFinite(component.qty) || component.qty <= 0)) return;
-    const cost = components.reduce((sum, component) => sum + costInr(component, usdRate, landedFactor) * component.qty, 0);
+    const cost = components.reduce((sum, component) => sum + costInr(component, usdRate, landedFactor, eurRate) * component.qty, 0);
     const bom = priceItem({
       ...emptyItem(bomForm.tax_percent, bomForm.margin_percent), brand: companyName.trim() || "Your company", model_no: bomForm.model_no,
       part_number: bomForm.part_number, product: bomForm.product, lead_time: bomForm.lead_time,
       qty: bomForm.qty, unit: "Set", cost_currency: "INR", cost_price: cost, bom_components: components,
-    }, usdRate, landedFactor);
+    }, usdRate, landedFactor, eurRate);
     const removed = new Set(indices);
     const next = items.filter((_, index) => !removed.has(index));
     next.splice(indices[0], 0, bom);
@@ -86,9 +87,10 @@ export function LineItemsEditor({ items, onChange, usdRate, landedFactor = 1, mi
   const low = (it: LineItem) => minMargin > 0 && (it.margin_percent || 0) < minMargin;
   const num = (v: string) => (v === "" ? 0 : Number(v));
   const t = lineTotals(items);
-  const cost = items.reduce((a, i) => a + costInr(i, usdRate, landedFactor) * (i.qty || 0), 0);
+  const cost = items.reduce((a, i) => a + costInr(i, usdRate, landedFactor, eurRate) * (i.qty || 0), 0);
   const margin = t.subtotal - cost;
   const hasUsd = items.some((i) => i.cost_currency === "USD" || i.bom_components?.some((component) => component.cost_currency === "USD"));
+  const hasEur = items.some((i) => i.cost_currency === "EUR" || i.bom_components?.some((component) => component.cost_currency === "EUR"));
   const th = "px-2 py-2 font-medium";
 
   return (
@@ -215,19 +217,19 @@ export function LineItemsEditor({ items, onChange, usdRate, landedFactor = 1, mi
                       data-testid={`${testId}-currency-${i}`}
                       title="Switch cost currency"
                       disabled={!!it.bom_components?.length}
-                      onClick={() => set(i, { cost_currency: it.cost_currency === "USD" ? "INR" : "USD", product_id: null })}
+                      onClick={() => set(i, { cost_currency: it.cost_currency === "INR" ? "USD" : it.cost_currency === "USD" ? "EUR" : "INR", product_id: null })}
                       className={cn(
                         "h-8 w-12 shrink-0 rounded-md border font-mono text-[11px] font-medium transition-colors duration-150",
-                        it.cost_currency === "USD" ? "border-emerald-400/40 bg-emerald-500/10 text-usd" : "border-amber-400/40 bg-amber-500/10 text-inr",
+                        it.cost_currency === "USD" ? "border-emerald-400/40 bg-emerald-500/10 text-usd" : it.cost_currency === "EUR" ? "border-sky-400/40 bg-sky-500/10 text-sky-600" : "border-amber-400/40 bg-amber-500/10 text-inr",
                       )}
                     >
-                      {it.cost_currency === "USD" ? "USD" : "INR"}
+                      {it.cost_currency}
                     </button>
                   <Input data-testid={`${testId}-cost-${i}`} type="number" min={0} step="0.01" value={it.cost_price} className="tabular" disabled={!!it.bom_components?.length} title={it.bom_components?.length ? "Calculated from BOM components" : undefined} onChange={(e) => set(i, { cost_price: num(e.target.value), product_id: null })} />
                   </div>
-                  {it.cost_currency === "USD" && (
+                  {(it.cost_currency === "USD" || it.cost_currency === "EUR") && (
                     <div className="mt-0.5 font-mono text-[10px] text-muted-foreground" data-testid={`${testId}-cost-inr-${i}`}>
-                      {usd(it.cost_price)} × {usdRate || "?"}{landedFactor !== 1 ? ` × ${landedFactor.toFixed(3)} landed` : ""} = {inr(costInr(it, usdRate, landedFactor))}
+                      {money(it.cost_price, it.cost_currency)} × {(it.cost_currency === "USD" ? usdRate : eurRate) || "?"}{landedFactor !== 1 ? ` × ${landedFactor.toFixed(3)} landed` : ""} = {inr(costInr(it, usdRate, landedFactor, eurRate))}
                     </div>
                   )}
                 </td>
@@ -263,6 +265,7 @@ export function LineItemsEditor({ items, onChange, usdRate, landedFactor = 1, mi
             <Boxes className="size-3.5" /> Create BOM{selectedRows.size ? ` (${selectedRows.size})` : ""}
           </Button>
           {hasUsd && !usdRate && <span className="text-xs text-amber-300">Enter the USD → INR rate to price USD lines.</span>}
+          {hasEur && !eurRate && <span className="text-xs text-amber-300">Enter the EUR → INR rate to price EUR lines.</span>}
         </div>
         <div className="flex flex-wrap gap-8">
           <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-0.5 rounded-md border border-dashed border-border px-3 py-2 text-sm" data-testid={`${testId}-internal`}>

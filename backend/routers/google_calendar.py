@@ -14,6 +14,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import RedirectResponse
 
 from lib.auth import current_user
+from lib.configuration import load_integration_config
 from lib.db import db
 
 router = APIRouter(tags=["Google Calendar"])
@@ -25,11 +26,16 @@ GOOGLE_EVENTS = "https://www.googleapis.com/calendar/v3/calendars/primary/events
 
 
 def _config() -> dict[str, str]:
+    return {"encryption_key": os.environ.get("GOOGLE_TOKEN_ENCRYPTION_KEY", "").strip()}
+
+
+async def _oauth_config() -> dict[str, str]:
+    saved = await load_integration_config()
     return {
-        "client_id": os.environ.get("GOOGLE_CLIENT_ID", "").strip(),
-        "client_secret": os.environ.get("GOOGLE_CLIENT_SECRET", "").strip(),
-        "redirect_uri": os.environ.get("GOOGLE_REDIRECT_URI", "").strip(),
-        "encryption_key": os.environ.get("GOOGLE_TOKEN_ENCRYPTION_KEY", "").strip(),
+        "client_id": str(saved["google_client_id"]),
+        "client_secret": str(saved["google_client_secret"]),
+        "redirect_uri": str(saved["google_redirect_uri"]),
+        "encryption_key": _config()["encryption_key"],
     }
 
 
@@ -43,8 +49,7 @@ def _fernet() -> Fernet:
         raise HTTPException(status_code=503, detail="Google Calendar token encryption key is invalid") from exc
 
 
-def _configured() -> bool:
-    config = _config()
+def _configured(config: dict[str, str]) -> bool:
     if not all(config.values()):
         return False
     try:
@@ -61,20 +66,21 @@ def _state_hash(state: str) -> str:
 @router.get("/calendar/google/status")
 async def google_calendar_status(user: dict = Depends(current_user)):
     connection = await db.google_calendar_connections.find_one({"user_id": user["id"]}, {"_id": 0, "email": 1})
-    return {"configured": _configured(), "connected": bool(connection), "email": (connection or {}).get("email", "")}
+    config = await _oauth_config()
+    return {"configured": _configured(config), "connected": bool(connection), "email": (connection or {}).get("email", "")}
 
 
 @router.get("/calendar/google/connect")
 async def google_calendar_connect(user: dict = Depends(current_user)):
-    if not _configured():
-        raise HTTPException(status_code=503, detail="Ask your administrator to configure Google Calendar in the server environment")
+    config = await _oauth_config()
+    if not _configured(config):
+        raise HTTPException(status_code=503, detail="Ask your Director to configure Google Calendar in Settings")
     state = secrets.token_urlsafe(32)
     await db.google_oauth_states.insert_one({
         "state_hash": _state_hash(state),
         "user_id": user["id"],
         "expires_at": datetime.now(timezone.utc) + timedelta(minutes=10),
     })
-    config = _config()
     query = urlencode({
         "client_id": config["client_id"],
         "redirect_uri": config["redirect_uri"],
@@ -96,7 +102,7 @@ async def _refresh_access_token(user_id: str) -> str:
         refresh_token = _fernet().decrypt(connection["refresh_token_encrypted"].encode("ascii")).decode("utf-8")
     except (KeyError, InvalidToken, UnicodeEncodeError) as exc:
         raise RuntimeError("Saved Google Calendar credentials could not be decrypted") from exc
-    config = _config()
+    config = await _oauth_config()
     async with httpx.AsyncClient(timeout=20) as client:
         response = await client.post(GOOGLE_TOKEN, data={
             "client_id": config["client_id"],
@@ -186,7 +192,7 @@ async def google_calendar_callback(
     user = await db.users.find_one({"id": user_id, "is_active": True}, {"_id": 0, "id": 1})
     if not user:
         return RedirectResponse("/reminders?calendar=error", status_code=303)
-    config = _config()
+    config = await _oauth_config()
     try:
         async with httpx.AsyncClient(timeout=20) as client:
             response = await client.post(GOOGLE_TOKEN, data={

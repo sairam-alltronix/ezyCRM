@@ -68,14 +68,15 @@ export default function NewQuote() {
       project_id: resolvedProjectId, lead_id: leadId || null, customer_id: project?.customer_id ?? lead?.customer_id ?? null,
       customer: project ? projectCustomer(project) : lead ? leadCustomer(lead) : blankCustomer(),
       subject: "", valid_until: dateAfterDays(5), follow_up_date: null, terms: settings.data?.quote_terms ?? "",
-      usd_rate: settings.data?.default_usd_rate ?? 0, freight_percent: settings.data?.default_freight_percent ?? 0,
+      usd_rate: settings.data?.default_usd_rate ?? 0, eur_rate: settings.data?.default_eur_rate ?? 0,
+      freight_percent: settings.data?.default_freight_percent ?? 0,
       duty_percent: settings.data?.default_duty_percent ?? 0, clearing_percent: settings.data?.default_clearing_percent ?? 0,
       items: project?.items?.length
         ? repriceItems(project.items, settings.data?.default_usd_rate ?? 0, landedFactor({
           freight_percent: settings.data?.default_freight_percent ?? 0,
           duty_percent: settings.data?.default_duty_percent ?? 0,
           clearing_percent: settings.data?.default_clearing_percent ?? 0,
-        }))
+        }), settings.data?.default_eur_rate ?? 0)
         : [emptyItem(18, margin)],
     });
     initialized.current = initKey;
@@ -109,7 +110,7 @@ export default function NewQuote() {
           <div><h2 className="font-semibold">Quote details</h2><p className="mt-1 text-xs text-muted-foreground">Validity defaults to five days and can be changed.</p></div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <Field label="Existing project (optional)" className="xl:col-span-2">
-              <ProjectSelect testId="quote-project-select" value={f.project_id ?? ""} onChange={(value, project) => setF({ ...f, project_id: value || null, customer_id: project ? project.customer_id ?? null : value ? null : f.customer_id, customer: project ? projectCustomer(project) : f.customer, items: project?.items?.length ? repriceItems(project.items, f.usd_rate, landedFactor(f)) : f.items })} />
+              <ProjectSelect testId="quote-project-select" value={f.project_id ?? ""} onChange={(value, project) => setF({ ...f, project_id: value || null, customer_id: project ? project.customer_id ?? null : value ? null : f.customer_id, customer: project ? projectCustomer(project) : f.customer, items: project?.items?.length ? repriceItems(project.items, f.usd_rate, landedFactor(f), f.eur_rate) : f.items })} />
             </Field>
             <Field label="Subject" className="xl:col-span-2"><Input data-testid="quote-subject-input" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} /></Field>
             <Field label="Valid until"><Input data-testid="quote-valid-input" type="date" value={f.valid_until ?? ""} onChange={(e) => setF({ ...f, valid_until: e.target.value || null })} /></Field>
@@ -171,10 +172,10 @@ export default function NewQuote() {
           <div><h2 className="font-semibold">Pricing and line items</h2><p className="mt-1 text-xs text-muted-foreground">Add products, select catalog part numbers, or bundle multiple rows into a {settings.data?.company_name?.trim() || "company"} BOM.</p></div>
           <PricingFields testId="quote-pricing" value={f} onChange={(patch) => {
             const next = { ...f, ...patch };
-            setF({ ...next, items: repriceItems(next.items, next.usd_rate, landedFactor(next)) });
+            setF({ ...next, items: repriceItems(next.items, next.usd_rate, landedFactor(next), next.eur_rate) });
           }} />
           <MarginWarning items={f.items} min={minMargin} testId="quote-margin-warning" />
-          <LineItemsEditor testId="quote-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} landedFactor={landedFactor(f)} minMargin={minMargin} defaultMargin={settings.data?.default_margin_percent ?? 0} items={f.items} onChange={(items) => setF({ ...f, items })} />
+          <LineItemsEditor testId="quote-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} eurRate={f.eur_rate} landedFactor={landedFactor(f)} minMargin={minMargin} defaultMargin={settings.data?.default_margin_percent ?? 0} items={f.items} onChange={(items) => setF({ ...f, items })} />
         </Panel>
 
         <Panel className="grid gap-4 p-5" testId="new-quote-terms-section">

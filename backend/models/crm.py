@@ -25,7 +25,7 @@ class BOMComponent(BaseModel):
     lead_time: str = ""
     qty: float = Field(gt=0)
     unit: str = "Nos"
-    cost_currency: Literal["INR", "USD"] = "INR"
+    cost_currency: Literal["INR", "USD", "EUR"] = "INR"
     cost_price: float = Field(default=0, ge=0)
 
 
@@ -39,8 +39,8 @@ class LineItem(BaseModel):
     hsn: str = ""
     qty: float = Field(gt=0)
     unit: str = "Nos"
-    # Internal pricing: cost in INR or USD + markup on cost. Never printed.
-    cost_currency: Literal["INR", "USD"] = "INR"
+    # Internal pricing: cost in INR, USD, or EUR + markup on cost. Never printed.
+    cost_currency: Literal["INR", "USD", "EUR"] = "INR"
     cost_price: float = Field(default=0, ge=0)
     margin_percent: float = Field(default=0, ge=0, le=1000)
     unit_price: float = Field(default=0, ge=0)  # selling rate in INR (computed server-side for quotes)
@@ -84,17 +84,21 @@ def landed_factor(freight: float = 0, duty: float = 0, clearing: float = 0) -> f
     return (1 + freight / 100) * (1 + duty / 100) * (1 + clearing / 100)
 
 
-def unit_cost_inr(i: "LineItem", usd_rate: float, factor: float = 1) -> float:
-    return i.cost_price * usd_rate * factor if i.cost_currency == "USD" else i.cost_price
+def unit_cost_inr(i: "LineItem", usd_rate: float, factor: float = 1, eur_rate: float = 0) -> float:
+    if i.cost_currency == "USD":
+        return i.cost_price * usd_rate * factor
+    if i.cost_currency == "EUR":
+        return i.cost_price * eur_rate * factor
+    return i.cost_price
 
 
-def price_items(items: list[LineItem], usd_rate: float, factor: float = 1) -> list[LineItem]:
+def price_items(items: list[LineItem], usd_rate: float, factor: float = 1, eur_rate: float = 0) -> list[LineItem]:
     """Selling rate (INR) = landed cost in INR × (1 + markup %)."""
     priced = []
     for i in items:
         cost = (
-            sum(unit_cost_inr(component, usd_rate, factor) * component.qty for component in i.bom_components)
-            if i.bom_components else unit_cost_inr(i, usd_rate, factor)
+            sum(unit_cost_inr(component, usd_rate, factor, eur_rate) * component.qty for component in i.bom_components)
+            if i.bom_components else unit_cost_inr(i, usd_rate, factor, eur_rate)
         )
         priced.append(i.model_copy(update={
             "cost_currency": "INR" if i.bom_components else i.cost_currency,
@@ -207,6 +211,7 @@ class QuoteInput(BaseModel):
     follow_up_date: Optional[str] = None
     terms: str = ""
     usd_rate: float = Field(default=0, ge=0)  # USD → INR rate used for USD-cost lines
+    eur_rate: float = Field(default=0, ge=0)  # EUR to INR rate used for EUR-cost lines
     freight_percent: float = Field(default=0, ge=0, le=500)
     duty_percent: float = Field(default=0, ge=0, le=500)
     clearing_percent: float = Field(default=0, ge=0, le=500)
@@ -232,6 +237,7 @@ class QuoteRevise(BaseModel):
     note: str = ""
     valid_until: Optional[str] = None
     usd_rate: float = Field(default=0, ge=0)
+    eur_rate: float = Field(default=0, ge=0)
     freight_percent: float = Field(default=0, ge=0, le=500)
     duty_percent: float = Field(default=0, ge=0, le=500)
     clearing_percent: float = Field(default=0, ge=0, le=500)
@@ -242,6 +248,7 @@ class QuoteRevision(BaseModel):
     items: list[LineItem]
     totals: Totals
     usd_rate: float = 0
+    eur_rate: float = 0
     note: str = ""
     created_at: datetime = Field(default_factory=_now)
 
@@ -401,6 +408,7 @@ class CompanySettings(BaseModel):
     bank_ifsc: str = ""
     quote_terms: str = ""
     default_usd_rate: float = Field(default=84.0, ge=0)
+    default_eur_rate: float = Field(default=0, ge=0)
     default_margin_percent: float = Field(default=15.0, ge=0)
     min_margin_percent: float = Field(default=10.0, ge=0)
     default_freight_percent: float = Field(default=0, ge=0)

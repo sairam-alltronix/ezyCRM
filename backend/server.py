@@ -14,7 +14,7 @@ load_dotenv(ROOT_DIR / '.env')
 from lib.auth import COOKIE_SECURE, current_user  # noqa: E402
 from lib.crud import migrate_customer_keys, migrate_customer_links, reset_request_user, set_request_user  # noqa: E402
 from lib.db import client, db, ensure_indexes  # noqa: E402
-from routers import audit, attachments, auth, backup, catalog, customers, leads, projects, quotes, documents, deliveries, reminders, overview, google_calendar  # noqa: E402
+from routers import audit, attachments, auth, backup, catalog, customers, leads, projects, quotes, documents, deliveries, reminders, overview, google_calendar, configuration  # noqa: E402
 
 
 @asynccontextmanager
@@ -84,7 +84,7 @@ async def root():
     return {"message": "EzyCRM API"}
 
 
-for r in (overview, leads, projects, quotes, documents, deliveries, reminders, catalog, customers, audit, attachments, backup, google_calendar):
+for r in (overview, leads, projects, quotes, documents, deliveries, reminders, catalog, customers, audit, attachments, backup, google_calendar, configuration):
     api_router.include_router(r.router)
 
 # Include the router in the main app

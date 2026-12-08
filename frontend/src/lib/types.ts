@@ -11,7 +11,7 @@ export interface LineItem {
   hsn: string;
   qty: number;
   unit: string;
-  cost_currency: "INR" | "USD";
+  cost_currency: "INR" | "USD" | "EUR";
   cost_price: number;
   margin_percent: number;
   unit_price: number; // selling rate, INR
@@ -28,7 +28,7 @@ export interface BOMComponent {
   lead_time: string;
   qty: number;
   unit: string;
-  cost_currency: "INR" | "USD";
+  cost_currency: "INR" | "USD" | "EUR";
   cost_price: number;
 }
 
@@ -64,7 +64,7 @@ export interface ProductInput {
   model_no: string;
   part_no: string;
   description: string;
-  cost_currency: "INR" | "USD";
+  cost_currency: "INR" | "USD" | "EUR";
   cost_price: number;
   bom_components: BOMComponent[];
 }
@@ -265,6 +265,7 @@ export interface QuoteInput {
   follow_up_date: string | null;
   terms: string;
   usd_rate: number;
+  eur_rate: number;
   freight_percent: number;
   duty_percent: number;
   clearing_percent: number;
@@ -276,6 +277,7 @@ export interface QuoteRevise {
   note: string;
   valid_until: string | null;
   usd_rate: number;
+  eur_rate: number;
   freight_percent: number;
   duty_percent: number;
   clearing_percent: number;
@@ -286,6 +288,7 @@ export interface QuoteRevision {
   items: LineItem[];
   totals: Totals;
   usd_rate: number;
+  eur_rate: number;
   note: string;
   created_at: string;
 }
@@ -444,6 +447,7 @@ export interface CompanySettings {
   bank_ifsc: string;
   quote_terms: string;
   default_usd_rate: number;
+  default_eur_rate: number;
   default_margin_percent: number;
   min_margin_percent: number;
   default_freight_percent: number;
@@ -457,6 +461,23 @@ export interface CompanySettings {
 
 export interface SettingsOut extends CompanySettings {}
 export type OperationalSettings = Omit<SettingsOut, "notify_email">;
+
+export interface IntegrationConfiguration {
+  smtp_host: string;
+  smtp_port: number;
+  smtp_username: string;
+  smtp_from_address: string;
+  smtp_use_ssl: boolean;
+  smtp_reply_to: string;
+  email_from_name: string;
+  smtp_password_configured: boolean;
+  google_client_id: string;
+  google_redirect_uri: string;
+  google_client_secret_configured: boolean;
+  encryption_key_configured: boolean;
+  smtp_configured: boolean;
+  google_oauth_configured: boolean;
+}
 
 export interface ActivityItem {
   entity_type: EntityType;

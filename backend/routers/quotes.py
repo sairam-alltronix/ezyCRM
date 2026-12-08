@@ -1,17 +1,21 @@
 from datetime import date, datetime, timedelta, timezone
+from html import escape
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from lib.auth import current_user
-from lib.crud import add_note, audit_created, audit_updated, current_record_owner_id, delete_or_404, get_or_404, list_docs, next_number, next_quote_number, project_or_400, resolve_customer_id, set_status, stamp_owner, scoped_query
+from lib.crud import add_note, audit_created, audit_updated, current_record_owner_id, delete_or_404, get_or_404, list_docs, next_number, next_quote_number, project_or_400, resolve_customer_id, set_status, stamp_owner, scoped_query, record_audit
 from lib.dates import today_iso
 from lib.db import db
+from lib.email import send_email
+from lib.quotation_pdf import build_quote_pdf
 from models.crm import (
     QUOTE_STATUSES, HistoryEvent, Quote, QuoteInput, QuoteRevise,
     LOST_REASONS, LineItem, MarginReport, MarginRow, NoteInput, Project, ProjectConversionInput, Reminder, QuoteRevision, StatusUpdate, compute_totals, landed_factor, price_items,
-    unit_cost_inr,
+    unit_cost_inr, SendResult,
 )
-from routers.overview import selected_manager_owner
+from routers.overview import selected_manager_owner, load_settings
 from routers.google_calendar import sync_reminder_calendar
 
 
@@ -28,7 +32,12 @@ def _priced(items: list[LineItem], b) -> list[LineItem]:
         for i in items
     ):
         raise HTTPException(status_code=422, detail="Enter the USD → INR rate for USD-priced lines")
-    return price_items(items, b.usd_rate, landed_factor(b.freight_percent, b.duty_percent, b.clearing_percent))
+    if b.eur_rate <= 0 and any(
+        i.cost_currency == "EUR" or any(component.cost_currency == "EUR" for component in i.bom_components)
+        for i in items
+    ):
+        raise HTTPException(status_code=422, detail="Enter the EUR → INR rate for EUR-priced lines")
+    return price_items(items, b.usd_rate, landed_factor(b.freight_percent, b.duty_percent, b.clearing_percent), b.eur_rate)
 
 
 @router.get("/reports/margin", response_model=MarginReport)
@@ -44,7 +53,7 @@ async def margin_report(manager_id: str | None = Query(default=None), user: dict
             continue
         q = Quote(**d)
         f = landed_factor(q.freight_percent, q.duty_percent, q.clearing_percent)
-        cost = sum(unit_cost_inr(i, q.usd_rate, f) * i.qty for i in q.items)
+        cost = sum(unit_cost_inr(i, q.usd_rate, f, q.eur_rate) * i.qty for i in q.items)
         value = q.totals.subtotal
         margin = value - cost
         won = q.status == "won"
@@ -184,6 +193,63 @@ async def get_quote(id: str):
     return Quote(**await get_or_404("quotes", id, "Quote"))
 
 
+@router.post("/quotes/{id}/email", response_model=SendResult)
+async def email_quote(id: str, user: dict = Depends(current_user)):
+    """Send the current quotation PDF to the saved customer email using configured SMTP."""
+    quote = await get_or_404("quotes", id, "Quote")
+    customer = quote.get("customer") or {}
+    project = None
+    if quote.get("project_id"):
+        project = await db.projects.find_one(scoped_query({"id": quote["project_id"]}), {"_id": 0})
+    to = (project or {}).get("contact_email") or customer.get("contact_email") or ""
+    to = to.strip()
+    if not re.fullmatch(r"[^@\s]+@[^@\s]+\.[^@\s]+", to):
+        raise HTTPException(status_code=400, detail="Add a valid customer email to this quote before sending")
+    last_sent = quote.get("last_emailed_at")
+    if last_sent and datetime.now(timezone.utc) - last_sent < timedelta(minutes=2):
+        raise HTTPException(status_code=429, detail="This quotation was emailed just now. Wait a couple of minutes before resending.")
+
+    settings = await load_settings()
+    settings_data = settings.model_dump()
+    pdf = build_quote_pdf(quote, settings_data, project)
+    revision_suffix = f" Rev {quote.get('revision', 1)}" if quote.get("revision", 1) > 1 else ""
+    safe_customer = re.sub(r"[^A-Za-z0-9._ -]", "_", quote.get("customer_company", "Customer")).strip(" .")[:80] or "Customer"
+    filename = f"{quote.get('number', 'Quotation')} - {safe_customer}{revision_suffix}.pdf"
+    number_label = f"{quote.get('number', '')}{' / R' + str(quote.get('revision')) if quote.get('revision', 1) > 1 else ''}"
+    greeting = escape(customer.get("contact_name") or (project or {}).get("contact_name") or "Sir/Madam")
+    company = escape(settings.company_name)
+    customer_label = " ".join(quote.get("customer_company", "").split())
+    html = (
+        '<div style="font-family:Arial,sans-serif;color:#0f172a;font-size:14px;line-height:1.6">'
+        f"<p>Dear {greeting},</p>"
+        f"<p>Please find attached our quotation <b>{escape(number_label)}</b> for {escape(customer_label)}.</p>"
+        f"<p>We look forward to your response. Please contact us if you need any clarification.</p>"
+        f"<p>Regards,<br/>{company}<br/>{escape(settings.phone)}</p></div>"
+    )
+    subject = f"Quotation {number_label} - {customer_label}"
+    await send_email(
+        to=to, subject=subject, html=html, reply_to=settings.email or None,
+        from_name=settings.company_name,
+        attachments=[(filename, pdf, "application/pdf")],
+    )
+
+    now = datetime.now(timezone.utc)
+    next_status = "sent" if quote.get("status") == "draft" else quote.get("status", "sent")
+    note = f"Quotation {number_label} emailed to {to}"
+    await db.quotes.update_one(
+        {"id": id},
+        {"$set": {"status": next_status, "last_emailed_at": now, "updated_at": now},
+         "$push": {"history": HistoryEvent(status=next_status, note=note, at=now).model_dump()}},
+    )
+    updated = await get_or_404("quotes", id, "Quote")
+    await record_audit(
+        "quotation_emailed", "quotes", id, f"{quote.get('number')} · {quote.get('customer_company')}",
+        before=quote, after=updated, details={"recipient": to, "revision": quote.get("revision", 1)},
+        owner_id=quote.get("owner_id"), actor=user,
+    )
+    return SendResult(sent=True, recipient=to, cc=[])
+
+
 @router.put("/quotes/{id}", response_model=Quote)
 async def update_quote(id: str, body: QuoteInput):
     current = await get_or_404("quotes", id, "Quote")
@@ -315,7 +381,7 @@ async def revise_quote(id: str, body: QuoteRevise):
     """Snapshot the current revision into history and make the new items Rev N+1."""
     doc = await get_or_404("quotes", id, "Quote")
     body.items = _priced(body.items, body)
-    snapshot = QuoteRevision(revision=doc["revision"], items=doc["items"], totals=doc["totals"], usd_rate=doc.get("usd_rate", 0), note="", created_at=doc["updated_at"])
+    snapshot = QuoteRevision(revision=doc["revision"], items=doc["items"], totals=doc["totals"], usd_rate=doc.get("usd_rate", 0), eur_rate=doc.get("eur_rate", 0), note="", created_at=doc["updated_at"])
     new_rev = doc["revision"] + 1
     ev = HistoryEvent(status=doc["status"], note=f"Revised to Rev {new_rev}" + (f": {body.note}" if body.note else ""))
     update = {
@@ -323,6 +389,7 @@ async def revise_quote(id: str, body: QuoteRevise):
         "totals": compute_totals(body.items).model_dump(),
         "revision": new_rev,
         "usd_rate": body.usd_rate,
+        "eur_rate": body.eur_rate,
         "freight_percent": body.freight_percent,
         "duty_percent": body.duty_percent,
         "clearing_percent": body.clearing_percent,

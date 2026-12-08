@@ -199,7 +199,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
       <Field label="Description"><Textarea data-testid="project-description-input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
       {f.business_type === "trading" && <div className="grid min-w-0 gap-2">
         <div><h3 className="text-sm font-semibold">Trading line items</h3><p className="mt-1 text-xs text-muted-foreground">Select products from Product Master, enter a product directly, or bundle selected rows into a BOM.</p></div>
-        <LineItemsEditor testId="project-items" items={f.items ?? []} onChange={(items) => setF({ ...f, items })} usdRate={settings.data?.default_usd_rate ?? 84} minMargin={settings.data?.min_margin_percent ?? 0} defaultMargin={settings.data?.default_margin_percent ?? 0} companyName={settings.data?.company_name} />
+        <LineItemsEditor testId="project-items" items={f.items ?? []} onChange={(items) => setF({ ...f, items })} usdRate={settings.data?.default_usd_rate ?? 84} eurRate={settings.data?.default_eur_rate ?? 0} minMargin={settings.data?.min_margin_percent ?? 0} defaultMargin={settings.data?.default_margin_percent ?? 0} companyName={settings.data?.company_name} />
       </div>}
     </FormDialog>
   );

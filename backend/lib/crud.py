@@ -97,12 +97,20 @@ async def migrate_customer_keys() -> None:
 
 async def resolve_customer_id(company: str, owner_id: str | None, customer_id: str | None = None) -> str | None:
     """Validate an explicit customer link or match a record to its owner's master."""
-    ownership = {"owner_id": owner_id} if owner_id else {
-        "$or": [{"owner_id": {"$exists": False}}, {"owner_id": None}]
-    }
+    user = _request_user.get()
+    # Directors can link quotes and projects to any customer they can see,
+    # including customer records owned by a manager workspace.
+    ownership = {} if user and user.get("role") == "admin" else (
+        {"owner_id": owner_id} if owner_id else {
+            "$or": [{"owner_id": {"$exists": False}}, {"owner_id": None}]
+        }
+    )
     if customer_id:
+        customer_query = {"id": customer_id}
+        if ownership:
+            customer_query = {"$and": [ownership, customer_query]}
         customer = await db.customers.find_one(
-            {"$and": [ownership, {"id": customer_id}]},
+            customer_query,
             {"_id": 0, "id": 1, "company": 1, "company_key": 1},
         )
         if not customer:
@@ -110,10 +118,10 @@ async def resolve_customer_id(company: str, owner_id: str | None, customer_id: s
         if _company_key(company) != (customer.get("company_key") or _company_key(customer.get("company", ""))):
             raise HTTPException(status_code=422, detail="Selected customer does not match the company name")
         return customer["id"]
-    customers = await db.customers.find(
-        {"$and": [ownership, {"company_key": _company_key(company)}]},
-        {"_id": 0, "id": 1},
-    ).to_list(5000)
+    company_query = {"company_key": _company_key(company)}
+    if ownership:
+        company_query = {"$and": [ownership, company_query]}
+    customers = await db.customers.find(company_query, {"_id": 0, "id": 1}).to_list(5000)
     matches = customers
     return matches[0]["id"] if len(matches) == 1 else None
 

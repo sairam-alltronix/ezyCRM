@@ -1,12 +1,12 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronDown, FileInput, GitBranch, Printer, Save } from "lucide-react";
+import { ArrowLeft, ChevronDown, FileInput, GitBranch, Printer, Save, Send } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
-import type { AuditLogEntry, Quote, QuoteInput, QuoteRevise, UserPublic } from "@/lib/types";
+import type { AuditLogEntry, Quote, QuoteInput, QuoteRevise, SendResult, UserPublic } from "@/lib/types";
 import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, landedFactor, repriceItems, useCrmMutation } from "@/lib/format";
 import { EmptyState, Field, Panel } from "@/components/Field";
 import { LineItemsEditor } from "@/components/LineItemsEditor";
@@ -21,6 +21,8 @@ import { cn } from "@/lib/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
 import { useAuth } from "@/lib/auth";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
+import { WhatsAppFollowUp } from "@/components/WhatsAppFollowUp";
+import { toast } from "sonner";
 
 function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string }) {
   const nav = useNavigate();
@@ -34,6 +36,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
     project_id: quote.project_id, lead_id: quote.lead_id, customer: quote.customer,
     subject: quote.subject, valid_until: quote.valid_until, follow_up_date: quote.follow_up_date, terms: quote.terms,
     usd_rate: quote.usd_rate,
+    eur_rate: quote.eur_rate ?? 0,
     freight_percent: quote.freight_percent ?? 0,
     duty_percent: quote.duty_percent ?? 0,
     clearing_percent: quote.clearing_percent ?? 0,
@@ -46,6 +49,9 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
   }, [quote.follow_up_date]);
   const [openRev, setOpenRev] = useState<number | null>(null);
   const save = useCrmMutation((b: QuoteInput) => apiPut<Quote>(`/quotes/${quote.id}`, b), { success: "Quote saved" });
+  const sendQuote = useCrmMutation(() => apiPost<SendResult>(`/quotes/${quote.id}/email`), {
+    onSuccess: (result) => toast.success(`Quotation emailed to ${result.recipient}`),
+  });
   const convertToProject = useCrmMutation((business_type: "trading" | "manufacturing") => apiPost<Quote>(`/quotes/${quote.id}/convert-to-project`, { business_type }), { success: "Quote converted to project" });
   const settings = useSettings();
   const minMargin = settings.data?.min_margin_percent ?? 0;
@@ -56,7 +62,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
 
   return (
     <>
-      <div className="mb-6 flex flex-wrap items-start justify-between gap-4 animate-rise">
+      <div className="mb-6 grid gap-4 animate-rise">
         <div>
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs text-sky-400" data-testid="quote-number">{quote.number}</span>
@@ -74,15 +80,29 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
             {quote.lead_id && <Link to={`/leads?search=${encodeURIComponent(quote.lead_id)}`} className="text-xs text-sky-300 hover:underline" data-testid="quote-source-lead-link">View source lead</Link>}
           </div>
         </div>
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="mr-3 text-right">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-border pt-3">
+          <div className="min-w-40">
             <div className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">Current total</div>
-            <div className="font-mono text-xl text-inr" data-testid="quote-total">{inr(quote.totals.total)}</div>
+            <div className="font-mono text-xl font-semibold text-inr" data-testid="quote-total">{inr(quote.totals.total)}</div>
           </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ReminderDialog entityType="quote" entityId={quote.id} entityLabel={`${quote.number} · ${quote.customer_company}`} defaultTitle={`Follow up on ${quote.number}`} triggerTestId="quote-reminder-button" />
+          <WhatsAppFollowUp phone={quote.customer?.contact_phone ?? ""} contactName={quote.customer?.contact_name ?? ""} companyName={quote.customer_company} recordLabel={`${quote.number}${quote.subject ? ` (${quote.subject})` : ""}`} updates={quote.history} fallbackUpdate={quote.subject} testId="quote-whatsapp-followup" />
           <Link to={`/print/quote/${quote.id}`} target="_blank" data-testid="quote-print-button" className={buttonVariants({ variant: "default", size: "sm" })}>
             <Printer className="size-3.5" /> Print quotation
           </Link>
+          <Button
+            variant="outline"
+            size="sm"
+            data-testid="quote-send-email-button"
+            disabled={sendQuote.isPending}
+            onClick={() => {
+              const revision = quote.revision > 1 ? ` Rev ${quote.revision}` : "";
+              if (window.confirm(`Send ${quote.number}${revision} (${inr(quote.totals.total)}) to the contact email saved on this quote or its linked project, with the quotation PDF attached?`)) sendQuote.mutate();
+            }}
+          >
+            <Send className="size-3.5" /> {sendQuote.isPending ? "Sending…" : "Email quote"}
+          </Button>
           {quote.project_id
             ? <PIDialog fromQuote={quote} trigger={<Button variant="secondary" size="sm" data-testid="quote-record-pi-button"><FileInput className="size-3.5" /> Record PI / OA</Button>} />
             : <DropdownMenu>
@@ -93,6 +113,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
               </DropdownMenuContent>
             </DropdownMenu>}
           <DeleteButton path={`/quotes/${quote.id}`} label="Quote" testId="quote-delete-button" onDeleted={() => nav("/quotes")} />
+          </div>
         </div>
       </div>
 
@@ -105,10 +126,10 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           </div>
           <PricingFields testId="quote-edit-pricing" value={f} onChange={(patch) => {
             const n = { ...f, ...patch };
-            setF({ ...n, items: repriceItems(n.items, n.usd_rate, landedFactor(n)) });
+            setF({ ...n, items: repriceItems(n.items, n.usd_rate, landedFactor(n), n.eur_rate) });
           }} />
           <MarginWarning items={f.items} min={minMargin} testId="quote-edit-margin-warning" />
-          <LineItemsEditor testId="quote-edit-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} landedFactor={landedFactor(f)} minMargin={minMargin} items={f.items} onChange={(items) => setF({ ...f, items })} />
+          <LineItemsEditor testId="quote-edit-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} eurRate={f.eur_rate} landedFactor={landedFactor(f)} minMargin={minMargin} items={f.items} onChange={(items) => setF({ ...f, items })} />
           <Field label="Terms"><Textarea data-testid="quote-edit-terms" value={f.terms} onChange={(e) => setF({ ...f, terms: e.target.value })} /></Field>
           <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4">
             <Button variant="outline" data-testid="quote-save-button" disabled={save.isPending} onClick={() => save.mutate(f)}>
@@ -118,7 +139,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
               <Field label="Revision note" className="w-72">
                 <Input data-testid="quote-revision-note" placeholder="e.g. 5% discount on drives" value={note} onChange={(e) => setNote(e.target.value)} />
               </Field>
-              <Button data-testid="quote-revise-button" disabled={revise.isPending} onClick={() => revise.mutate({ items: f.items, note, valid_until: f.valid_until, usd_rate: f.usd_rate, freight_percent: f.freight_percent, duty_percent: f.duty_percent, clearing_percent: f.clearing_percent })}>
+              <Button data-testid="quote-revise-button" disabled={revise.isPending} onClick={() => revise.mutate({ items: f.items, note, valid_until: f.valid_until, usd_rate: f.usd_rate, eur_rate: f.eur_rate, freight_percent: f.freight_percent, duty_percent: f.duty_percent, clearing_percent: f.clearing_percent })}>
                 <GitBranch className="size-4" /> Save as Rev {quote.revision + 1}
               </Button>
             </div>
@@ -139,7 +160,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
                   <span className="flex items-center gap-2">
                     <ChevronDown className={cn("size-3.5 transition-transform duration-150", openRev === r.revision && "rotate-180")} />
                     <span className="font-mono">Rev {r.revision}</span>
-                    <span className="text-xs text-muted-foreground">{fmtDate(r.created_at.slice(0, 10))}{r.usd_rate ? ` · $1 = ₹${r.usd_rate}` : ""}</span>
+                    <span className="text-xs text-muted-foreground">{fmtDate(r.created_at.slice(0, 10))}{r.usd_rate ? ` · $1 = ₹${r.usd_rate}` : ""}{r.eur_rate ? ` · €1 = ₹${r.eur_rate}` : ""}</span>
                   </span>
                   <span className="font-mono text-muted-foreground">{inr(r.totals.total)}</span>
                 </button>

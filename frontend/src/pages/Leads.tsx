@@ -16,6 +16,7 @@ import { DeleteButton } from "@/components/DeleteButton";
 import { cn } from "@/lib/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
+import { WhatsAppFollowUp } from "@/components/WhatsAppFollowUp";
 import { useAuth } from "@/lib/auth";
 
 export default function Leads() {
@@ -73,17 +74,17 @@ export default function Leads() {
           </div>
           <Input data-testid="lead-search-input" placeholder="Search company, contact, requirement…" value={search} onChange={(e) => setSearch(e.target.value)} className="w-72" />
         </div>
-        <Table>
+        <Table className="table-fixed min-w-[1060px]">
           <TableHeader>
             <TableRow>
-              <TableHead>Company / contact</TableHead>
-              <TableHead>Segment</TableHead>
-              <TableHead>Requirement</TableHead>
-              <TableHead>Source</TableHead>
-              <TableHead className="text-right">Est. value</TableHead>
-              <TableHead>Follow-up</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead className="w-[180px]">Company / contact</TableHead>
+              <TableHead className="w-[110px]">Segment</TableHead>
+              <TableHead className="w-[110px]">Requirement</TableHead>
+              <TableHead className="w-[70px]">Source</TableHead>
+              <TableHead className="w-[90px] text-right">Est. value</TableHead>
+              <TableHead className="w-[85px]">Follow-up</TableHead>
+              <TableHead className="w-[90px]">Status</TableHead>
+              <TableHead className="sticky right-0 z-20 w-[325px] bg-card text-right shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.5)]">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
@@ -94,7 +95,7 @@ export default function Leads() {
                   <div className="text-xs text-muted-foreground">{l.contact_name}{l.phone ? ` · ${l.phone}` : ""}</div>
                   {isDirector && <div className="mt-1 text-[11px] text-muted-foreground" data-testid={`lead-creator-${l.id}`}>Created by: <span className="text-foreground">{l.created_by_name || "Unknown"}</span></div>}
                 </TableCell>
-                <TableCell className="text-sm text-muted-foreground">{l.segment || "—"}</TableCell>
+                <TableCell className="truncate text-sm text-muted-foreground" title={l.segment}>{l.segment || "—"}</TableCell>
                 <TableCell className="max-w-64 truncate text-sm text-muted-foreground">{l.requirement || "—"}</TableCell>
                 <TableCell className="text-sm">{l.source || "—"}</TableCell>
                 <TableCell className="text-right font-mono text-sm text-inr tabular">{inr(l.estimated_value)}</TableCell>
@@ -102,8 +103,8 @@ export default function Leads() {
                 <TableCell>
                   <StatusMenu path={`/leads/${l.id}`} status={l.status} options={LEAD_STATUSES} testId={`lead-status-${l.id}`} />
                 </TableCell>
-                <TableCell>
-                  <div className="flex items-center justify-end gap-1">
+                <TableCell className="sticky right-0 z-10 w-[325px] bg-card shadow-[-8px_0_12px_-12px_rgba(15,23,42,0.5)]">
+                  <div className="ml-auto flex max-w-[309px] flex-wrap items-center justify-end gap-1">
                     {l.project_id ? (
                       <Link to={`/projects/${l.project_id}`} data-testid={`lead-open-project-${l.id}`} className="inline-flex items-center gap-1 rounded px-2 py-1 text-xs text-emerald-300 hover:bg-emerald-500/10">
                         Project <ExternalLink className="size-3" />
@@ -120,6 +121,7 @@ export default function Leads() {
                     <Button size="xs" variant="outline" data-testid={`lead-create-quote-${l.id}`} disabled={l.status === "lost"} onClick={() => nav(`/quotes/new?leadId=${encodeURIComponent(l.id)}`)}>
                       <FileSpreadsheet className="size-3" /> Quote
                     </Button>
+                    <WhatsAppFollowUp phone={l.phone} contactName={l.contact_name} companyName={l.company} recordLabel={l.requirement || "your enquiry"} updates={l.history} fallbackUpdate={l.notes} testId={`lead-whatsapp-${l.id}`} />
                     {quotesByLead.get(l.id)?.slice(0, 2).map((quote) => (
                       <Link key={quote.id} to={`/quotes/${quote.id}`} data-testid={`lead-open-quote-${quote.id}`} className="rounded px-1.5 py-1 text-[11px] text-sky-300 hover:bg-sky-500/10">
                         {quote.number}

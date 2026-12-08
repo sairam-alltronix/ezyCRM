@@ -6,6 +6,7 @@ import type { LineItem } from "@/lib/types";
 
 export interface Pricing extends Landed {
   usd_rate: number;
+  eur_rate: number;
 }
 
 const PCT: { k: keyof Landed; label: string }[] = [
@@ -14,16 +15,23 @@ const PCT: { k: keyof Landed; label: string }[] = [
   { k: "clearing_percent", label: "Clearing %" },
 ];
 
-/** USD→INR rate + landed-cost % applied to every USD line of the quote. */
+/** Foreign currency conversion rates + landed-cost factors applied to imported quote lines. */
 export function PricingFields({ value, onChange, testId }: { value: Pricing; onChange: (patch: Partial<Pricing>) => void; testId: string }) {
   const factor = landedFactor(value);
   return (
-    <div className="grid w-full min-w-0 gap-3 rounded-lg border border-emerald-400/15 bg-emerald-500/[0.03] p-3 sm:grid-cols-5" data-testid={testId}>
+    <div className="grid w-full min-w-0 gap-3 rounded-lg border border-emerald-400/15 bg-emerald-500/[0.03] p-3 sm:grid-cols-6" data-testid={testId}>
       <Field label="USD → INR rate">
         <div className="relative">
           <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs text-usd">$1 = ₹</span>
           <Input data-testid={`${testId}-usd-rate`} type="number" min={0} step="0.01" value={value.usd_rate} className="pl-14 font-mono"
             onChange={(e) => onChange({ usd_rate: Number(e.target.value || 0) })} />
+        </div>
+      </Field>
+      <Field label="EUR → INR rate">
+        <div className="relative">
+          <span className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 font-mono text-xs text-sky-600">€1 = ₹</span>
+          <Input data-testid={`${testId}-eur-rate`} type="number" min={0} step="0.01" value={value.eur_rate} className="pl-14 font-mono"
+            onChange={(e) => onChange({ eur_rate: Number(e.target.value || 0) })} />
         </div>
       </Field>
       {PCT.map(({ k, label }) => (
@@ -33,7 +41,7 @@ export function PricingFields({ value, onChange, testId }: { value: Pricing; onC
         </Field>
       ))}
       <div className="self-end pb-2 text-xs text-muted-foreground" data-testid={`${testId}-factor`}>
-        USD landed cost = $ × rate × <span className="font-mono text-usd">{factor.toFixed(3)}</span>
+        USD / EUR landed cost = foreign cost × rate × <span className="font-mono text-usd">{factor.toFixed(3)}</span>
       </div>
     </div>
   );

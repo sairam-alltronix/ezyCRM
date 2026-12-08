@@ -16,17 +16,9 @@ from html.parser import HTMLParser
 from urllib.parse import urlparse
 
 from fastapi import HTTPException
+from lib.configuration import load_integration_config
 
 logger = logging.getLogger(__name__)
-
-SMTP_HOST = os.environ.get("SMTP_HOST", "").strip()
-SMTP_PORT = int(os.environ.get("SMTP_PORT", "587"))
-SMTP_USERNAME = os.environ.get("SMTP_USERNAME", "")
-SMTP_PASSWORD = os.environ.get("SMTP_PASSWORD", "")
-SMTP_FROM_ADDRESS = os.environ.get("SMTP_FROM_ADDRESS", SMTP_USERNAME).strip()
-EMAIL_FROM_NAME = os.environ.get("EMAIL_FROM_NAME", "EzyCRM").strip()
-EMAIL_REPLY_TO = os.environ.get("EMAIL_REPLY_TO", "").strip()
-SMTP_USE_SSL = os.environ.get("SMTP_USE_SSL", "false").lower() in {"1", "true", "yes"}
 
 _SHORTENERS = ("bit.ly", "tinyurl.com", "t.co", "is.gd", "cutt.ly", "goo.gl", "rebrand.ly")
 _CRED_ASK = (
@@ -102,42 +94,49 @@ def _assert_safe_email(subject: str, html: str) -> None:
                     raise ValueError(f"Anchor text host does not match link host {real!r}")
 
 
-def _send_smtp(message: EmailMessage) -> None:
+def _send_smtp(message: EmailMessage, config: dict) -> None:
     context = ssl.create_default_context()
-    if SMTP_USE_SSL:
-        with smtplib.SMTP_SSL(SMTP_HOST, SMTP_PORT, timeout=30, context=context) as server:
-            if SMTP_USERNAME:
-                server.login(SMTP_USERNAME, SMTP_PASSWORD)
+    if config["smtp_use_ssl"]:
+        with smtplib.SMTP_SSL(config["smtp_host"], config["smtp_port"], timeout=30, context=context) as server:
+            if config["smtp_username"]:
+                server.login(config["smtp_username"], config["smtp_password"])
             server.send_message(message)
         return
-    with smtplib.SMTP(SMTP_HOST, SMTP_PORT, timeout=30) as server:
+    with smtplib.SMTP(config["smtp_host"], config["smtp_port"], timeout=30) as server:
         server.ehlo()
         server.starttls(context=context)
         server.ehlo()
-        if SMTP_USERNAME:
-            server.login(SMTP_USERNAME, SMTP_PASSWORD)
+        if config["smtp_username"]:
+            server.login(config["smtp_username"], config["smtp_password"])
         server.send_message(message)
 
 
-async def send_email(*, to: str, subject: str, html: str, reply_to: str | None = None, cc: list[str] | None = None, from_name: str | None = None) -> str | None:
+async def send_email(*, to: str, subject: str, html: str, reply_to: str | None = None, cc: list[str] | None = None, from_name: str | None = None, attachments: list[tuple[str, bytes, str]] | None = None) -> str | None:
     """Send server-rendered email through the operator-configured SMTP server."""
     _assert_safe_email(subject, html)
-    if not SMTP_HOST or not SMTP_FROM_ADDRESS:
-        raise HTTPException(status_code=503, detail="Email is not configured; set SMTP_HOST and SMTP_FROM_ADDRESS")
+    config = await load_integration_config()
+    if not config["smtp_host"] or not config["smtp_from_address"]:
+        raise HTTPException(status_code=503, detail="Email is not configured; set SMTP details in Settings or on the server")
 
     message = EmailMessage()
     message["Subject"] = subject
-    safe_from_name = " ".join((from_name or EMAIL_FROM_NAME).split())[:200]
-    message["From"] = f"{safe_from_name} <{SMTP_FROM_ADDRESS}>"
+    safe_from_name = " ".join((from_name or config["email_from_name"] or "EzyCRM").split())[:200]
+    message["From"] = f"{safe_from_name} <{config['smtp_from_address']}>"
     message["To"] = to
     if cc:
         message["Cc"] = ", ".join(cc)
-    if reply_to or EMAIL_REPLY_TO:
-        message["Reply-To"] = reply_to or EMAIL_REPLY_TO
+    if reply_to or config["smtp_reply_to"]:
+        message["Reply-To"] = reply_to or config["smtp_reply_to"]
     message.set_content("This message contains HTML content. Open it in an HTML-capable email client.")
     message.add_alternative(html, subtype="html")
+    for filename, content, content_type in attachments or []:
+        safe_filename = re.sub(r"[^A-Za-z0-9._ -]", "_", os.path.basename(filename)).strip(" .")[:150] or "attachment"
+        maintype, _, subtype = content_type.partition("/")
+        if not subtype or maintype not in {"application", "image", "text"}:
+            raise HTTPException(status_code=422, detail="Unsupported email attachment type")
+        message.add_attachment(content, maintype=maintype, subtype=subtype, filename=safe_filename)
     try:
-        await asyncio.to_thread(_send_smtp, message)
+        await asyncio.to_thread(_send_smtp, message, config)
     except (OSError, smtplib.SMTPException) as exc:
         logger.exception("SMTP email delivery failed")
         raise HTTPException(status_code=502, detail="Failed to send email") from exc

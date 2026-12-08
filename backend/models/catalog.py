@@ -42,7 +42,7 @@ class ProductInput(BaseModel):
     model_no: str = Field(min_length=1, max_length=120)
     part_no: str = Field(min_length=1, max_length=120)
     description: str = Field(min_length=1, max_length=2000)
-    cost_currency: Literal["INR", "USD"] = "INR"
+    cost_currency: Literal["INR", "USD", "EUR"] = "INR"
     cost_price: float = Field(default=0, ge=0)
     bom_components: list[BOMComponent] = Field(default_factory=list)
 

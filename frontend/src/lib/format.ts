@@ -6,12 +6,14 @@ import type { EntityType, LineItem } from "@/lib/types";
 
 const inrFmt = new Intl.NumberFormat("en-IN", { style: "currency", currency: "INR", maximumFractionDigits: 2 });
 const usdFmt = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 });
+const eurFmt = new Intl.NumberFormat("de-DE", { style: "currency", currency: "EUR", maximumFractionDigits: 2 });
 
-export type Currency = "INR" | "USD";
+export type Currency = "INR" | "USD" | "EUR";
 
-export const money = (n: number, c: Currency = "INR") => (c === "INR" ? inrFmt : usdFmt).format(n || 0);
+export const money = (n: number, c: Currency = "INR") => (c === "INR" ? inrFmt : c === "USD" ? usdFmt : eurFmt).format(n || 0);
 export const inr = (n: number) => money(n, "INR");
 export const usd = (n: number) => money(n, "USD");
+export const eur = (n: number) => money(n, "EUR");
 
 export const inrCompact = (n: number) => {
   if (n >= 1e7) return `₹${(n / 1e7).toFixed(2)} Cr`;
@@ -95,22 +97,22 @@ export const landedFactor = (l: Landed) =>
   (1 + (l.freight_percent || 0) / 100) * (1 + (l.duty_percent || 0) / 100) * (1 + (l.clearing_percent || 0) / 100);
 
 /** Landed cost per unit in INR. */
-export const costInr = (i: Pick<LineItem, "cost_price" | "cost_currency">, usdRate: number, factor = 1) =>
-  (i.cost_price || 0) * (i.cost_currency === "USD" ? (usdRate || 0) * factor : 1);
+export const costInr = (i: Pick<LineItem, "cost_price" | "cost_currency">, usdRate: number, factor = 1, eurRate = 0) =>
+  (i.cost_price || 0) * (i.cost_currency === "USD" ? (usdRate || 0) * factor : i.cost_currency === "EUR" ? (eurRate || 0) * factor : 1);
 
 /** Selling rate (INR) = landed cost × (1 + markup %). Mirrors backend price_items. */
-export const priceItem = (i: LineItem, usdRate: number, factor = 1): LineItem => {
+export const priceItem = (i: LineItem, usdRate: number, factor = 1, eurRate = 0): LineItem => {
   const bomCost = i.bom_components?.length
-    ? i.bom_components.reduce((sum, component) => sum + costInr(component, usdRate, factor) * component.qty, 0)
+    ? i.bom_components.reduce((sum, component) => sum + costInr(component, usdRate, factor, eurRate) * component.qty, 0)
     : null;
-  const cost = bomCost ?? costInr(i, usdRate, factor);
+  const cost = bomCost ?? costInr(i, usdRate, factor, eurRate);
   return {
     ...i,
     ...(bomCost === null ? {} : { cost_currency: "INR" as const, cost_price: Math.round(cost * 100) / 100 }),
     unit_price: Math.round(cost * (1 + (i.margin_percent || 0) / 100) * 100) / 100,
   };
 };
-export const repriceItems = (items: LineItem[], usdRate: number, factor = 1) => items.map((i) => priceItem(i, usdRate, factor));
+export const repriceItems = (items: LineItem[], usdRate: number, factor = 1, eurRate = 0) => items.map((i) => priceItem(i, usdRate, factor, eurRate));
 
 // ---- statuses ----
 export type Tone = "info" | "success" | "warning" | "danger" | "neutral" | "accent";

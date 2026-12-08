@@ -11,6 +11,7 @@ import { useCrmMutation } from "@/lib/format";
 import { EmptyState, Field, PageHeader, Panel } from "@/components/Field";
 import { useAuth } from "@/lib/auth";
 import { Checkbox } from "@/components/ui/checkbox";
+import { IntegrationSettings } from "@/components/IntegrationSettings";
 
 function SettingsForm({ initial }: { initial: SettingsOut }) {
   const [f, setF] = useState<CompanySettings>(initial);
@@ -27,7 +28,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
       <Input data-testid={`settings-${k}-input`} className={mono ? "font-mono" : undefined} value={f[k]} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
     </Field>
   );
-  type NumKey = "default_usd_rate" | "default_margin_percent" | "min_margin_percent" | "default_freight_percent" | "default_duty_percent" | "default_clearing_percent";
+  type NumKey = "default_usd_rate" | "default_eur_rate" | "default_margin_percent" | "min_margin_percent" | "default_freight_percent" | "default_duty_percent" | "default_clearing_percent";
   const numf = (k: NumKey, label: string, step = "0.1") => (
     <Field label={label}>
       <Input data-testid={`settings-${k}-input`} type="number" min={0} step={step} className="font-mono" value={f[k]}
@@ -111,6 +112,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
     </Field>
   );
   return (
+    <>
     <form
       className="grid items-start gap-5 lg:grid-cols-2"
       onSubmit={(e) => {
@@ -168,6 +170,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           {area("quote_terms", "Pre-filled on every new quote (editable per quote)", 7)}
           <div className="grid gap-3 sm:grid-cols-2">
             {numf("default_usd_rate", "Default USD → INR rate", "0.01")}
+            {numf("default_eur_rate", "Default EUR → INR rate", "0.01")}
             {numf("default_margin_percent", "Default margin % on new lines")}
             {numf("min_margin_percent", "Minimum margin % (warn below)")}
             {numf("default_freight_percent", "Default freight % (USD lines)")}
@@ -215,6 +218,11 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
         </Button>
       </div>
     </form>
+    <section className="mt-8 grid gap-4">
+      <div><h2 className="text-lg font-semibold">Service configuration</h2><p className="mt-1 text-sm text-muted-foreground">Configure email delivery and Google Calendar OAuth for the CRM.</p></div>
+      <IntegrationSettings />
+    </section>
+    </>
   );
 }
 
