@@ -174,7 +174,7 @@ export interface NoteInput {
   follow_up_time?: string;
 }
 
-export type EntityType = "general" | "lead" | "project" | "quote" | "pi" | "po" | "delivery";
+export type EntityType = "general" | "lead" | "project" | "quote" | "pi" | "po" | "delivery" | "rma";
 
 export interface LeadInput {
   customer_id: string | null;
@@ -393,6 +393,32 @@ export interface Delivery extends DeliveryInput {
   sent_to: string;
   sent_cc: string[];
   created_at: string;
+  history: HistoryEvent[];
+}
+
+export interface RMAItem {
+  part_number: string;
+  qty: number;
+}
+
+export interface RMAInput {
+  rma_no: string;
+  customer_id: string;
+  oem_brand: string;
+  material_sent: boolean;
+  oem_rma_status: string;
+  expected_delivery_date: string | null;
+  lr_copy_number: string;
+  items: RMAItem[];
+  notes: string;
+}
+
+export interface RMA extends RMAInput {
+  id: string;
+  customer_company: string;
+  status: string;
+  created_at: string;
+  updated_at: string;
   history: HistoryEvent[];
 }
 

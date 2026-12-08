@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { NavLink, Outlet, useLocation } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import {
-  BellRing, BookOpen, Boxes, Building2, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, Receipt, Settings2, ShoppingBag, Truck, UserCheck, UsersRound,
+  BellRing, BookOpen, Boxes, Building2, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, Receipt, Settings2, ShoppingBag, Truck, UserCheck, UsersRound, Wrench,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { apiGet } from "@/lib/api";
@@ -23,8 +23,10 @@ const NAV = [
   { name: "Projects", path: "/projects", icon: GitMerge, id: "projects" },
   { name: "Quotes", path: "/quotes", icon: FileSpreadsheet, id: "quotes", tag: "INR" },
   { name: "Product Master", path: "/product-master", icon: Boxes, id: "product-master" },
+  { name: "Brand / OEM report", path: "/reports/brands", icon: FileBarChart, id: "brand-report" },
   { name: "Customer PI", path: "/proforma-invoices", icon: Receipt, id: "pi", tag: "INR" },
   { name: "OEM PO", path: "/purchase-orders", icon: ShoppingBag, id: "po", tag: "USD" },
+  { name: "RMA", path: "/rmas", icon: Wrench, id: "rmas" },
   { name: "Deliveries", path: "/deliveries", icon: Truck, id: "deliveries" },
   { name: "Reminders", path: "/reminders", icon: BellRing, id: "reminders" },
   { name: "User Guide", path: "/user-guide", icon: BookOpen, id: "user-guide" },
@@ -34,8 +36,8 @@ const NAV = [
 const NAV_SECTIONS = [
   { name: "Workspace", ids: ["overview"] },
   { name: "Sales", ids: ["leads", "customers", "quotes"] },
-  { name: "Execution", ids: ["projects", "pi", "po", "deliveries"] },
-  { name: "Catalog", ids: ["product-master"] },
+  { name: "Execution", ids: ["projects", "pi", "po", "rmas", "deliveries"] },
+  { name: "Catalog & reports", ids: ["product-master", "brand-report"] },
   { name: "Tools & help", ids: ["reminders", "user-guide"] },
   { name: "Administration", ids: ["settings", "users"] },
 ];
@@ -114,7 +116,8 @@ export default function AppShell() {
           })}
         </nav>
         <div className="border-t border-sidebar-border px-5 py-4 text-[11px] text-muted-foreground">
-          Lead → Quote → PI → PO → Delivery
+          <div>Lead → Quote → PI → PO → Delivery</div>
+          <div className="mt-2 text-[10px] text-muted-foreground/70">Designed &amp; Developed by Sai Ram Santhosh</div>
         </div>
       </aside>
 

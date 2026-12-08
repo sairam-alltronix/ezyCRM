@@ -144,6 +144,14 @@ export const STATUS: Record<string, { label: string; tone: Tone }> = {
   dispatched: { label: "Dispatched", tone: "info" },
   in_transit: { label: "In transit", tone: "warning" },
   delivered: { label: "Delivered", tone: "success" },
+  awaiting_dispatch: { label: "Awaiting dispatch", tone: "neutral" },
+  sent_to_oem: { label: "Sent to OEM", tone: "info" },
+  received_by_oem: { label: "Received by OEM", tone: "accent" },
+  under_repair: { label: "Under repair", tone: "warning" },
+  repaired: { label: "Repaired", tone: "success" },
+  received_from_oem: { label: "Received from OEM", tone: "success" },
+  rejected: { label: "Rejected", tone: "danger" },
+  closed: { label: "Closed", tone: "neutral" },
 };
 
 export const statusLabel = (s: string) => STATUS[s]?.label ?? s;
@@ -156,6 +164,7 @@ export const QUOTE_STATUSES = ["draft", "sent", "negotiation", "won", "lost"];
 export const PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"];
 export const PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "received", "cancelled"];
 export const DELIVERY_STATUSES = ["pending", "dispatched", "in_transit", "delivered"];
+export const RMA_STATUSES = ["awaiting_dispatch", "sent_to_oem", "received_by_oem", "under_repair", "repaired", "dispatched", "received_from_oem", "rejected", "closed"];
 
 export const ENTITY_LABEL: Record<EntityType, string> = {
   general: "General",
@@ -165,6 +174,7 @@ export const ENTITY_LABEL: Record<EntityType, string> = {
   pi: "Customer PI",
   po: "OEM PO",
   delivery: "Delivery",
+  rma: "RMA",
 };
 
 export const ENTITY_PATH: Record<EntityType, (id: string) => string> = {
@@ -175,6 +185,7 @@ export const ENTITY_PATH: Record<EntityType, (id: string) => string> = {
   pi: () => "/proforma-invoices",
   po: () => "/purchase-orders",
   delivery: () => "/deliveries",
+  rma: () => "/rmas",
 };
 
 export const errMsg = (e: unknown) => {

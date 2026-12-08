@@ -20,13 +20,13 @@ logger = logging.getLogger(__name__)
 INDEXES: dict[str, list[IndexModel]] = {
     "status_checks": [IndexModel([("timestamp", DESCENDING)], name="timestamp_desc")],
 }
-for _coll in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries"):
+for _coll in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries", "rmas"):
     INDEXES[_coll] = [
         IndexModel([("id", ASCENDING)], name="id", unique=True),
         IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
         IndexModel([("created_at", DESCENDING)], name="created_desc"),
     ]
-    if _coll not in ("leads", "projects"):
+    if _coll not in ("leads", "projects", "rmas"):
         INDEXES[_coll].append(IndexModel([("project_id", ASCENDING), ("created_at", DESCENDING)], name="project_created"))
     INDEXES[_coll].append(IndexModel([("customer_id", ASCENDING), ("owner_id", ASCENDING)], name="customer_owner"))
 INDEXES["attachments"] = [

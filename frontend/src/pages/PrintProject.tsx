@@ -1,12 +1,13 @@
 import type { ReactNode } from "react";
 import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { Printer } from "lucide-react";
+import { Download, Printer } from "lucide-react";
+import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Letterhead } from "@/components/Letterhead";
-import { apiGet } from "@/lib/api";
+import { apiGet, downloadExcel } from "@/lib/api";
 import type { ProjectDetail, OperationalSettings, UserPublic } from "@/lib/types";
-import { ENTITY_LABEL, fmtDate, fmtDateTime, inr, statusLabel, usd } from "@/lib/format";
+import { ENTITY_LABEL, errMsg, fmtDate, fmtDateTime, inr, statusLabel, usd } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 
 const Section = ({ title, children }: { title: string; children: ReactNode }) => (
@@ -43,14 +44,33 @@ export default function PrintProject() {
   const d = q.isError ? undefined : q.data;
   const p = d?.project;
   const managerName = team.data?.find((account) => account.id === p?.owner_id && account.role === "manager")?.name ?? "Unassigned";
+  const exportReport = async () => {
+    if (!p || !d) return;
+    const sheets = [
+      { name: "Project", headers: ["Project ID", "Customer", "Opportunity", "Type", "Status", "Current stage", ...(user.role === "admin" ? ["Sales / Product Manager"] : []), "Contact", "Phone", "Email", "GSTIN"], rows: [[p.number, p.customer_company, p.name, p.business_type, statusLabel(p.status), p.current_stage, ...(user.role === "admin" ? [managerName] : []), p.contact_name, p.contact_phone, p.contact_email, p.customer_gstin]] },
+      { name: "Execution", headers: ["Stage", "Status", "Detail"], rows: p.steps.map((step) => [step.label, step.state === "done" ? "Done" : step.state === "active" ? "In progress" : "Pending", step.detail]) },
+      { name: "Trading items", headers: ["Product / description", "Brand", "Model No", "Part No", "Quantity", "Unit", "Lead time", "BOM components"], rows: p.items.map((item) => [item.product, item.brand, item.model_no, item.part_number, item.qty, item.unit, item.lead_time, item.bom_components?.length ?? 0]) },
+      { name: "Quotations", headers: ["Quote", "Subject", "Status", "Value excl. GST (INR)", "Total incl. GST (INR)"], rows: d.quotes.map((quote) => [`${quote.number} R${quote.revision}`, quote.subject, statusLabel(quote.status), quote.totals.subtotal, quote.totals.total]) },
+      { name: "Customer PI", headers: ["PI no.", "PI date", "Customer PO", "OA no.", "OA date", "Amount", "Received", "Status"], rows: d.pis.map((pi) => [pi.number, pi.pi_date, pi.customer_po_number, pi.oa_number, pi.oa_date, pi.amount, pi.amount_received, statusLabel(pi.status)]) },
+      { name: "OEM purchase orders", headers: ["PO no.", "PO date", "OEM", "Value (USD)", "Payment terms", "Freight terms", "Material ETA", "Status"], rows: d.pos.map((po) => [po.number, po.po_date, po.oem_name, po.amount, po.payment_terms, po.freight_terms, po.expected_date, statusLabel(po.status)]) },
+      { name: "Deliveries", headers: ["Delivery", "Material", "Transporter", "LR no.", "Dispatch date", "Invoice", "Expected date", "Delivered date", "Status"], rows: d.deliveries.map((delivery) => [delivery.number, delivery.description, delivery.carrier, delivery.tracking_number, delivery.dispatch_date, delivery.invoice_number, delivery.expected_date, delivery.delivered_date, statusLabel(delivery.status)]) },
+      { name: "Open reminders", headers: ["Due", "Action", "Linked to"], rows: d.reminders.filter((reminder) => !reminder.done).map((reminder) => [reminder.due_date, reminder.title, `${ENTITY_LABEL[reminder.entity_type]} · ${reminder.entity_label}`]) },
+      { name: "Timeline", headers: ["When", "Status", "Note"], rows: [...p.history].reverse().map((entry) => [entry.at, statusLabel(entry.status), entry.note]) },
+    ].filter((sheet) => sheet.name !== "Trading items" || p.business_type === "trading");
+    try { await downloadExcel(`EzyCRM_${p.number}_Project_Report`, sheets); }
+    catch (error) { toast.error(errMsg(error)); }
+  };
 
   return (
     <div className="min-h-screen bg-slate-200 py-8 text-slate-900 print:bg-white print:py-0">
       <div className="no-print mx-auto mb-4 flex max-w-[840px] items-center justify-between px-2">
         <span className="text-sm text-slate-600">Project report · print or save as PDF</span>
-        <Button data-testid="print-button" onClick={() => window.print()} disabled={!p}>
-          <Printer className="size-4" /> Print / Save PDF
-        </Button>
+        <div className="flex gap-2">
+          <Button variant="outline" data-testid="project-report-excel" onClick={() => void exportReport()} disabled={!p || q.isLoading}><Download className="size-4" /> Excel</Button>
+          <Button data-testid="print-button" onClick={() => window.print()} disabled={!p}>
+            <Printer className="size-4" /> Print / Save PDF
+          </Button>
+        </div>
       </div>
       <div className="print-sheet mx-auto max-w-[840px] bg-white p-8 text-[11.5px] shadow-xl" data-testid="print-sheet">
         {!p || !d ? (

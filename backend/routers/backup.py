@@ -23,6 +23,7 @@ BACKUP_COLLECTIONS = (
     "proforma_invoices",
     "purchase_orders",
     "deliveries",
+    "rmas",
     "reminders",
     "customers",
     "brands",

@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
-import { Pencil, Plus, Search } from "lucide-react";
+import { FileBarChart, Pencil, Plus, Search } from "lucide-react";
+import { Link } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -67,7 +68,7 @@ export default function ProductMaster() {
 
   return (
     <div>
-      <PageHeader eyebrow="Catalog" title="Product Master" subtitle="Maintain brands and products once, then select them by part number while quoting. Catalog prices can be stored in INR, USD, or EUR." actions={tab === "products" ? <Button onClick={newProduct} disabled={!brands.length} data-testid="new-product-button"><Plus className="size-4" /> Add product</Button> : <Button onClick={newBrand} data-testid="new-brand-button"><Plus className="size-4" /> Add brand</Button>} />
+      <PageHeader eyebrow="Catalog" title="Product Master" subtitle="Maintain brands and products once, then select them by part number while quoting. Catalog prices can be stored in INR, USD, or EUR." actions={<div className="flex flex-wrap gap-2"><Link to="/reports/brands" className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground"><FileBarChart className="size-4" /> Brand / OEM report</Link>{tab === "products" ? <Button onClick={newProduct} disabled={!brands.length} data-testid="new-product-button"><Plus className="size-4" /> Add product</Button> : <Button onClick={newBrand} data-testid="new-brand-button"><Plus className="size-4" /> Add brand</Button>}</div>} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="products" data-testid="product-master-products-tab">Products <span className="ml-1 font-mono text-xs">{products.length}</span></TabsTrigger>

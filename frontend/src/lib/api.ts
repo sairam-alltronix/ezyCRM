@@ -64,3 +64,32 @@ export async function apiSubmitForm<T>(path: string, form: FormData): Promise<T>
   }
   return (await res.json()) as T;
 }
+
+export interface ExcelSheetData {
+  name: string;
+  headers: string[];
+  rows: (string | number | boolean | null)[][];
+}
+
+export async function downloadExcel(filename: string, sheets: ExcelSheetData[]): Promise<void> {
+  const res = await fetch(`${BASE}/reports/export-excel`, {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename, sheets }),
+  });
+  if (!res.ok) {
+    const body = await res.json().catch(() => null);
+    if (res.status === 401) window.location.assign("/login");
+    throw new ApiError(res.status, body);
+  }
+  const blob = await res.blob();
+  const url = URL.createObjectURL(blob);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = filename.toLowerCase().endsWith(".xlsx") ? filename : `${filename}.xlsx`;
+  document.body.appendChild(anchor);
+  anchor.click();
+  anchor.remove();
+  URL.revokeObjectURL(url);
+}

@@ -17,6 +17,7 @@ const sections = [
       ["Customer PI", "/proforma-invoices", "Record the proforma invoice sent to the customer and track confirmation and payment progress."],
       ["OEM PO", "/purchase-orders", "Record the purchase order placed with the OEM and track acknowledgement, production, shipment, and receipt."],
       ["Deliveries", "/deliveries", "Create and update shipment records as orders are dispatched, move in transit, and reach the customer."],
+      ["RMA records", "/rmas", "Record customer products sent to an OEM or brand for repair. Track the customer, RMA number, part numbers and quantities, whether the material was sent, OEM repair status, expected return date, and LR copy number."],
     ] as const,
   },
   {

@@ -98,8 +98,8 @@ export default function AuthScreen({ setupRequired, onAuthenticated }: {
   }
 
   return (
-    <main className="login-background grid min-h-screen place-items-center px-5 py-10">
-      <section className="w-full max-w-md rounded-2xl border border-border/80 bg-card/95 p-7 shadow-2xl shadow-slate-900/10 backdrop-blur-xl dark:shadow-black/30 sm:p-8">
+    <main className="login-background flex min-h-dvh flex-col items-center px-5 py-8">
+      <section className="my-auto w-full max-w-md rounded-2xl border border-border/80 bg-card/95 p-7 shadow-2xl shadow-slate-900/10 backdrop-blur-xl dark:shadow-black/30 sm:p-8">
         <div className="mb-7 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3">
           <BrandMark className="size-10 shrink-0" />
@@ -153,6 +153,9 @@ export default function AuthScreen({ setupRequired, onAuthenticated }: {
           {mode === "signin" ? <>Need an account? <button type="button" className="font-medium text-primary hover:underline" onClick={() => { setMode("signup"); setError(""); setNotice(""); }}>Sign up</button></> : <>Already have an account? <button type="button" className="font-medium text-primary hover:underline" onClick={() => { setMode("signin"); setError(""); setNotice(""); }}>Sign in</button></>}
         </div>}
       </section>
+      <footer className="pt-6 text-center text-xs text-muted-foreground">
+        Designed &amp; Developed by Sai Ram Santhosh
+      </footer>
     </main>
   );
 }

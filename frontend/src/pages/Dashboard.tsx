@@ -1,10 +1,13 @@
 import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpRight, CalendarClock, Factory, FileSpreadsheet, Receipt, ShoppingBag, Truck, UserCheck } from "lucide-react";
-import { apiGet } from "@/lib/api";
+import { AlertTriangle, ArrowUpRight, CalendarClock, Download, Factory, FileSpreadsheet, Receipt, ShoppingBag, Truck, UserCheck } from "lucide-react";
+import { toast } from "sonner";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { apiGet, downloadExcel } from "@/lib/api";
 import type { Dashboard as DashboardData, MarginReport, MarginRow, UserPublic } from "@/lib/types";
-import { ENTITY_LABEL, ENTITY_PATH, LEAD_STATUSES, fmtDate, fmtDateTime, inrCompact, statusLabel, usd } from "@/lib/format";
+import { ENTITY_LABEL, ENTITY_PATH, LEAD_STATUSES, errMsg, fmtDate, fmtDateTime, inrCompact, statusLabel, usd } from "@/lib/format";
 
 function MarginTable({ title, rows, testId }: { title: string; rows: MarginRow[]; testId: string }) {
   const pct = (m: number, v: number) => (v - m > 0 ? `${((m / (v - m)) * 100).toFixed(1)}%` : "—");
@@ -85,6 +88,7 @@ const BUCKET_STYLE: Record<string, string> = {
 export default function Dashboard() {
   const { user } = useAuth();
   const [managerId, setManagerId] = useState("");
+  const [marginSearch, setMarginSearch] = useState("");
   const isDirector = user.role === "admin";
   const managers = useQuery({
     queryKey: ["users", "managers"],
@@ -97,6 +101,22 @@ export default function Dashboard() {
   const mq = useQuery({ queryKey: ["margin-report", managerId], queryFn: () => apiGet<MarginReport>(`/reports/margin${scopeQuery}`) });
   const mr = mq.isError ? undefined : mq.data;
   const totalLeads = d ? Object.values(d.leads_by_status).reduce((a, b) => a + b, 0) : 0;
+  const marginNeedle = marginSearch.trim().toLowerCase();
+  const filteredMargin = (rows: MarginRow[]) => rows.filter((row) => !marginNeedle || row.label.toLowerCase().includes(marginNeedle));
+  const exportMargin = async () => {
+    if (!mr) return;
+    const workbookSheets = ([
+      ["By month", filteredMargin(mr.by_month)],
+      ["By customer", filteredMargin(mr.by_customer)],
+      ["By segment", filteredMargin(mr.by_segment)],
+    ] as const).map(([name, rows]) => ({
+      name,
+      headers: ["Group", "Quotes", "Quoted value (INR)", "Quoted margin (INR)", "Won value (INR)", "Won margin (INR)"],
+      rows: rows.map((row) => [row.label, row.quotes, row.quoted_value, row.quoted_margin, row.won_value, row.won_margin]),
+    }));
+    try { await downloadExcel("EzyCRM_Margin_Report", workbookSheets); }
+    catch (error) { toast.error(errMsg(error)); }
+  };
 
   return (
     <div>
@@ -236,15 +256,16 @@ export default function Dashboard() {
         </Panel>
 
         <Panel className="xl:col-span-12" testId="dashboard-margin-report">
-          <div className="border-b border-border px-5 py-4">
-            <h2 className="text-base font-semibold">Margin report</h2>
-            <p className="text-xs text-muted-foreground">Margin = selling value (excl. GST) − landed cost. Quoted covers all open + won quotes; lost quotes are excluded.</p>
+          <div className="flex flex-col gap-3 border-b border-border px-5 py-4 sm:flex-row sm:items-center sm:justify-between">
+            <div><h2 className="text-base font-semibold">Margin report</h2>
+              <p className="text-xs text-muted-foreground">Margin = selling value (excl. GST) − landed cost. Quoted covers all open + won quotes; lost quotes are excluded.</p></div>
+            <div className="flex flex-wrap gap-2"><Input value={marginSearch} onChange={(event) => setMarginSearch(event.target.value)} placeholder="Filter report tables..." aria-label="Filter margin report tables" className="w-full sm:w-56" /><Button variant="outline" size="sm" onClick={() => void exportMargin()} disabled={!mr || mq.isLoading} data-testid="margin-report-excel"><Download className="size-4" /> Excel</Button></div>
           </div>
           {mr ? (
             <div className="grid divide-y divide-border">
-              <MarginTable title="By month" rows={mr.by_month} testId="margin-by-month" />
-              <MarginTable title="By customer" rows={mr.by_customer} testId="margin-by-customer" />
-              <MarginTable title="By customer segment" rows={mr.by_segment} testId="margin-by-segment" />
+              <MarginTable title="By month" rows={filteredMargin(mr.by_month)} testId="margin-by-month" />
+              <MarginTable title="By customer" rows={filteredMargin(mr.by_customer)} testId="margin-by-customer" />
+              <MarginTable title="By customer segment" rows={filteredMargin(mr.by_segment)} testId="margin-by-segment" />
             </div>
           ) : (
             <EmptyState text={mq.isLoading ? "Loading margin report…" : "Margin report unavailable right now."} />

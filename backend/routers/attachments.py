@@ -30,6 +30,7 @@ ENTITY_COLLECTIONS = {
     "project": ("projects", "customer_company"), "quote": ("quotes", "customer_company"),
     "pi": ("proforma_invoices", "customer_company"), "po": ("purchase_orders", "customer_company"),
     "delivery": ("deliveries", "customer_company"),
+    "rma": ("rmas", "customer_company"),
 }
 def _gridfs_bucket() -> AsyncIOMotorGridFSBucket:
     # Build the bucket inside the active async request loop. Creating it during

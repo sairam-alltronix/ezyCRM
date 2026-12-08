@@ -21,9 +21,10 @@ ENTITY_COLLECTIONS = {
     "pi": ("proforma_invoices", lambda d: f"{d['number']} · {d['customer_company']}"),
     "po": ("purchase_orders", lambda d: f"{d['number']} · {d['oem_name']}"),
     "delivery": ("deliveries", lambda d: f"{d['number']} · {d['customer_company']}"),
+    "rma": ("rmas", lambda d: f"{d['rma_no']} · {d['customer_company']}"),
 }
 ENTITY_NAMES = {"general": "General", "lead": "Lead", "project": "Project", "quote": "Quote",
-                "pi": "Customer PI", "po": "OEM PO", "delivery": "Delivery"}
+                "pi": "Customer PI", "po": "OEM PO", "delivery": "Delivery", "rma": "RMA"}
 
 
 def to_out(doc: dict, today: str) -> ReminderOut:

@@ -1,12 +1,12 @@
 import type { ReactNode } from "react";
 import { Link, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Building2 } from "lucide-react";
+import { ArrowLeft, Building2, Printer } from "lucide-react";
 import { buttonVariants } from "@/components/ui/button";
 import { EmptyState, PageHeader, Panel } from "@/components/Field";
 import { apiGet } from "@/lib/api";
 import { fmtDate, inr, statusLabel, usd } from "@/lib/format";
-import type { Customer, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder } from "@/lib/types";
+import type { Customer, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder, RMA } from "@/lib/types";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
 
 function Section({ title, count, children, testId }: { title: string; count: number; children: ReactNode; testId: string }) {
@@ -29,6 +29,7 @@ export default function CustomerDetail() {
   const quotesQ = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes") });
   const pisQ = useQuery({ queryKey: ["pis"], queryFn: () => apiGet<ProformaInvoice[]>("/proforma-invoices") });
   const posQ = useQuery({ queryKey: ["pos"], queryFn: () => apiGet<PurchaseOrder[]>("/purchase-orders") });
+  const rmasQ = useQuery({ queryKey: ["rmas"], queryFn: () => apiGet<RMA[]>("/rmas") });
   const customer = customersQ.data?.find((item) => item.id === id);
   const projects = (projectsQ.data ?? []).filter((item) => customer && matchesCustomer(item.customer_company, customer.company));
   const projectIds = new Set(projects.map((project) => project.id));
@@ -36,8 +37,9 @@ export default function CustomerDetail() {
   const quotes = (quotesQ.data ?? []).filter((item) => isRelated(item.customer_company, item.project_id));
   const pis = (pisQ.data ?? []).filter((item) => isRelated(item.customer_company, item.project_id));
   const pos = (posQ.data ?? []).filter((item) => isRelated(item.customer_company, item.project_id));
-  const loading = customersQ.isLoading || projectsQ.isLoading || quotesQ.isLoading || pisQ.isLoading || posQ.isLoading;
-  const hasError = customersQ.isError || projectsQ.isError || quotesQ.isError || pisQ.isError || posQ.isError;
+  const rmas = (rmasQ.data ?? []).filter((item) => item.customer_id === id);
+  const loading = customersQ.isLoading || projectsQ.isLoading || quotesQ.isLoading || pisQ.isLoading || posQ.isLoading || rmasQ.isLoading;
+  const hasError = customersQ.isError || projectsQ.isError || quotesQ.isError || pisQ.isError || posQ.isError || rmasQ.isError;
 
   if (!customer) return <div>
     <Link to="/customers" className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3" /> Customer Master</Link>
@@ -46,7 +48,7 @@ export default function CustomerDetail() {
 
   return <div className="grid gap-5">
     <Link to="/customers" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="customer-detail-back"><ArrowLeft className="size-3" /> Customer Master</Link>
-    <PageHeader eyebrow={`Customer record · ${customer.customer_number}`} title={customer.company} subtitle={customer.division_department || "Customer activity and related commercial records."} actions={<div className="flex items-center gap-2"><AttachmentsPanel compact entityType="customer" entityId={customer.id} title={customer.company} /><Link to="/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>Back to customers</Link></div>} />
+    <PageHeader eyebrow={`Customer record · ${customer.customer_number}`} title={customer.company} subtitle={customer.division_department || "Customer activity and related commercial records."} actions={<div className="flex items-center gap-2"><AttachmentsPanel compact entityType="customer" entityId={customer.id} title={customer.company} /><Link to={`/print/customer/${customer.id}`} target="_blank" className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="customer-print-report"><Printer className="size-4" /> Print report</Link><Link to="/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>Back to customers</Link></div>} />
     <Panel className="grid gap-3 p-5 text-sm sm:grid-cols-2 xl:grid-cols-4" testId="customer-detail-contact">
       <div><div className="text-xs text-muted-foreground">Customer ID</div><div className="mt-1 font-mono">{customer.customer_number}</div></div>
       <div><div className="text-xs text-muted-foreground">Customer segment</div><div className="mt-1">{customer.segment || "—"}</div></div>
@@ -84,6 +86,13 @@ export default function CustomerDetail() {
         <Link to={`/projects/${po.project_id}`} className="font-mono text-xs text-sky-500 hover:underline">{po.number}</Link><span className="min-w-40 flex-1 truncate">{po.oem_name}{po.project_name ? ` · ${po.project_name}` : ""}</span><span className="text-xs">{statusLabel(po.status)}</span><span className="font-mono text-xs tabular">{usd(po.amount)}</span><span className="text-xs text-muted-foreground">{fmtDate(po.po_date)}</span>
       </RecordRow>)}
       {!loading && pos.length === 0 && <EmptyState text="No OEM purchase orders are linked to this customer." />}
+    </Section>
+
+    <Section title="RMA records" count={rmas.length} testId="customer-rmas">
+      {rmas.map((rma) => <RecordRow key={rma.id} testId={`customer-rma-${rma.id}`}>
+        <Link to="/rmas" className="font-mono text-xs text-sky-500 hover:underline">{rma.rma_no}</Link><span className="min-w-40 flex-1 truncate">{rma.oem_brand} · {rma.items.map((item) => `${item.part_number} (${item.qty})`).join(", ")}</span><span className="text-xs">{statusLabel(rma.oem_rma_status)}</span><span className="text-xs text-muted-foreground">ETA {fmtDate(rma.expected_delivery_date)}</span>
+      </RecordRow>)}
+      {!loading && rmas.length === 0 && <EmptyState text="No RMA records are linked to this customer." />}
     </Section>
   </div>;
 }

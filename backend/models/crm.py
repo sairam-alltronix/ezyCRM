@@ -123,7 +123,7 @@ PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"]
 PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "received", "cancelled"]
 DELIVERY_STATUSES = ["pending", "dispatched", "in_transit", "delivered"]
 
-EntityType = Literal["general", "lead", "project", "quote", "pi", "po", "delivery"]
+EntityType = Literal["general", "lead", "project", "quote", "pi", "po", "delivery", "rma"]
 
 
 # ---------- leads ----------
@@ -355,6 +355,33 @@ class Delivery(DeliveryInput):
     sent_cc: list[str] = []
     created_at: datetime = Field(default_factory=_now)
     history: list[HistoryEvent] = []
+
+
+# ---------- customer material returns sent to OEM for repair ----------
+class RMAItem(BaseModel):
+    part_number: str = Field(min_length=1, max_length=120)
+    qty: float = Field(gt=0)
+
+
+class RMAInput(BaseModel):
+    rma_no: str = Field(min_length=1, max_length=120)
+    customer_id: str = Field(min_length=1)
+    oem_brand: str = Field(min_length=1, max_length=160)
+    material_sent: bool = False
+    oem_rma_status: Literal["awaiting_dispatch", "sent_to_oem", "received_by_oem", "under_repair", "repaired", "dispatched", "received_from_oem", "rejected", "closed"] = "awaiting_dispatch"
+    expected_delivery_date: Optional[str] = Field(default=None, pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
+    lr_copy_number: str = Field(default="", max_length=120)
+    items: list[RMAItem] = Field(min_length=1)
+    notes: str = Field(default="", max_length=2000)
+
+
+class RMA(RMAInput):
+    id: str = Field(default_factory=_id)
+    customer_company: str = ""
+    status: str = "awaiting_dispatch"
+    created_at: datetime = Field(default_factory=_now)
+    updated_at: datetime = Field(default_factory=_now)
+    history: list[HistoryEvent] = Field(default_factory=list)
 
 
 # ---------- reminders ----------
