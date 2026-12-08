@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 
 interface RecaptchaApi {
+  ready: (callback: () => void) => void;
   render: (container: HTMLElement, options: {
     sitekey: string;
     theme: "light" | "dark";
@@ -17,23 +18,65 @@ declare global {
 
 let apiPromise: Promise<RecaptchaApi> | undefined;
 
-function loadRecaptcha(): Promise<RecaptchaApi> {
-  if (window.grecaptcha) return Promise.resolve(window.grecaptcha);
-  if (apiPromise) return apiPromise;
-  apiPromise = new Promise<RecaptchaApi>((resolve, reject) => {
+function waitUntilReady(api: RecaptchaApi): Promise<RecaptchaApi> {
+  return new Promise((resolve, reject) => {
+    const timeout = window.setTimeout(() => reject(new Error("reCAPTCHA initialization timed out")), 15000);
+    api.ready(() => {
+      window.clearTimeout(timeout);
+      resolve(api);
+    });
+  });
+}
+
+function loadScript(): Promise<RecaptchaApi> {
+  if (window.grecaptcha) return waitUntilReady(window.grecaptcha);
+  return new Promise<RecaptchaApi>((resolve, reject) => {
     const script = document.createElement("script");
     script.src = "https://www.google.com/recaptcha/api.js?render=explicit";
     script.async = true;
     script.defer = true;
     script.dataset.recaptchaApi = "true";
-    script.onload = () => window.grecaptcha ? resolve(window.grecaptcha) : reject(new Error("reCAPTCHA did not load"));
-    script.onerror = () => reject(new Error("reCAPTCHA could not be loaded"));
+    const timeout = window.setTimeout(() => {
+      script.remove();
+      reject(new Error("reCAPTCHA script loading timed out"));
+    }, 15000);
+    script.onload = () => {
+      window.clearTimeout(timeout);
+      if (!window.grecaptcha) {
+        script.remove();
+        reject(new Error("reCAPTCHA did not load"));
+        return;
+      }
+      void waitUntilReady(window.grecaptcha).then(resolve, reject);
+    };
+    script.onerror = () => {
+      window.clearTimeout(timeout);
+      script.remove();
+      reject(new Error("reCAPTCHA could not be loaded"));
+    };
     document.head.appendChild(script);
-  }).catch((error: unknown) => {
+  });
+}
+
+function loadRecaptcha(): Promise<RecaptchaApi> {
+  if (window.grecaptcha) return waitUntilReady(window.grecaptcha);
+  if (apiPromise) return apiPromise;
+  apiPromise = (async () => {
+    let lastError: unknown;
+    for (let attempt = 0; attempt < 3; attempt += 1) {
+      try {
+        return await loadScript();
+      } catch (error) {
+        lastError = error;
+        if (attempt < 2) await new Promise((resolve) => window.setTimeout(resolve, 700 * (attempt + 1)));
+      }
+    }
+    throw lastError;
+  })().catch((error: unknown) => {
     apiPromise = undefined;
     throw error;
   });
-  return apiPromise!;
+  return apiPromise;
 }
 
 export function Recaptcha({ siteKey, value, onChange, resetVersion }: {
