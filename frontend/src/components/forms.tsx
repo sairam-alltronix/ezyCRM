@@ -213,7 +213,7 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
   const blank = (): PIInput => ({
     document_type: "pi", project_id: fromQuote?.project_id ?? projectId ?? "", quote_id: fromQuote?.id ?? null, number: "", pi_date: today(),
     customer_po_number: "", customer_po_date: null, oa_number: "", oa_date: null, amount: fromQuote ? Math.round(fromQuote.totals.total) : 0,
-    amount_received: 0, payment_terms: "", payment_due_date: null, expected_delivery_date: null, mode_of_despatch: "", notes: "",
+    oa_amount: 0, amount_received: 0, payment_terms: "", payment_due_date: null, expected_delivery_date: null, mode_of_despatch: "", notes: "",
   });
   const [f, setF] = useState<PIInput>(blank);
   const documentType = f.document_type ?? "pi";
@@ -229,7 +229,7 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
     ...current,
     document_type: document_type === "oa" && hasAdvanceTerms(current.payment_terms) ? "pi" : document_type,
     ...((document_type === "oa" && !hasAdvanceTerms(current.payment_terms))
-      ? { number: "", pi_date: "", amount_received: 0 }
+      ? { number: "", pi_date: "", amount_received: 0, oa_amount: current.oa_amount || current.amount, amount: current.oa_amount || current.amount }
       : { pi_date: current.pi_date || today() }),
   }));
   const changePaymentTerms = (payment_terms: string) => {
@@ -240,7 +240,7 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
       ...current,
       payment_terms,
       document_type: nextType,
-      ...(nextType === "oa" ? { number: "", pi_date: "", amount_received: 0 } : { pi_date: current.pi_date || today() }),
+      ...(nextType === "oa" ? { number: "", pi_date: "", amount_received: 0, oa_amount: current.oa_amount || current.amount, amount: current.oa_amount || current.amount } : { pi_date: current.pi_date || today() }),
     }));
   };
   const m = useCrmMutation((b: PIInput) => (pi ? apiPut(`/proforma-invoices/${pi.id}`, b) : apiPost("/proforma-invoices", b)), {
@@ -253,9 +253,9 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
       <Input data-testid={testId} type="date" required={required} value={(f[k] as string | null) ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value || (required ? "" : null) })} />
     </Field>
   );
-  const text = (k: keyof PIInput, label: string, testId: string, opts: { required?: boolean; mono?: boolean; placeholder?: string } = {}) => (
+  const text = (k: keyof PIInput, label: string, testId: string, opts: { required?: boolean; mono?: boolean; placeholder?: string; className?: string } = {}) => (
     <Field label={label}>
-      <Input data-testid={testId} required={opts.required} placeholder={opts.placeholder} className={opts.mono ? "font-mono" : undefined} value={f[k] as string} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+      <Input data-testid={testId} required={opts.required} placeholder={opts.placeholder} className={cn(opts.mono && "font-mono", opts.className)} value={f[k] as string} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
     </Field>
   );
   return (
@@ -263,7 +263,7 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
       trigger={trigger} title={pi ? `Edit ${pi.number || `OA ${pi.oa_number}`}` : "Record customer PI or Sales Order / OA"} wide
       description="Advance payment terms require a PI. Credit-only terms are recorded as a Sales Order / Order Acknowledgement (OA)."
       open={open} setOpen={setOpen} testId="pi-form" pending={m.isPending} submitLabel={pi ? "Save" : "Record PI / OA"}
-      onOpen={() => setF(pi ? { ...pi, document_type: pi.document_type ?? "pi" } : blank())} onSubmit={() => (f.project_id && !!f.payment_terms.trim() && (documentType === "pi" ? !!f.number.trim() && !!f.pi_date : !!f.oa_number.trim() && !!f.oa_date) ? m.mutate(f) : void 0)}
+      onOpen={() => setF(pi ? { ...pi, document_type: pi.document_type ?? "pi", oa_amount: pi.oa_amount ?? (pi.document_type === "oa" ? pi.amount : 0) } : blank())} onSubmit={() => (f.project_id && !!f.payment_terms.trim() && (documentType === "pi" ? !!f.number.trim() && !!f.pi_date && (!(f.oa_amount > 0) || (!!f.oa_number.trim() && !!f.oa_date)) : !!f.oa_number.trim() && !!f.oa_date && f.oa_amount > 0) ? m.mutate({ ...f, amount: documentType === "oa" ? f.oa_amount : f.amount }) : void 0)}
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Project *"><ProjectSelect testId="pi-project-select" value={f.project_id} onChange={(v) => setF({ ...f, project_id: v, quote_id: null })} /></Field>
@@ -290,7 +290,7 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
       {documentType === "pi" && <div className="rounded-lg border border-border p-4">
         <div className="mb-3 text-[11px] font-medium uppercase tracking-[0.15em] text-inr">Proforma invoice</div>
         <div className="grid gap-3 sm:grid-cols-4">
-          {text("number", "PI number *", "pi-number-input", { required: true, mono: true, placeholder: "PI-2627/0246" })}
+          {text("number", "PI number *", "pi-number-input", { required: true, mono: true, placeholder: "Enter PI No.", className: "placeholder:text-muted-foreground/50" })}
           {date("pi_date", "PI date *", "pi-date-input", true)}
           <Field label="PI amount incl. GST (₹)"><Input data-testid="pi-amount-input" type="number" min={0} step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: Number(e.target.value || 0) })} /></Field>
           <Field label="Advance received (₹)"><Input data-testid="pi-received-input" type="number" min={0} step="0.01" value={f.amount_received} onChange={(e) => {
@@ -303,16 +303,17 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
         </div>
       </div>}
       <div className="rounded-lg border border-border p-4">
-        <div className="mb-3 text-[11px] font-medium uppercase tracking-[0.15em] text-sky-300">{documentType === "oa" ? "Sales Order / Order Acknowledgement" : "Customer PO & optional acknowledgement"}</div>
+        <div className="mb-3 text-[11px] font-medium uppercase tracking-[0.15em] text-sky-300">Customer PO &amp; OA/SO</div>
         <div className="grid gap-3 sm:grid-cols-4">
-          {text("customer_po_number", "Customer PO no.", "pi-customer-po-input", { required: documentType === "oa", mono: true, placeholder: "INXPO2627\\101295" })}
+          {text("customer_po_number", "Customer PO no.", "pi-customer-po-input", { required: documentType === "oa", mono: true, placeholder: "Enter Customer PO No", className: "placeholder:text-muted-foreground/50" })}
           {date("customer_po_date", "Customer PO date", "pi-customer-po-date-input", documentType === "oa")}
-          {text("oa_number", documentType === "oa" ? "Sales Order / OA number *" : "Sales Order / OA number", "pi-oa-number-input", { required: documentType === "oa", mono: true, placeholder: "OA-2627-01390" })}
+          {text("oa_number", documentType === "oa" ? "Sales Order / OA number *" : "Sales Order / OA number", "pi-oa-number-input", { required: documentType === "oa", mono: true, placeholder: "Enter OA/SO No", className: "placeholder:text-muted-foreground/50" })}
           {date("oa_date", "Sales Order / OA date", "pi-oa-date-input", documentType === "oa")}
-          {documentType === "oa" && <Field label="Sales order value incl. GST (₹)"><Input data-testid="pi-amount-input" type="number" min={0} step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: Number(e.target.value || 0), amount_received: 0 })} /></Field>}
+          <Field label={`OA/SO value incl. GST (INR)${documentType === "oa" ? " *" : ""}`}><Input data-testid="pi-oa-amount-input" type="number" min={0} step="0.01" required={documentType === "oa"} value={f.oa_amount ?? 0} onChange={(e) => { const oa_amount = Number(e.target.value || 0); setF({ ...f, oa_amount, ...(documentType === "oa" ? { amount: oa_amount, amount_received: 0 } : {}) }); }} /></Field>
           {documentType === "oa" && <>{date("expected_delivery_date", "Expected delivery", "pi-delivery-input")}{text("mode_of_despatch", "Mode of despatch", "pi-despatch-input", { placeholder: "AT YOUR STORES" })}</>}
         </div>
       </div>
+      {documentType === "pi" && <p className="-mt-2 text-xs text-muted-foreground">If an OA/SO is also issued, enter its value here. The dashboard uses this customer order value for order booking and won quote value and gross margin.</p>}
       <Field label="Notes"><Textarea data-testid="pi-notes-input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
     </FormDialog>
   );

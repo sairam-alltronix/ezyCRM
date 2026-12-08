@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Plus, RefreshCw, Save, Trash2, UserRoundCog } from "lucide-react";
+import { Copy, Plus, RefreshCw, Save, Trash2, UserRoundCog, WandSparkles } from "lucide-react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +28,13 @@ function roleLabel(role: UserRole) {
   return ROLE_OPTIONS.find((option) => option.value === role)?.label ?? role;
 }
 
+function makeTemporaryPassword() {
+  const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
+  const random = new Uint32Array(20);
+  crypto.getRandomValues(random);
+  return Array.from(random, (value) => alphabet[value % alphabet.length]).join("");
+}
+
 function UserRow({ user, currentUserId, isDirector, managers, managerOptions, creatorName }: { user: UserPublic; currentUserId: string; isDirector: boolean; managers: UserPublic[]; managerOptions: UserPublic[]; creatorName?: string }) {
   const queryClient = useQueryClient();
   const [name, setName] = useState(user.name);
@@ -36,6 +43,7 @@ function UserRow({ user, currentUserId, isDirector, managers, managerOptions, cr
   const [managerId, setManagerId] = useState(user.manager_id ?? "");
   const [resetOpen, setResetOpen] = useState(false);
   const [password, setPassword] = useState("");
+  const [issuedPassword, setIssuedPassword] = useState("");
   const refresh = () => queryClient.invalidateQueries({ queryKey: ["users"] });
 
   const update = useMutation({
@@ -45,7 +53,7 @@ function UserRow({ user, currentUserId, isDirector, managers, managerOptions, cr
   });
   const reset = useMutation({
     mutationFn: () => apiPost(`/auth/users/${user.id}/password`, { password }),
-    onSuccess: () => { toast.success("Password reset; their other sessions were signed out"); setPassword(""); setResetOpen(false); },
+    onSuccess: () => { toast.success("Temporary password set; user must change it at next sign-in"); setIssuedPassword(password); setPassword(""); setResetOpen(false); void refresh(); },
     onError: (error) => toast.error(message(error)),
   });
   const invite = useMutation({
@@ -79,14 +87,16 @@ function UserRow({ user, currentUserId, isDirector, managers, managerOptions, cr
           onClick={() => update.mutate({ id: user.id, body: { is_active: !user.is_active } })}>
           {user.is_active ? "Active" : "Disabled"}
         </Button>}
-        {!user.must_set_password && <Button size="sm" variant="ghost" onClick={() => setResetOpen(!resetOpen)} aria-label={`Reset password for ${user.email}`}><RefreshCw className="size-3.5" /></Button>}
+        {!user.must_set_password && user.must_change_password && <span className="rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-600">Password change required</span>}
+        <Button size="sm" variant="ghost" disabled={user.id === currentUserId} onClick={() => { setResetOpen(!resetOpen); setPassword(""); setIssuedPassword(""); }} aria-label={`${user.must_set_password ? "Set temporary" : "Reset"} password for ${user.email}`} title={user.must_set_password ? "Set a temporary password without email" : "Reset password"}><RefreshCw className="size-3.5" /></Button>
         <Button size="sm" variant="ghost" className="text-destructive" disabled={remove.isPending || user.id === currentUserId}
           onClick={() => { if (window.confirm(`Delete ${user.email}?`)) remove.mutate(); }} aria-label={`Delete ${user.email}`}><Trash2 className="size-3.5" /></Button>
       </div>
       <p className="text-xs text-muted-foreground lg:col-span-5">Added by: <span className="text-foreground">{user.created_by_name || creatorName || "Unknown (created before creator tracking)"}</span>{user.role === "coordinator" && <> · Assigned to: <span className="text-foreground">{managers.find((manager) => manager.id === (role === "coordinator" ? managerId : user.manager_id))?.name ?? "Manager not assigned"}</span></>}</p>
-      {resetOpen && !user.must_set_password && <form className="flex flex-wrap items-end gap-2 lg:col-span-5" onSubmit={(event) => { event.preventDefault(); reset.mutate(); }}>
-        <Field label={`New password for ${user.email}`}><Input type="password" required minLength={12} maxLength={72} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /></Field>
-        <Button type="submit" size="sm" disabled={reset.isPending}>Set password</Button>
+      {issuedPassword && <div className="flex flex-wrap items-end gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 lg:col-span-5"><Field label={`Temporary login for ${user.email}`}><Input readOnly value={issuedPassword} className="font-mono"/></Field><Button type="button" size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(`Login email: ${user.email}\nTemporary password: ${issuedPassword}`).then(() => toast.success("Temporary login copied"), () => toast.error("Could not copy login details")); }}><Copy className="size-3.5"/>Copy login</Button><Button type="button" size="sm" variant="ghost" onClick={() => setIssuedPassword("")}>Dismiss</Button><p className="w-full text-xs text-muted-foreground">Share this securely. The user will be required to set a new password at first sign-in.</p></div>}
+      {resetOpen && <form className="flex flex-wrap items-end gap-2 lg:col-span-5" onSubmit={(event) => { event.preventDefault(); reset.mutate(); }}>
+        <Field label={`${user.must_set_password ? "Temporary password" : "New password"} for ${user.email}`}><div className="flex gap-2"><Input type="text" required minLength={12} maxLength={72} autoComplete="new-password" value={password} onChange={(event) => setPassword(event.target.value)} /><Button type="button" variant="outline" size="icon" aria-label="Generate temporary password" title="Generate temporary password" onClick={() => setPassword(makeTemporaryPassword())}><WandSparkles className="size-4"/></Button></div></Field>
+        <Button type="submit" size="sm" disabled={reset.isPending}>{user.must_set_password ? "Enable with temporary password" : "Set temporary password"}</Button>
       </form>}
     </div>
   );
@@ -98,6 +108,7 @@ export default function Users() {
   const newRole: UserRole = isDirector ? "manager" : "coordinator";
   const queryClient = useQueryClient();
   const [form, setForm] = useState<UserCreate>({ name: "", email: "", role: newRole, manager_id: "" });
+  const [createdCredentials, setCreatedCredentials] = useState<{ email: string; password: string } | null>(null);
   const users = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users") });
   const audit = useQuery({ queryKey: ["audit-logs"], queryFn: () => apiGet<AuditLogEntry[]>("/audit-logs?limit=200") });
   const signupRequests = useQuery({ queryKey: ["signup-requests"], queryFn: () => apiGet<SignupRequest[]>("/auth/signup-requests"), enabled: isDirector });
@@ -108,9 +119,12 @@ export default function Users() {
   const creatorByUserId = new Map((audit.data ?? []).filter((entry) => entry.entity_type === "users" && entry.action === "created").map((entry) => [entry.entity_id, entry.actor_name]));
   const create = useMutation({
     mutationFn: (body: UserCreate) => apiPost<UserPublic>("/auth/users", body),
-    onSuccess: () => {
-      toast.success("User created; password setup email sent");
-      setForm({ name: "", email: "", role: newRole, manager_id: "" });
+    onSuccess: (createdUser, submitted) => {
+      if (createdUser.must_change_password && submitted.temporary_password) {
+        setCreatedCredentials({ email: createdUser.email, password: submitted.temporary_password });
+        toast.success("Account created with a temporary password");
+      } else toast.success("User created; password setup email sent");
+      setForm({ name: "", email: "", role: newRole, manager_id: "", temporary_password: "" });
       void queryClient.invalidateQueries({ queryKey: ["users"] });
     },
     onError: (error) => toast.error(message(error)),
@@ -134,7 +148,7 @@ export default function Users() {
 
   function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    create.mutate(form);
+    create.mutate({ ...form, temporary_password: form.temporary_password?.trim() || undefined });
   }
 
   return (
@@ -142,7 +156,7 @@ export default function Users() {
       <PageHeader eyebrow="Access control" title="Team access" subtitle={isDirector ? "Create Sales / Product Manager accounts and review all employees." : "Invite coordinators who can work in your workspace without access to settings."} />
       <Panel className="mb-6 p-5">
         <h2 className="mb-4 flex items-center gap-2 font-semibold"><Plus className="size-4" />Add a user</h2>
-        <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-5" onSubmit={submit}>
+        <form className="grid gap-3 md:grid-cols-2 xl:grid-cols-6" onSubmit={submit}>
           <Field label="Name"><Input required maxLength={100} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
           <Field label="Email"><Input required type="email" autoComplete="off" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></Field>
           <Field label="Role">{isDirector ? <Select value={form.role} onValueChange={(value) => setForm({ ...form, role: value as UserRole, manager_id: value === "coordinator" ? (form.manager_id || managerOptions[0]?.id || "") : "" })}>
@@ -153,11 +167,16 @@ export default function Users() {
             <SelectTrigger className="w-full" aria-label="Assign coordinator to manager"><SelectValue>{(value: string | null) => managers.find((manager) => manager.id === value)?.name ?? "Select manager"}</SelectValue></SelectTrigger>
             <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent>
           </Select></Field>}
+          <Field label="Temporary password (optional)"><div className="flex gap-2"><Input type="text" autoComplete="new-password" minLength={12} maxLength={72} value={form.temporary_password ?? ""} onChange={(event) => setForm({ ...form, temporary_password: event.target.value })} placeholder="Leave blank to email setup link"/><Button type="button" variant="outline" size="icon" aria-label="Generate temporary password" title="Generate temporary password" onClick={() => setForm({ ...form, temporary_password: makeTemporaryPassword() })}><WandSparkles className="size-4"/></Button></div></Field>
           <Button type="submit" disabled={create.isPending || (form.role === "coordinator" && isDirector && !form.manager_id)} className="self-end"><UserRoundCog className="size-4" />Create account</Button>
         </form>
         {isDirector && form.role === "coordinator" && managerOptions.length === 0 && <p className="mt-2 text-xs text-muted-foreground">Create an active Sales / Product Manager before adding a coordinator.</p>}
-        <p className="mt-3 text-xs text-muted-foreground">The user receives a one-time password setup email. Coordinators work only with their assigned manager’s workspace and cannot access Settings.</p>
+        <p className="mt-3 text-xs text-muted-foreground">Leave the temporary password blank to email a one-time setup link. If email is unavailable, enter or generate a password; share it securely. They must replace it on first sign-in. Coordinators work only with their assigned manager’s workspace and cannot access Settings.</p>
       </Panel>
+      {createdCredentials && <Panel className="mb-6 border-amber-500/40 bg-amber-500/5 p-5" testId="temporary-credentials-panel">
+        <div className="flex flex-wrap items-start justify-between gap-3"><div><h2 className="font-semibold">Share temporary login</h2><p className="mt-1 text-xs text-muted-foreground">This password is shown only now. Share it securely; the user must set a new password at first sign-in.</p></div><div className="flex gap-2"><Button size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(`Login email: ${createdCredentials.email}\nTemporary password: ${createdCredentials.password}`).then(() => toast.success("Temporary login copied"), () => toast.error("Could not copy login details")); }}><Copy className="size-3.5"/>Copy login</Button><Button size="sm" variant="ghost" onClick={() => setCreatedCredentials(null)}>Dismiss</Button></div></div>
+        <div className="mt-4 grid gap-3 sm:grid-cols-2"><Field label="Login email"><Input readOnly value={createdCredentials.email}/></Field><Field label="Temporary password"><Input readOnly value={createdCredentials.password} className="font-mono"/></Field></div>
+      </Panel>}
       {isDirector && <Panel className="mb-6 p-5" testId="signup-requests-panel">
         <div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="font-semibold">Sign-up requests</h2><p className="mt-1 text-xs text-muted-foreground">Review requests before creating accounts. Approval sends a one-time password setup link.</p></div><span className="rounded-full bg-secondary px-2 py-1 text-xs">{signupRequests.data?.length ?? 0} pending</span></div>
         {signupRequests.data?.length ? <div className="divide-y divide-border">{signupRequests.data.map((request) => {

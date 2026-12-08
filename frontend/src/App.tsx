@@ -23,6 +23,7 @@ import Users from "@/pages/Users";
 import UserGuide from "@/pages/UserGuide";
 import ProductMaster from "@/pages/ProductMaster";
 import BrandReport from "@/pages/BrandReport";
+import LostReport from "@/pages/LostReport";
 import Customers from "@/pages/Customers";
 import CustomerDetail from "@/pages/CustomerDetail";
 import PrintCustomerReport from "@/pages/PrintCustomerReport";
@@ -57,6 +58,7 @@ export default function App() {
           <Route path="/quotes/new" element={<NewQuote />} />
           <Route path="/product-master" element={<ProductMaster />} />
           <Route path="/reports/brands" element={<BrandReport />} />
+          <Route path="/reports/lost" element={<LostReport />} />
           <Route path="/quotes/:id" element={<QuoteDetail />} />
           <Route path="/proforma-invoices" element={<ProformaInvoices />} />
           <Route path="/purchase-orders" element={<PurchaseOrders />} />

@@ -24,6 +24,7 @@ const NAV = [
   { name: "Quotes", path: "/quotes", icon: FileSpreadsheet, id: "quotes", tag: "INR" },
   { name: "Product Master", path: "/product-master", icon: Boxes, id: "product-master" },
   { name: "Brand / OEM report", path: "/reports/brands", icon: FileBarChart, id: "brand-report" },
+  { name: "Lost report", path: "/reports/lost", icon: FileBarChart, id: "lost-report" },
   { name: "Customer PI", path: "/proforma-invoices", icon: Receipt, id: "pi", tag: "INR" },
   { name: "OEM PO", path: "/purchase-orders", icon: ShoppingBag, id: "po", tag: "USD" },
   { name: "RMA", path: "/rmas", icon: Wrench, id: "rmas" },
@@ -37,7 +38,7 @@ const NAV_SECTIONS = [
   { name: "Workspace", ids: ["overview"] },
   { name: "Sales", ids: ["leads", "customers", "quotes"] },
   { name: "Execution", ids: ["projects", "pi", "po", "rmas", "deliveries"] },
-  { name: "Catalog & reports", ids: ["product-master", "brand-report"] },
+  { name: "Catalog & reports", ids: ["product-master", "brand-report", "lost-report"] },
   { name: "Tools & help", ids: ["reminders", "user-guide"] },
   { name: "Administration", ids: ["settings", "users"] },
 ];

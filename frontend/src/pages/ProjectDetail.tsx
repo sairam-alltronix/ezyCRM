@@ -183,9 +183,9 @@ export default function ProjectDetail() {
                   <Row key={x.id} testId={`project-pi-${x.id}`}>
                     <span className="font-mono text-xs">{(x.document_type ?? "pi") === "oa" ? `SO / OA ${x.oa_number}` : `PI ${x.number}`}</span>
                     <span className="flex-1 text-xs text-muted-foreground">
-                      {(x.document_type ?? "pi") === "oa" ? `Credit · ${fmtDate(x.oa_date)} · order value ${inr(x.amount)}` : `${fmtDate(x.pi_date)} · advance received ${inr(x.amount_received)}`}{x.customer_po_number && ` · Cust PO ${x.customer_po_number}`}
+                      {(x.document_type ?? "pi") === "oa" ? `Credit · ${fmtDate(x.oa_date)} · order value ${inr(x.oa_amount || x.amount)}` : `${fmtDate(x.pi_date)} · advance received ${inr(x.amount_received)}${x.oa_amount ? ` · OA/SO ${inr(x.oa_amount)}` : ""}`}{x.customer_po_number && ` · Cust PO ${x.customer_po_number}`}
                     </span>
-                    <span className="font-mono text-inr tabular">{inr(x.amount)}</span>
+                    <span className="font-mono text-inr tabular">{inr(x.oa_amount || x.amount)}</span>
                     <StatusMenu path={`/proforma-invoices/${x.id}`} status={x.status} options={PI_STATUSES} testId={`project-pi-status-${x.id}`} />
                     <AttachmentsPanel compact entityType="pi" entityId={x.id} title={x.number || `OA ${x.oa_number}`} />
                   </Row>

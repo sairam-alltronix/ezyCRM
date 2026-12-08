@@ -106,6 +106,7 @@ export default function Leads() {
                 <TableCell className="font-mono text-xs">{fmtDate(l.follow_up_date)}</TableCell>
                 <TableCell>
                   <StatusMenu path={`/leads/${l.id}`} status={l.status} options={LEAD_STATUSES} testId={`lead-status-${l.id}`} />
+                  {l.lost_reason && <div className="mt-1 max-w-36 truncate text-[10px] text-red-500" title={[l.lost_reason, l.lost_remarks].filter(Boolean).join(" · ")} data-testid={`lead-lost-reason-${l.id}`}>{l.lost_reason}{l.lost_remarks ? ` · ${l.lost_remarks}` : ""}</div>}
                 </TableCell>
                 <TableCell className="w-[190px]">
                   <div className="flex w-full flex-col items-end gap-1.5">

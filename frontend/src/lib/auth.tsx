@@ -1,10 +1,47 @@
-import { createContext, useContext, type ReactNode } from "react";
+import { createContext, useContext, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useLocation } from "react-router-dom";
-import { apiGet } from "@/lib/api";
+import { apiGet, apiPost, ApiError } from "@/lib/api";
 import { endSession } from "@/lib/session";
 import type { AuthSession, UserPublic } from "@/lib/types";
 import AuthScreen from "@/pages/AuthScreen";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+
+function FirstLoginPasswordChange({ user }: { user: UserPublic }) {
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
+  const [confirmPassword, setConfirmPassword] = useState("");
+  const [error, setError] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (newPassword !== confirmPassword) { setError("New passwords do not match."); return; }
+    setBusy(true); setError("");
+    try {
+      await apiPost("/auth/password", { current_password: currentPassword, new_password: newPassword });
+      window.location.replace("/login?password-updated=1");
+    } catch (cause) {
+      const detail = cause instanceof ApiError && cause.body && typeof cause.body === "object" && "detail" in cause.body
+        ? String((cause.body as { detail: unknown }).detail) : "Could not update the password. Please try again.";
+      setError(detail); setBusy(false);
+    }
+  }
+  return <main className="login-background grid min-h-dvh place-items-center p-5">
+    <section className="w-full max-w-md rounded-2xl border border-border/80 bg-card/95 p-7 shadow-2xl sm:p-8">
+      <h1 className="font-heading text-xl font-bold">Set your password</h1>
+      <p className="mt-2 text-sm text-muted-foreground">This account was created with a temporary password. Choose a new password before continuing.</p>
+      <p className="mt-3 text-xs text-muted-foreground">Signing in as {user.email}</p>
+      <form className="mt-6 grid gap-4" onSubmit={(event) => void submit(event)}>
+        <label className="grid gap-1.5 text-sm">Temporary password<Input type="password" required autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
+        <label className="grid gap-1.5 text-sm">New password<Input type="password" required minLength={12} maxLength={72} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /><span className="text-xs text-muted-foreground">Use at least 12 characters.</span></label>
+        <label className="grid gap-1.5 text-sm">Confirm new password<Input type="password" required minLength={12} maxLength={72} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label>
+        {error && <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
+        <Button type="submit" disabled={busy}>{busy ? "Updating…" : "Update password"}</Button>
+      </form>
+    </section>
+  </main>;
+}
 
 interface AuthContextValue {
   user: UserPublic;
@@ -62,6 +99,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         }}
       />
     );
+  }
+
+  if (sessionQuery.data.user.must_change_password) {
+    return <FirstLoginPasswordChange user={sessionQuery.data.user} />;
   }
 
   return (

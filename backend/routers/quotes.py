@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from lib.auth import current_user
 from lib.crud import add_note, audit_created, audit_updated, current_record_owner_id, delete_or_404, get_or_404, list_docs, next_number, next_quote_number, project_or_400, resolve_customer_id, set_status, stamp_owner, scoped_query, record_audit
 from lib.dates import today_iso
+from lib.order_values import customer_order_amounts_by_quote
 from lib.db import db
 from lib.email import send_email
 from lib.quotation_pdf import build_quote_pdf
@@ -122,6 +123,8 @@ async def margin_report(
         date_query["$lt"] = datetime.combine(end_date + timedelta(days=1), datetime.min.time(), tzinfo=timezone.utc)
     quote_query: dict = {"created_at": date_query} if date_query else {}
     quotes = db.quotes.find(scoped_query(quote_query, owner_id), {"_id": 0}).sort("created_at", 1)
+    pi_records = await list_docs("proforma_invoices", owner_id=owner_id)
+    order_amounts_by_quote = customer_order_amounts_by_quote(pi_records)
     user_names = {row["id"]: row.get("name", "") for row in await db.users.find({}, {"_id": 0, "id": 1, "name": 1}).to_list(10000)}
     async for d in quotes:
         if d["status"] == "lost":
@@ -139,9 +142,11 @@ async def margin_report(
         q = Quote(**d)
         f = landed_factor(q.freight_percent, q.duty_percent, q.clearing_percent)
         cost = sum(unit_cost_inr(i, q.usd_rate, f, q.eur_rate) * i.qty for i in q.items)
-        value = q.totals.subtotal
-        margin = value - cost
         won = q.status == "won"
+        customer_order_value = order_amounts_by_quote.get(q.id, 0)
+        order_subtotal = (customer_order_value * q.totals.subtotal / q.totals.total) if customer_order_value > 0 and q.totals.total > 0 else q.totals.subtotal
+        value = order_subtotal if won else q.totals.subtotal
+        margin = value - cost
         mkey = q.created_at.strftime("%Y-%m")
         customer_key = q.customer_id or q.customer_company.casefold().strip()
         customer_label = customer_names.get(q.customer_id or "", q.customer_company)
@@ -156,7 +161,8 @@ async def margin_report(
         ):
             add(bucket, key, label, q.id, value, margin, won)
         for item in q.items:
-            line_value = item.unit_price * item.qty
+            quoted_line_value = item.unit_price * item.qty
+            line_value = quoted_line_value * (order_subtotal / q.totals.subtotal) if won and customer_order_value > 0 and q.totals.subtotal > 0 else quoted_line_value
             line_cost = unit_cost_inr(item, q.usd_rate, f, q.eur_rate) * item.qty
             line_margin = line_value - line_cost
             brand = item.brand.strip() or "Unspecified brand"
@@ -201,8 +207,7 @@ async def margin_report(
                 ("products", product_key, product_label),
             ):
                 add_actual(bucket, key, label, invoice["id"], line_revenue, line_cost, sign)
-    pi_cursor = db.proforma_invoices.find(scoped_query({}, owner_id), {"_id": 0})
-    async for pi in pi_cursor:
+    for pi in pi_records:
         if pi.get("status") == "cancelled":
             continue
         customer_key = pi.get("customer_id") or pi.get("customer_company", "").casefold().strip()
@@ -565,9 +570,10 @@ async def update_quote_status(id: str, body: StatusUpdate):
     if body.status == "lost":
         if body.reason not in LOST_REASONS:
             raise HTTPException(status_code=422, detail="Pick a reason for losing this quote")
-        note = f"Lost: {body.reason}" + (f" · {body.note}" if body.note else "")
-        return Quote(**await set_status("quotes", id, "lost", note, QUOTE_STATUSES, {"lost_reason": body.reason}))
-    return Quote(**await set_status("quotes", id, body.status, body.note, QUOTE_STATUSES, {"lost_reason": ""}))
+        remarks = (body.remarks or body.note).strip()
+        note = f"Lost: {body.reason}" + (f" · {remarks}" if remarks else "")
+        return Quote(**await set_status("quotes", id, "lost", note, QUOTE_STATUSES, {"lost_reason": body.reason, "lost_remarks": remarks}))
+    return Quote(**await set_status("quotes", id, body.status, body.note, QUOTE_STATUSES, {"lost_reason": "", "lost_remarks": ""}))
 
 
 @router.get("/quotes-meta/lost-reasons", response_model=list[str])

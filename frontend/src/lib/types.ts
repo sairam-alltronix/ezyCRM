@@ -115,6 +115,7 @@ export interface UserPublic {
   created_by_name?: string | null;
   is_active: boolean;
   must_set_password?: boolean;
+  must_change_password?: boolean;
   created_at: string;
   last_login_at: string | null;
 }
@@ -146,6 +147,7 @@ export interface UserCreate {
   email: string;
   role: UserRole;
   manager_id?: string;
+  temporary_password?: string;
 }
 
 export interface SignupRequest {
@@ -181,6 +183,7 @@ export interface StatusUpdate {
   status: string;
   note: string;
   reason?: string;
+  remarks?: string;
 }
 
 export interface NoteInput {
@@ -207,10 +210,13 @@ export interface LeadInput {
 
 export interface Lead extends LeadInput {
   id: string;
+  owner_id?: string | null;
   converted_customer_id?: string | null;
   created_by_id?: string | null;
   created_by_name?: string | null;
   status: string;
+  lost_reason?: string;
+  lost_remarks?: string;
   project_id: string | null;
   created_at: string;
   history: HistoryEvent[];
@@ -239,6 +245,8 @@ export interface Project extends ProjectInput {
   status: string;
   lead_id: string | null;
   owner_id?: string | null;
+  lost_reason?: string;
+  lost_remarks?: string;
   created_at: string;
   history: HistoryEvent[];
 }
@@ -318,6 +326,7 @@ export interface Quote extends QuoteInput {
   project_name: string;
   status: string;
   lost_reason: string;
+  lost_remarks?: string;
   totals: Totals;
   revisions: QuoteRevision[];
   created_at: string;
@@ -338,6 +347,7 @@ export interface PIInput {
   oa_number: string;
   oa_date: string | null;
   amount: number;
+  oa_amount: number;
   amount_received: number;
   payment_terms: string;
   payment_due_date: string | null;

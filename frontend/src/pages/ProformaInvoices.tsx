@@ -88,7 +88,7 @@ export default function ProformaInvoices() {
                   <div className="font-mono text-xs" data-testid={`pi-oa-${x.id}`}>{(x.document_type ?? "pi") === "oa" ? "—" : x.oa_number || "—"}</div>
                   <div className="font-mono text-[11px] text-muted-foreground">{(x.document_type ?? "pi") === "oa" || !x.oa_date ? "" : fmtDate(x.oa_date)}</div>
                 </TableCell>
-                <TableCell className="text-right font-mono text-inr tabular">{inr(x.amount)}</TableCell>
+                <TableCell className="text-right font-mono text-inr tabular">{inr(x.oa_amount || x.amount)}</TableCell>
                 <TableCell className="text-right font-mono text-xs tabular">
                   {(x.document_type ?? "pi") === "oa" ? <span className="text-muted-foreground">Not a PI</span> : <><div>{inr(x.amount_received)}</div><div className="text-muted-foreground" data-testid={`pi-balance-${x.id}`}>{inr(Math.max(x.amount - x.amount_received, 0))}</div></>}
                 </TableCell>

@@ -77,6 +77,7 @@ class UserCreate(BaseModel):
     email: EmailStr
     role: UserRole = "staff"
     manager_id: str | None = None
+    temporary_password: str | None = Field(default=None, min_length=12, max_length=72)
 
     @field_validator("name")
     @classmethod
@@ -134,6 +135,7 @@ class UserPublic(BaseModel):
     created_by_name: str | None = None
     is_active: bool
     must_set_password: bool = False
+    must_change_password: bool = False
     created_at: datetime
     last_login_at: datetime | None = None
 

@@ -19,90 +19,79 @@ const TONE: Record<Tone, string> = {
 export function StatusBadge({ status, className, testId }: { status: string; className?: string; testId?: string }) {
   const tone = STATUS[status]?.tone ?? "neutral";
   return (
-    <span
-      data-testid={testId}
-      className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap", TONE[tone], className)}
-    >
-      <span className="size-1.5 rounded-full bg-current" />
-      {statusLabel(status)}
+    <span data-testid={testId} className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap", TONE[tone], className)}>
+      <span className="size-1.5 rounded-full bg-current" />{statusLabel(status)}
     </span>
   );
 }
 
-/** Clickable status badge → popover with the allowed statuses + optional note. PATCHes `${path}/status`. */
+/** Status popover; marking a lead or quote lost requires a common reason and captures optional remarks. */
 export function StatusMenu({ path, status, options, testId }: { path: string; status: string; options: string[]; testId: string }) {
   const [open, setOpen] = useState(false);
   const [note, setNote] = useState("");
+  const [remarks, setRemarks] = useState("");
+  const [reason, setReason] = useState("");
   const [askReason, setAskReason] = useState(false);
-  // Quotes need a reason when marked lost
-  const needsReason = path.startsWith("/quotes/");
-  const m = useCrmMutation((v: StatusUpdate) => apiPatch(`${path}/status`, v), {
+  const [reasonStatus, setReasonStatus] = useState<"lost" | "cancelled">("lost");
+  const needsReason = path.startsWith("/quotes/") || path.startsWith("/leads/") || path.startsWith("/projects/");
+  const m = useCrmMutation((value: StatusUpdate) => apiPatch(`${path}/status`, value), {
     success: "Status updated",
     onSuccess: () => {
       setOpen(false);
       setNote("");
+      setRemarks("");
+      setReason("");
       setAskReason(false);
     },
   });
-  const pick = (o: string) => {
-    if (o === status) return;
-    if (needsReason && o === "lost") return setAskReason(true);
-    m.mutate({ status: o, note });
+  const pick = (value: string) => {
+    if (value === status) return;
+    if ((needsReason && value === "lost") || (path.startsWith("/projects/") && value === "cancelled")) {
+      setReason("");
+      setRemarks("");
+      setReasonStatus(value as "lost" | "cancelled");
+      setAskReason(true);
+      return;
+    }
+    m.mutate({ status: value, note });
   };
+
   return (
-    <Popover open={open} onOpenChange={(o) => { setOpen(o); if (!o) setAskReason(false); }}>
-      <PopoverTrigger
-        data-testid={testId}
-        className="inline-flex items-center gap-1 rounded-md outline-none transition-opacity duration-150 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-sky-400"
-        onClick={(e) => e.stopPropagation()}
-      >
-        <StatusBadge status={status} />
-        <ChevronDown className="size-3 text-muted-foreground" />
+    <Popover open={open} onOpenChange={(value) => { setOpen(value); if (!value) setAskReason(false); }}>
+      <PopoverTrigger data-testid={testId} className="inline-flex items-center gap-1 rounded-md outline-none transition-opacity duration-150 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-sky-400" onClick={(event) => event.stopPropagation()}>
+        <StatusBadge status={status} /><ChevronDown className="size-3 text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-64 p-2" onClick={(e) => e.stopPropagation()}>
+      <PopoverContent align="start" className="w-72 p-2" onClick={(event) => event.stopPropagation()}>
         {askReason ? (
-          <>
-            <div className="px-2 pb-1.5 pt-1 text-[11px] uppercase tracking-[0.15em] text-red-300">Why was it lost?</div>
-            <div className="flex flex-col" data-testid={`${testId}-reasons`}>
-              {LOST_REASONS.map((r) => (
-                <button key={r} type="button" disabled={m.isPending} data-testid={`${testId}-reason-${r.toLowerCase().replace(/[^a-z]+/g, "-")}`}
-                  onClick={() => m.mutate({ status: "lost", note, reason: r })}
-                  className="rounded px-2 py-1.5 text-left text-sm transition-colors duration-100 hover:bg-red-500/10 hover:text-red-200">
-                  {r}
-                </button>
-              ))}
-              <button type="button" onClick={() => setAskReason(false)} className="mt-1 px-2 py-1 text-left text-xs text-muted-foreground hover:text-foreground" data-testid={`${testId}-reason-back`}>
-                ← Back
+          <div className="grid gap-2 p-1" data-testid={`${testId}-reasons`}>
+            <div className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-[0.15em] text-red-500">{reasonStatus === "cancelled" ? "Why was it cancelled?" : "Why was it lost?"}</div>
+            <label className="grid gap-1 text-xs text-muted-foreground">Common reason
+              <select data-testid={`${testId}-reason-select`} required value={reason} disabled={m.isPending} onChange={(event) => setReason(event.target.value)} className="h-9 w-full rounded-md border border-input bg-background px-2 text-sm text-foreground">
+                <option value="">Select a reason</option>
+                {LOST_REASONS.map((item) => <option key={item} value={item}>{item}</option>)}
+              </select>
+            </label>
+            <label className="grid gap-1 text-xs text-muted-foreground">Additional remarks (optional)
+              <Textarea data-testid={`${testId}-remarks`} placeholder="Add useful context, such as a competitor or technical gap" value={remarks} onChange={(event) => setRemarks(event.target.value)} className="min-h-16 text-xs" />
+            </label>
+            <div className="flex justify-end gap-2 pt-1">
+              <button type="button" onClick={() => setAskReason(false)} className="rounded px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground" data-testid={`${testId}-reason-back`}>Back</button>
+              <button type="button" disabled={!reason || m.isPending} data-testid={`${testId}-reason-save`} onClick={() => m.mutate({ status: reasonStatus, note: "", reason, remarks })} className="rounded-md bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground disabled:opacity-50">
+                {m.isPending ? "Saving…" : reasonStatus === "cancelled" ? "Save cancellation reason" : "Save lost reason"}
               </button>
             </div>
-          </>
+          </div>
         ) : (
           <>
             <div className="px-2 pb-1.5 pt-1 text-[11px] uppercase tracking-[0.15em] text-muted-foreground">Update status</div>
             <div className="flex flex-col">
-              {options.map((o) => (
-                <button
-                  key={o}
-                  type="button"
-                  data-testid={`${testId}-option-${o}`}
-                  disabled={m.isPending}
-                  onClick={() => pick(o)}
-                  className="flex items-center justify-between rounded px-2 py-1.5 text-left text-sm transition-colors duration-100 hover:bg-accent"
-                >
-                  <StatusBadge status={o} />
-                  {o === status && <Check className="size-3.5 text-sky-400" />}
-                </button>
-              ))}
+              {options.map((value) => <button key={value} type="button" data-testid={`${testId}-option-${value}`} disabled={m.isPending} onClick={() => pick(value)} className="flex items-center justify-between rounded px-2 py-1.5 text-left text-sm transition-colors duration-100 hover:bg-accent">
+                <StatusBadge status={value} />{value === status && <Check className="size-3.5 text-sky-400" />}
+              </button>)}
             </div>
+            <Textarea data-testid={`${testId}-note`} placeholder="Note for the timeline (optional)" value={note} onChange={(event) => setNote(event.target.value)} className="mt-2 min-h-14 text-xs" />
           </>
         )}
-        <Textarea
-          data-testid={`${testId}-note`}
-          placeholder={askReason ? "Extra detail, e.g. competitor name and price (optional)" : "Note for the timeline (optional)"}
-          value={note}
-          onChange={(e) => setNote(e.target.value)}
-          className="mt-2 min-h-14 text-xs"
-        />
       </PopoverContent>
     </Popover>
   );

@@ -5,7 +5,7 @@ from pymongo.errors import DuplicateKeyError
 
 from lib.crud import audit_created, audit_updated, backfill_creator_names, delete_or_404, get_or_404, list_docs, next_number, resolve_customer_id, set_status, stamp_creator, stamp_owner, scoped_query, record_audit
 from lib.db import db
-from models.crm import LEAD_STATUSES, HistoryEvent, Lead, LeadInput, Project, ProjectConversionInput, StatusUpdate
+from models.crm import LEAD_STATUSES, LOST_REASONS, HistoryEvent, Lead, LeadInput, Project, ProjectConversionInput, StatusUpdate
 from models.customers import Company, Customer
 
 router = APIRouter(tags=["leads"])
@@ -41,7 +41,13 @@ async def update_lead(id: str, body: LeadInput):
 
 @router.patch("/leads/{id}/status", response_model=Lead)
 async def update_lead_status(id: str, body: StatusUpdate):
-    return Lead(**await set_status("leads", id, body.status, body.note, LEAD_STATUSES))
+    if body.status == "lost":
+        if body.reason not in LOST_REASONS:
+            raise HTTPException(status_code=422, detail="Pick a reason for losing this lead")
+        remarks = (body.remarks or body.note).strip()
+        note = f"Lost: {body.reason}" + (f" · {remarks}" if remarks else "")
+        return Lead(**await set_status("leads", id, "lost", note, LEAD_STATUSES, {"lost_reason": body.reason, "lost_remarks": remarks}))
+    return Lead(**await set_status("leads", id, body.status, body.note, LEAD_STATUSES, {"lost_reason": "", "lost_remarks": ""}))
 
 
 @router.post("/leads/{id}/convert-to-customer", response_model=Customer)

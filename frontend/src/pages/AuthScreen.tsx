@@ -49,7 +49,7 @@ export default function AuthScreen({ setupRequired, onAuthenticated }: {
   const [recaptchaReset, setRecaptchaReset] = useState(0);
   const [mode, setMode] = useState<"signin" | "signup" | "activate">(() => activationToken || activationRoute ? "activate" : "signin");
   const [confirmPassword, setConfirmPassword] = useState("");
-  const [notice, setNotice] = useState(() => searchParams.has("activated") ? "Password set. Sign in with your new password." : "");
+  const [notice, setNotice] = useState(() => searchParams.has("activated") ? "Password set. Sign in with your new password." : searchParams.has("password-updated") ? "Password updated. Sign in with your new password." : "");
 
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();

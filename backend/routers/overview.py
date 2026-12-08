@@ -10,6 +10,7 @@ from lib.crud import list_docs, record_audit, scoped_query
 from lib.dates import today_iso
 from lib.db import db
 from lib.pipeline import summarize_projects
+from lib.order_values import customer_order_amount, customer_order_amounts_by_quote, selected_customer_orders
 from models.crm import ActivityItem, CompanySettings, Dashboard, DashboardCoachAction, DashboardCoaching, DashboardFollowUp, DashboardQuoteSummary, LostReasonStat, Quote, SettingsOut, landed_factor, unit_cost_inr
 from routers.reminders import to_out
 
@@ -66,6 +67,8 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
     projects = await list_docs("projects", owner_id=owner_id)
     quotes = await list_docs("quotes", owner_id=owner_id)
     pis = await list_docs("proforma_invoices", owner_id=owner_id)
+    customer_orders = selected_customer_orders(pis)
+    order_amounts_by_quote = customer_order_amounts_by_quote(pis)
     pos = await list_docs("purchase_orders", owner_id=owner_id)
     dels = await list_docs("deliveries", owner_id=owner_id)
     won_quote_margin = 0.0
@@ -75,12 +78,14 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         quote = Quote(**quote_doc)
         factor = landed_factor(quote.freight_percent, quote.duty_percent, quote.clearing_percent)
         quote_cost = sum(unit_cost_inr(item, quote.usd_rate, factor, quote.eur_rate) * item.qty for item in quote.items)
-        won_quote_margin += quote.totals.subtotal - quote_cost
+        order_value = order_amounts_by_quote.get(quote.id, 0)
+        quoted_total = quote.totals.total
+        realized_order_subtotal = (order_value * quote.totals.subtotal / quoted_total) if order_value > 0 and quoted_total > 0 else quote.totals.subtotal
+        won_quote_margin += realized_order_subtotal - quote_cost
     target_month = today[:7]
     monthly_order_booking = sum(
-        float(order.get("amount", 0)) for order in pis
-        if order.get("status") != "cancelled"
-        and (order.get("customer_po_date") or (order.get("oa_date") if order.get("document_type") == "oa" else order.get("pi_date")) or "")[:7] == target_month
+        customer_order_amount(order) for order in customer_orders
+        if (order.get("customer_po_date") or (order.get("oa_date") if order.get("document_type") == "oa" or order.get("oa_amount") else order.get("pi_date")) or "")[:7] == target_month
     )
     if user.get("role") in {"admin", "manager"}:
         settings = await load_settings()
@@ -356,9 +361,9 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         leads_by_status=by_status,
         projects_active=len(active_projects),
         quotes_open_value_inr=sum(q["totals"]["total"] for q in quotes if q["status"] in ("draft", "sent", "negotiation")),
-        quotes_won_value_inr=sum(q["totals"]["total"] for q in quotes if q["status"] == "won"),
+        quotes_won_value_inr=sum(order_amounts_by_quote.get(q["id"]) or q["totals"]["total"] for q in quotes if q["status"] == "won"),
         won_quote_margin_inr=round(won_quote_margin, 2),
-        order_booking_value_inr=sum(p["amount"] for p in pis if p["status"] != "cancelled"),
+        order_booking_value_inr=sum(customer_order_amount(p) for p in customer_orders),
         monthly_order_booking_inr=round(monthly_order_booking, 2),
         pi_outstanding_inr=sum(max(p["amount"] - p.get("amount_received", 0), 0) for p in pis if p.get("document_type", "pi") == "pi" and p["status"] not in ("paid", "cancelled")),
         po_open_value_usd=sum(o["amount"] for o in pos if o["status"] not in ("received", "cancelled")),

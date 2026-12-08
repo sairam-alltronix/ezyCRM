@@ -6,7 +6,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.pipeline import summarize_projects
 from models.crm import (
-    PROJECT_STATUSES, Delivery, HistoryEvent, NoteInput, ProjectProgressUpdate, ProformaInvoice, Project, ProjectInput, ProjectSummary,
+    PROJECT_STATUSES, LOST_REASONS, Delivery, HistoryEvent, NoteInput, ProjectProgressUpdate, ProformaInvoice, Project, ProjectInput, ProjectSummary,
     PurchaseOrder, Quote, ReminderOut, StatusUpdate,
 )
 from routers.reminders import to_out
@@ -81,7 +81,13 @@ async def update_project(id: str, body: ProjectInput):
 
 @router.patch("/projects/{id}/status", response_model=Project)
 async def update_project_status(id: str, body: StatusUpdate):
-    return Project(**await set_status("projects", id, body.status, body.note, PROJECT_STATUSES))
+    if body.status == "cancelled":
+        if body.reason not in LOST_REASONS:
+            raise HTTPException(status_code=422, detail="Pick a reason for cancelling this project")
+        remarks = (body.remarks or body.note).strip()
+        note = f"Project cancelled: {body.reason}" + (f" · {remarks}" if remarks else "")
+        return Project(**await set_status("projects", id, body.status, note, PROJECT_STATUSES, {"lost_reason": body.reason, "lost_remarks": remarks}))
+    return Project(**await set_status("projects", id, body.status, body.note, PROJECT_STATUSES, {"lost_reason": "", "lost_remarks": ""}))
 
 
 @router.patch("/projects/{id}/progress", response_model=Project)

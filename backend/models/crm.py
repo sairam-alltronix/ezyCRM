@@ -77,7 +77,8 @@ class NoteInput(BaseModel):
 class StatusUpdate(BaseModel):
     status: str
     note: str = ""
-    reason: str = ""  # required when a quote is marked lost
+    reason: str = ""  # required when a lead or quote is marked lost
+    remarks: str = ""
 
 
 def landed_factor(freight: float = 0, duty: float = 0, clearing: float = 0) -> float:
@@ -119,7 +120,19 @@ def compute_totals(items: list[LineItem]) -> Totals:
 LEAD_STATUSES = ["new", "contacted", "qualified", "quoted", "lost", "converted"]
 PROJECT_STATUSES = ["in_discussion", "active", "on_hold", "completed", "cancelled"]
 QUOTE_STATUSES = ["draft", "sent", "negotiation", "won", "lost"]
-LOST_REASONS = ["Price too high", "Lost to competitor", "Delivery time", "Budget / project cancelled", "No response", "Technical mismatch", "Other"]
+LOST_REASONS = [
+    "Price too high",
+    "MOQ / quantity issues",
+    "Technical specification mismatch",
+    "Delivery lead time too long",
+    "Lost to competitor",
+    "Budget / project cancelled",
+    "Payment terms not acceptable",
+    "Customer unresponsive",
+    "Project postponed",
+    "Duplicate / invalid opportunity",
+    "Other",
+]
 PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"]
 PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "received", "cancelled"]
 DELIVERY_STATUSES = ["pending", "dispatched", "in_transit", "delivered"]
@@ -144,10 +157,13 @@ class LeadInput(BaseModel):
 
 class Lead(LeadInput):
     id: str = Field(default_factory=_id)
+    owner_id: Optional[str] = None
     converted_customer_id: Optional[str] = None
     created_by_id: Optional[str] = None
     created_by_name: Optional[str] = None
     status: str = "new"
+    lost_reason: str = ""
+    lost_remarks: str = ""
     project_id: Optional[str] = None
     created_at: datetime = Field(default_factory=_now)
     history: list[HistoryEvent] = []
@@ -181,6 +197,8 @@ class Project(ProjectInput):
     status: str = "active"
     lead_id: Optional[str] = None
     owner_id: Optional[str] = None
+    lost_reason: str = ""
+    lost_remarks: str = ""
     created_at: datetime = Field(default_factory=_now)
     history: list[HistoryEvent] = []
 
@@ -264,6 +282,7 @@ class Quote(QuoteInput):
     project_name: str = ""
     status: str = "draft"
     lost_reason: str = ""
+    lost_remarks: str = ""
     totals: Totals
     revisions: list[QuoteRevision] = []
     created_at: datetime = Field(default_factory=_now)
@@ -284,6 +303,7 @@ class PIInput(BaseModel):
     oa_number: str = ""
     oa_date: Optional[str] = None
     amount: float = Field(default=0, ge=0)  # grand total incl. GST, INR
+    oa_amount: float = Field(default=0, ge=0)  # customer Sales Order / OA value incl. GST, INR
     amount_received: float = Field(default=0, ge=0)
     payment_terms: str = ""
     payment_due_date: Optional[str] = None
@@ -299,6 +319,8 @@ class PIInput(BaseModel):
         if self.document_type == "pi":
             if not self.number.strip() or not self.pi_date.strip():
                 raise ValueError("PI number and PI date are required when advance payment applies")
+            if self.oa_amount > 0 and (not self.oa_number.strip() or not self.oa_date):
+                raise ValueError("OA/SO number and date are required when an OA/SO value is entered")
         else:
             if advance_terms and not advance_explicitly_excluded:
                 raise ValueError("Advance-payment terms must be recorded with a PI")
@@ -306,6 +328,10 @@ class PIInput(BaseModel):
                 raise ValueError("Sales Order / OA number and date are required for credit terms")
             if self.amount_received > 0:
                 raise ValueError("An advance received must be recorded with a PI")
+            if self.oa_amount <= 0:
+                self.oa_amount = self.amount
+            if self.oa_amount > 0:
+                self.amount = self.oa_amount
         return self
 
 

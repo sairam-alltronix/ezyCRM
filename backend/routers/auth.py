@@ -326,7 +326,7 @@ async def change_password(body: PasswordChange, request: Request, response: Resp
     current = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 1})
     if not current or not verify_password(body.current_password, current.get("password_hash")):
         raise HTTPException(status_code=400, detail="Current password is incorrect")
-    await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": hash_password(body.new_password)}})
+    await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": hash_password(body.new_password), "must_change_password": False}})
     await record_audit("password_changed", "users", user["id"], user["name"], details={"password": "changed"}, actor=user)
     await db.sessions.delete_many({"user_id": user["id"]})
     _clear_session_cookie(response)
@@ -457,12 +457,24 @@ async def create_user(body: UserCreate, creator: dict = Depends(current_user)):
         manager_id = creator["id"]
     else:
         raise HTTPException(status_code=403, detail="Directors create Sales/Product Managers; managers create coordinators")
-    user = _new_user(name=body.name, email=body.email, password=secrets.token_urlsafe(32), role=body.role, manager_id=manager_id)
-    user.update({"is_active": False, "must_set_password": True})
+    initial_password = body.temporary_password
+    user = _new_user(name=body.name, email=body.email, password=initial_password or secrets.token_urlsafe(32), role=body.role, manager_id=manager_id)
+    user.update({"is_active": bool(initial_password), "must_set_password": not bool(initial_password), "must_change_password": bool(initial_password)})
     user["created_by_id"] = creator["id"]
     user["created_by_name"] = creator["name"]
     owner_id = manager_id or (creator["id"] if creator["role"] == "manager" else None)
-    await _create_invited_user(user, creator, owner_id)
+    if initial_password:
+        try:
+            await db.users.insert_one(user)
+        except DuplicateKeyError as exc:
+            raise HTTPException(status_code=409, detail="A user with this email already exists") from exc
+        await record_audit(
+            "created", "users", user["id"], user["name"],
+            after={key: user.get(key) for key in ("name", "email", "role", "manager_id", "is_active")},
+            owner_id=owner_id, actor=creator,
+        )
+    else:
+        await _create_invited_user(user, creator, owner_id)
     return UserPublic(**as_public_user(user))
 
 
@@ -547,10 +559,19 @@ async def reset_user_password(user_id: str, body: PasswordReset, actor: dict = D
         raise HTTPException(status_code=404, detail="User not found")
     if actor["role"] != "admin" and not (actor["role"] == "manager" and target.get("role") == "coordinator" and target.get("manager_id") == actor["id"]):
         raise HTTPException(status_code=403, detail="You cannot reset this user's password")
-    result = await db.users.update_one({"id": user_id}, {"$set": {"password_hash": hash_password(body.password)}})
+    result = await db.users.update_one(
+        {"id": user_id},
+        {"$set": {
+            "password_hash": hash_password(body.password),
+            "is_active": True,
+            "must_set_password": False,
+            "must_change_password": True,
+        }},
+    )
     if result.matched_count == 0:
         raise HTTPException(status_code=404, detail="User not found")
     await db.sessions.delete_many({"user_id": user_id})
+    await db.activation_tokens.delete_many({"user_id": user_id})
     await record_audit("password_reset", "users", user_id, target.get("name", user_id), details={"password": "reset"}, owner_id=target.get("manager_id"), actor=actor)
     return OkResult(ok=True)
 

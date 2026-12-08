@@ -201,9 +201,9 @@ export default function Dashboard() {
         <Kpi testId="kpi-reminders" to="/reminders" label="Needs attention" value={d ? String(d.reminders_overdue + d.reminders_today) : "—"} hint={d ? `${d.reminders_overdue} overdue · ${d.reminders_today} today` : "Reminders"} icon={AlertTriangle} tone="text-red-300" />
       </Panel>
       {user.role !== "coordinator" && <Panel className="mb-4 grid grid-cols-1 divide-y divide-border overflow-hidden sm:mb-6 sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4" testId="dashboard-financial-kpis">
-        <Kpi testId="kpi-order-booking" to="/proforma-invoices" label="Order booking" value={d ? inrCompact(d.order_booking_value_inr) : "—"} hint="Customer PIs and Sales Orders · cancelled orders excluded" icon={FileSpreadsheet} tone="text-inr" />
-        <Kpi testId="kpi-won-quote-value" to="/quotes" label="Won quote value" value={d ? inrCompact(d.quotes_won_value_inr) : "—"} hint="Won quotations · incl. GST" icon={Receipt} tone="text-sky-300" />
-        <Kpi testId="kpi-won-quote-margin" to="/quotes" label="Won quote gross margin" value={d ? inrCompact(d.won_quote_margin_inr) : "—"} hint="Estimate from saved quote costs · excl. GST" icon={TrendingUp} tone="text-emerald-400" />
+        <Kpi testId="kpi-order-booking" to="/proforma-invoices" label="Order booking" value={d ? inrCompact(d.order_booking_value_inr) : "—"} hint="Customer PO value from PI / OA-SO · cancelled orders excluded" icon={FileSpreadsheet} tone="text-inr" />
+        <Kpi testId="kpi-won-quote-value" to="/quotes" label="Won quote value" value={d ? inrCompact(d.quotes_won_value_inr) : "—"} hint="Linked customer PO / OA-SO value when recorded · incl. GST" icon={Receipt} tone="text-sky-300" />
+        <Kpi testId="kpi-won-quote-margin" to="/quotes" label="Won quote gross margin" value={d ? inrCompact(d.won_quote_margin_inr) : "—"} hint="Linked order value less saved quote costs · excl. GST" icon={TrendingUp} tone="text-emerald-400" />
         <Kpi testId="kpi-sales-target" to="/settings" label="Monthly order target" value={d?.monthly_target_inr == null ? "Not set" : inrCompact(d.monthly_target_inr)} hint={d?.target_achievement_percent == null ? "Set manager targets in Settings" : `${inrCompact(d.monthly_order_booking_inr)} booked this month · ${d.target_achievement_percent.toFixed(1)}% achieved`} icon={Target} tone="text-violet-300" />
       </Panel>}
 

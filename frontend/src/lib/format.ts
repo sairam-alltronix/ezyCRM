@@ -159,7 +159,19 @@ export const statusLabel = (s: string) => STATUS[s]?.label ?? s;
 export const LEAD_STATUSES = ["new", "contacted", "qualified", "quoted", "lost", "converted"];
 export const PROJECT_STATUSES = ["in_discussion", "active", "on_hold", "completed", "cancelled"];
 // Mirrors backend LOST_REASONS
-export const LOST_REASONS = ["Price too high", "Lost to competitor", "Delivery time", "Budget / project cancelled", "No response", "Technical mismatch", "Other"];
+export const LOST_REASONS = [
+  "Price too high",
+  "MOQ / quantity issues",
+  "Technical specification mismatch",
+  "Delivery lead time too long",
+  "Lost to competitor",
+  "Budget / project cancelled",
+  "Payment terms not acceptable",
+  "Customer unresponsive",
+  "Project postponed",
+  "Duplicate / invalid opportunity",
+  "Other",
+];
 export const QUOTE_STATUSES = ["draft", "sent", "negotiation", "won", "lost"];
 export const PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"];
 export const PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "received", "cancelled"];

@@ -92,7 +92,7 @@ export default function Quotes() {
                 <TableCell className="font-mono text-xs">{fmtDate(x.follow_up_date)}</TableCell>
                 <TableCell>
                   <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`quote-status-${x.id}`} />
-                  {x.lost_reason && <div className="mt-1 text-[11px] text-red-300" data-testid={`quote-lost-reason-${x.id}`}>{x.lost_reason}</div>}
+                  {x.lost_reason && <div className="mt-1 max-w-40 truncate text-[11px] text-red-500" title={[x.lost_reason, x.lost_remarks].filter(Boolean).join(" · ")} data-testid={`quote-lost-reason-${x.id}`}>{x.lost_reason}{x.lost_remarks ? ` · ${x.lost_remarks}` : ""}</div>}
                 </TableCell>
               </TableRow>
             ))}

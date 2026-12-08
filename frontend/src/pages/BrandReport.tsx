@@ -21,6 +21,7 @@ type BrandProjectRow = {
   opportunity: string;
   project_type: string;
   project_status: string;
+  report_date: string;
   products: string;
   quoted_value: number;
   quote_numbers: string;
@@ -39,7 +40,10 @@ export default function BrandReport() {
   const [brandFilter, setBrandFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [managerFilter, setManagerFilter] = useState("all");
   const [search, setSearch] = useState("");
+  const [fromDate, setFromDate] = useState("");
+  const [toDate, setToDate] = useState("");
   const settingsQ = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const brandsQ = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands") });
   const productsQ = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
@@ -67,7 +71,7 @@ export default function BrandReport() {
       const row = byProjectBrand.get(key) ?? {
         brand, project_id: project.id, project_number: project.number, customer: project.customer_company,
         opportunity: project.name, project_type: project.business_type === "manufacturing" ? "Manufacturing" : "Trading",
-        project_status: statusLabel(project.status), products: "", quoted_value: 0, quote_numbers: "",
+        project_status: statusLabel(project.status), report_date: project.created_at.slice(0, 10), products: "", quoted_value: 0, quote_numbers: "",
         customer_order_value: 0, customer_pi_numbers: "", oem_po_value: 0, oem_po_numbers: "",
         manager: project.owner_id ? managers.get(project.owner_id) ?? "Unassigned" : "Unassigned",
       };
@@ -109,7 +113,7 @@ export default function BrandReport() {
       if (!project) continue;
       const brandRows = [...byProjectBrand.values()].filter((row) => row.project_id === project.id);
       for (const row of brandRows) {
-        row.customer_order_value += pi.amount;
+        row.customer_order_value += pi.oa_amount || pi.amount;
         row.customer_pi_numbers = [row.customer_pi_numbers, (pi.document_type ?? "pi") === "oa" ? `SO / OA ${pi.oa_number}` : `PI ${pi.number}`].filter(Boolean).join("; ");
       }
     }
@@ -131,7 +135,7 @@ export default function BrandReport() {
       byProjectBrand.set(key, {
         brand, project_id: project?.id ?? "", project_number: project?.number ?? "—", customer: po.customer_company,
         opportunity: project?.name ?? po.project_name, project_type: project?.business_type === "manufacturing" ? "Manufacturing" : "Trading",
-        project_status: project ? statusLabel(project.status) : "—", products: "OEM purchase order", quoted_value: 0,
+        project_status: project ? statusLabel(project.status) : "—", report_date: project?.created_at.slice(0, 10) || po.po_date || "", products: "OEM purchase order", quoted_value: 0,
         quote_numbers: "", customer_order_value: 0, customer_pi_numbers: "", oem_po_value: po.amount,
         oem_po_numbers: po.number, manager: project?.owner_id ? managers.get(project.owner_id) ?? "Unassigned" : "Unassigned",
       });
@@ -141,7 +145,7 @@ export default function BrandReport() {
       const hasBrandRow = [...byProjectBrand.values()].some((row) => matchesName(row.brand, brand.name));
       if (!hasBrandRow) byProjectBrand.set(`catalog::${brand.id}`, {
         brand: brand.name, project_id: "", project_number: "—", customer: "—", opportunity: "Catalog only",
-        project_type: "—", project_status: "—", products: "", quoted_value: 0, quote_numbers: "",
+        project_type: "—", project_status: "—", report_date: "", products: "", quoted_value: 0, quote_numbers: "",
         customer_order_value: 0, customer_pi_numbers: "", oem_po_value: 0, oem_po_numbers: "", manager: "—",
       });
     }
@@ -154,8 +158,10 @@ export default function BrandReport() {
     return allRows.filter((row) => (brandFilter === "all" || normalize(row.brand) === normalize(brandFilter))
       && (typeFilter === "all" || row.project_type.toLowerCase() === typeFilter)
       && (statusFilter === "all" || row.project_status.toLowerCase() === statusFilter)
+      && (!isDirector || managerFilter === "all" || row.manager === managers.get(managerFilter))
+      && (!fromDate && !toDate || Boolean(row.report_date) && (!fromDate || row.report_date >= fromDate) && (!toDate || row.report_date <= toDate))
       && (!term || `${row.brand} ${row.project_number} ${row.customer} ${row.opportunity} ${row.products} ${row.quote_numbers} ${row.customer_pi_numbers} ${row.oem_po_numbers}`.toLowerCase().includes(term)));
-  }, [allRows, brandFilter, typeFilter, statusFilter, search]);
+  }, [allRows, brandFilter, typeFilter, statusFilter, managerFilter, fromDate, toDate, search, isDirector, managers]);
 
   const summaries = useMemo(() => {
     const grouped = new Map<string, { brand: string; projects: Set<string>; customers: Set<string>; quoted: number; order: number; oemPo: number; products: Set<string> }>();
@@ -173,18 +179,17 @@ export default function BrandReport() {
     for (const summary of grouped.values()) {
       const summaryRows = rows.filter((row) => normalize(row.brand) === normalize(summary.brand));
       const projectIds = new Set(summaryRows.map((row) => row.project_id).filter(Boolean));
-      summary.order = pis.filter((pi) => projectIds.has(pi.project_id)).reduce((sum, pi) => sum + pi.amount, 0);
+      summary.order = pis.filter((pi) => projectIds.has(pi.project_id)).reduce((sum, pi) => sum + (pi.oa_amount || pi.amount), 0);
     }
     return [...grouped.values()].sort((a, b) => a.brand.localeCompare(b.brand));
   }, [rows, pis]);
 
   const exportReport = async () => {
     const summaryRows = summaries.map((summary) => [summary.brand, summary.projects.size, summary.customers.size, summary.products.size, summary.quoted, summary.order, summary.oemPo]);
-    const detailRows = rows.map((row) => [row.brand, row.project_number, row.customer, row.opportunity, row.project_type, row.project_status, row.products, row.quoted_value, row.quote_numbers, row.customer_order_value, row.customer_pi_numbers, row.oem_po_value, row.oem_po_numbers, ...(isDirector ? [row.manager] : [])]);
     try {
       await downloadExcel("EzyCRM_Brand_OEM_Report", [
         { name: "Brand summary", headers: ["Brand / OEM", "Projects", "Customers", "Products", "Quoted value (INR incl. GST)", "Customer order value (INR)", "OEM PO value (USD)"], rows: summaryRows },
-        { name: "Project details", headers: ["Brand / OEM", "Project ID", "Customer", "Opportunity", "Type", "Status", "Products used", "Quoted value (INR incl. GST)", "Quotes", "Customer order value (INR; project-level)", "PI / Sales Order numbers", "OEM PO value (USD)", "OEM PO numbers", ...(isDirector ? ["Sales / Product Manager"] : [])], rows: detailRows },
+        { name: "Project details", headers: ["Report date", "Brand / OEM", "Project ID", "Customer", "Opportunity", "Type", "Status", "Products used", "Quoted value (INR incl. GST)", "Quotes", "Customer order value (INR; project-level)", "PI / Sales Order numbers", "OEM PO value (USD)", "OEM PO numbers", ...(isDirector ? ["Sales / Product Manager"] : [])], rows: rows.map((row) => [row.report_date, row.brand, row.project_number, row.customer, row.opportunity, row.project_type, row.project_status, row.products, row.quoted_value, row.quote_numbers, row.customer_order_value, row.customer_pi_numbers, row.oem_po_value, row.oem_po_numbers, ...(isDirector ? [row.manager] : [])]) },
       ]);
     } catch (error) { toast.error(errMsg(error)); }
   };
@@ -213,16 +218,20 @@ export default function BrandReport() {
       </div>
     </div>
     <section aria-label="Report filters" className="no-print rounded-xl border border-border bg-card p-4 shadow-sm">
-      <div className="mb-3 flex items-center justify-between gap-3">
-        <div><h2 className="text-sm font-semibold">Report filters</h2><p className="mt-0.5 text-xs text-muted-foreground">Choose a brand and narrow the report by project or customer details.</p></div>
-        <Button variant="ghost" size="sm" onClick={() => { setBrandFilter("all"); setTypeFilter("all"); setStatusFilter("all"); setSearch(""); }}><RotateCcw className="size-3.5" /> Reset</Button>
+        <div className="mb-3 flex items-center justify-between gap-3">
+        <div><h2 className="text-sm font-semibold">Report filters</h2><p className="mt-0.5 text-xs text-muted-foreground">Filter by brand, project type and status, manager, date range, or search terms.</p></div>
+        <Button variant="ghost" size="sm" onClick={() => { setBrandFilter("all"); setTypeFilter("all"); setStatusFilter("all"); setManagerFilter("all"); setSearch(""); setFromDate(""); setToDate(""); }}><RotateCcw className="size-3.5" /> Reset</Button>
       </div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Brand / OEM<Select value={brandFilter} onValueChange={(value) => setBrandFilter(value ?? "all")}><SelectTrigger><SelectValue placeholder="All brands" /></SelectTrigger><SelectContent><SelectItem value="all">All brands</SelectItem>{reportBrands.map((brand) => <SelectItem key={brand} value={brand}>{brand}</SelectItem>)}</SelectContent></Select></label>
         <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Project type<Select value={typeFilter} onValueChange={(value) => setTypeFilter(value ?? "all")}><SelectTrigger><SelectValue placeholder="All types" /></SelectTrigger><SelectContent><SelectItem value="all">All types</SelectItem><SelectItem value="trading">Trading</SelectItem><SelectItem value="manufacturing">Manufacturing</SelectItem></SelectContent></Select></label>
         <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Project status<Select value={statusFilter} onValueChange={(value) => setStatusFilter(value ?? "all")}><SelectTrigger><SelectValue placeholder="All statuses" /></SelectTrigger><SelectContent><SelectItem value="all">All statuses</SelectItem>{["active", "in_discussion", "on_hold", "completed", "cancelled"].map((status) => <SelectItem key={status} value={status}>{statusLabel(status)}</SelectItem>)}</SelectContent></Select></label>
+        {isDirector && <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Sales / Product Manager<Select value={managerFilter} onValueChange={(value) => setManagerFilter(value ?? "all")}><SelectTrigger><SelectValue placeholder="All managers" /></SelectTrigger><SelectContent><SelectItem value="all">All managers</SelectItem>{(usersQ.data ?? []).filter((account) => account.role === "manager").map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent></Select></label>}
         <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Search projects, customers, products<Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Type to search..." /></label>
+        <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Project / PO date from<Input type="date" value={fromDate} onChange={(event) => setFromDate(event.target.value)} /></label>
+        <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Project / PO date to<Input type="date" value={toDate} onChange={(event) => setToDate(event.target.value)} /></label>
       </div>
+      <p className="mt-2 text-[11px] text-muted-foreground">Date range uses the project creation date; OEM POs without a linked project use the PO date. Catalog-only brands have no date and are hidden when a date range is applied.</p>
     </section>
     <section className="grid gap-4 print:hidden" aria-label="Brand report results">
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -241,10 +250,7 @@ export default function BrandReport() {
 
       <section className="grid gap-3">
         <div><h2 className="font-semibold">Project and product details</h2><p className="mt-1 text-xs text-muted-foreground">Quoted values are calculated from matching quote lines. Customer PI values are project-level totals.</p></div>
-        {loading ? <div className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">Loading project details…</div> : failed ? <EmptyState text="Could not load all records for the brand report." /> : rows.length === 0 ? <EmptyState text="No matching brand or project details." /> : <div className="grid gap-3 xl:grid-cols-2">{rows.map((row, index) => <article key={`${row.project_id}-${row.brand}-${index}`} className="rounded-xl border border-border bg-card p-4 shadow-sm">
-          <div className="flex flex-wrap items-start justify-between gap-2 border-b border-border pb-3"><div><div className="text-xs font-medium text-muted-foreground">{row.brand}</div><h3 className="mt-1 font-semibold">{row.project_id ? <Link to={`/projects/${row.project_id}`} className="font-mono text-primary hover:underline">{row.project_number}</Link> : row.project_number}<span className="mx-2 text-muted-foreground">·</span>{row.customer}</h3><div className="mt-1 text-xs text-muted-foreground">{row.opportunity}</div></div><div className="flex gap-2"><span className="rounded-full bg-secondary px-2 py-1 text-[11px]">{row.project_type}</span><span className="rounded-full bg-secondary px-2 py-1 text-[11px]">{row.project_status}</span></div></div>
-          <div className="grid gap-3 py-3 sm:grid-cols-2"><div className="sm:col-span-2"><div className="text-[11px] font-medium text-muted-foreground">Products used</div><div className="mt-1 text-sm">{row.products || "—"}</div></div><div><div className="text-[11px] font-medium text-muted-foreground">Quotes</div><div className="mt-1 text-sm">{row.quote_numbers || "—"}</div></div><div><div className="text-[11px] font-medium text-muted-foreground">Quoted value · INR incl. GST</div><div className="mt-1 font-mono text-sm font-semibold">{inr(row.quoted_value)}</div></div><div><div className="text-[11px] font-medium text-muted-foreground">Customer PI / order value · INR</div><div className="mt-1 text-sm">{row.customer_pi_numbers || "—"}</div><div className="font-mono text-sm font-semibold">{inr(row.customer_order_value)}</div></div><div><div className="text-[11px] font-medium text-muted-foreground">OEM PO · USD</div><div className="mt-1 text-sm">{row.oem_po_numbers || "—"}</div><div className="font-mono text-sm font-semibold">{usd(row.oem_po_value)}</div></div>{isDirector && <div className="sm:col-span-2 border-t border-border pt-2"><div className="text-[11px] font-medium text-muted-foreground">Sales / Product Manager</div><div className="mt-1 text-sm">{row.manager}</div></div>}</div>
-        </article>)}</div>}
+        {loading ? <div className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">Loading project details…</div> : failed ? <EmptyState text="Could not load all records for the brand report." /> : rows.length === 0 ? <EmptyState text="No matching brand or project details." /> : <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm"><table className="w-full min-w-[1250px] text-left text-xs" data-testid="brand-report-details-screen"><thead className="border-b border-border bg-muted/40 text-[10px] uppercase tracking-wider text-muted-foreground"><tr>{["Brand / OEM", "Project / opportunity", "Customer", "Type", "Status", "Products used", "Quotes", "Quoted (INR)", "Customer PI / OA", "Order value (INR)", "OEM PO", "OEM PO (USD)", ...(isDirector ? ["Manager"] : [])].map((heading) => <th key={heading} className="px-3 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{rows.map((row, index) => <tr key={`${row.project_id}-${row.brand}-${index}`} className="align-top"><td className="px-3 py-3 font-medium">{row.brand}</td><td className="px-3 py-3">{row.project_id ? <Link to={`/projects/${row.project_id}`} className="font-mono text-primary hover:underline">{row.project_number}</Link> : row.project_number}<div className="mt-1 text-muted-foreground">{row.opportunity}</div></td><td className="px-3 py-3">{row.customer}</td><td className="px-3 py-3">{row.project_type}</td><td className="px-3 py-3">{row.project_status}</td><td className="max-w-72 whitespace-normal px-3 py-3">{row.products || "—"}</td><td className="max-w-48 whitespace-normal px-3 py-3">{row.quote_numbers || "—"}</td><td className="whitespace-nowrap px-3 py-3 text-right font-mono">{inr(row.quoted_value)}</td><td className="max-w-48 whitespace-normal px-3 py-3">{row.customer_pi_numbers || "—"}</td><td className="whitespace-nowrap px-3 py-3 text-right font-mono">{inr(row.customer_order_value)}</td><td className="px-3 py-3">{row.oem_po_numbers || "—"}</td><td className="whitespace-nowrap px-3 py-3 text-right font-mono">{usd(row.oem_po_value)}</td>{isDirector && <td className="px-3 py-3">{row.manager}</td>}</tr>)}</tbody></table></div>}
       </section>
       <p className="text-xs text-muted-foreground">Customer PI values are full project totals and may be associated with more than one brand when the project contains products from multiple brands. OEM purchase values are displayed separately in USD.</p>
     </section>
