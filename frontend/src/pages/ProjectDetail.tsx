@@ -1,8 +1,8 @@
-import type { ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { UpdateBox } from "@/components/UpdateBox";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, Pencil, Plus, Printer } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, Pencil, Plus, Printer } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { apiGet, apiPatch } from "@/lib/api";
 import type { AuditLogEntry, ProjectDetail as Detail, ProjectProgressUpdate, UserPublic } from "@/lib/types";
@@ -47,6 +47,7 @@ export default function ProjectDetail() {
   const { id = "" } = useParams();
   const nav = useNavigate();
   const { user } = useAuth();
+  const [expandedBomRows, setExpandedBomRows] = useState<Record<number, boolean>>({});
   const q = useQuery({ queryKey: ["project", id], queryFn: () => apiGet<Detail>(`/projects/${id}`) });
   const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
   const managerName = ownerManagerName(q.data?.project.owner_id, team.data ?? []);
@@ -125,11 +126,28 @@ export default function ProjectDetail() {
                   {["Brand", "Model No", "Part No", "Product / description", "Lead time", "Qty", "BOM"].map((heading) => <th key={heading} className="px-3 py-1.5 font-medium">{heading}</th>)}
                 </tr></thead>
                 <tbody className="divide-y divide-border/60">
-                  {p.items.map((item, index) => <tr key={`${item.part_number}-${index}`} data-testid={`project-trading-item-${index}`}>
-                    <td className="px-3 py-1.5">{item.brand || "—"}</td><td className="px-3 py-1.5 font-mono">{item.model_no || "—"}</td><td className="px-3 py-1.5 font-mono">{item.part_number || "—"}</td>
-                    <td className="px-3 py-1.5">{item.product}</td><td className="px-3 py-1.5">{item.lead_time || "—"}</td><td className="whitespace-nowrap px-3 py-1.5 font-mono">{item.qty} {item.unit}</td>
-                    <td className="whitespace-nowrap px-3 py-1.5">{item.bom_components?.length ? `${item.bom_components.length} components` : "—"}</td>
-                  </tr>)}
+                  {p.items.map((item, index) => <Fragment key={`${item.part_number}-${index}`}>
+                    <tr key={`${item.part_number}-${index}`} data-testid={`project-trading-item-${index}`}>
+                      <td className="px-3 py-1.5">{item.brand || "—"}</td><td className="px-3 py-1.5 font-mono">{item.model_no || "—"}</td><td className="px-3 py-1.5 font-mono">{item.part_number || "—"}</td>
+                      <td className="px-3 py-1.5">{item.product}</td><td className="px-3 py-1.5">{item.lead_time || "—"}</td><td className="whitespace-nowrap px-3 py-1.5 font-mono">{item.qty} {item.unit}</td>
+                      <td className="whitespace-nowrap px-3 py-1.5">
+                        {item.bom_components?.length ? <button type="button" aria-expanded={!!expandedBomRows[index]} aria-controls={`project-bom-components-${index}`} data-testid={`project-bom-toggle-${index}`} onClick={() => setExpandedBomRows((current) => ({ ...current, [index]: !current[index] }))} className="inline-flex items-center gap-1 text-primary hover:underline">
+                          {expandedBomRows[index] ? <ChevronDown className="size-3.5" /> : <ChevronRight className="size-3.5" />}View BOM · {item.bom_components.length}
+                        </button> : "—"}
+                      </td>
+                    </tr>
+                    {item.bom_components?.length > 0 && expandedBomRows[index] && <tr key={`bom-${item.part_number}-${index}`} id={`project-bom-components-${index}`} data-testid={`project-bom-components-${index}`}>
+                      <td colSpan={7} className="bg-muted/30 px-4 py-3">
+                        <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                          {item.bom_components.map((component, componentIndex) => <div key={`${component.part_number}-${componentIndex}`} className="rounded-md border border-border bg-card p-3 text-xs">
+                            <div className="font-medium">{component.product || "BOM component"}</div>
+                            <div className="mt-1 text-muted-foreground">{[component.brand, component.model_no && `Model ${component.model_no}`, component.part_number && `Part ${component.part_number}`].filter(Boolean).join(" · ") || "No product identifiers"}</div>
+                            <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground"><span>Qty: {component.qty} {component.unit}</span><span>Lead time: {component.lead_time || "—"}</span></div>
+                          </div>)}
+                        </div>
+                      </td>
+                    </tr>}
+                  </Fragment>)}
                 </tbody>
               </table>
             </div>
