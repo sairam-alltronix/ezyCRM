@@ -3,6 +3,7 @@
 import asyncio
 import html
 import json
+import logging
 import os
 import secrets
 import uuid
@@ -39,6 +40,7 @@ from models.auth import (
     OkResult,
     PasswordChange,
     PasswordActivation,
+    ForgotPasswordInput,
     PasswordReset,
     SignupApproval,
     SignupRequestInput,
@@ -52,6 +54,7 @@ from models.auth import (
 router = APIRouter(tags=["authentication"])
 RECAPTCHA_SECRET_KEY = os.environ.get("RECAPTCHA_SECRET_KEY", "").strip()
 APP_PUBLIC_URL = os.environ.get("APP_PUBLIC_URL", "").strip().rstrip("/")
+logger = logging.getLogger(__name__)
 
 
 def _set_session_cookie(response: Response, token: str) -> None:
@@ -292,6 +295,66 @@ async def activate_account(body: PasswordActivation, request: Request):
     await db.activation_tokens.delete_many({"user_id": user["id"]})
     await db.sessions.delete_many({"user_id": user["id"]})
     await record_audit("account_activated", "users", user["id"], user["name"], actor=user)
+    return OkResult(ok=True)
+
+
+@router.post("/password/forgot", response_model=OkResult, status_code=202)
+async def request_password_reset(body: ForgotPasswordInput, request: Request):
+    """Send a one-time password reset link without revealing whether an email exists."""
+    ensure_request_origin(request)
+    await _check_login_rate(request, f"password-reset:{body.email}")
+    user = await db.users.find_one({"email": body.email, "is_active": True, "must_set_password": {"$ne": True}}, {"_id": 0})
+    if user:
+        if not APP_PUBLIC_URL.startswith("https://"):
+            logger.warning("Password reset requested but APP_PUBLIC_URL is not a public HTTPS URL")
+            return OkResult(ok=True)
+        raw_token = secrets.token_urlsafe(40)
+        token_record = {
+            "token_hash": token_hash(raw_token),
+            "user_id": user["id"],
+            "created_at": datetime.now(timezone.utc),
+            "expires_at": datetime.now(timezone.utc) + timedelta(minutes=30),
+        }
+        await db.password_reset_tokens.delete_many({"user_id": user["id"]})
+        await db.password_reset_tokens.insert_one(token_record)
+        link = f"{APP_PUBLIC_URL}/reset-password?token={raw_token}"
+        name = html.escape(user.get("name", "there"))
+        message = (
+            f"<p>Hello {name},</p><p>A password reset was requested for your EzyCRM account. "
+            "This one-time link expires in 30 minutes.</p>"
+            f'<p><a href="{html.escape(link, quote=True)}">Reset your password</a></p>'
+            "<p>If you did not request this, you can ignore this email. Your password will not change.</p>"
+        )
+        try:
+            await send_email(to=user["email"], subject="Reset your EzyCRM password", html=message)
+        except Exception:
+            await db.password_reset_tokens.delete_one({"token_hash": token_record["token_hash"]})
+            logger.exception("Could not send a password reset email")
+    return OkResult(ok=True)
+
+
+@router.post("/password/reset", response_model=OkResult)
+async def reset_password(body: PasswordActivation, request: Request, response: Response):
+    ensure_request_origin(request)
+    await _check_login_rate(request, "password-reset-completion")
+    now = datetime.now(timezone.utc)
+    token_digest = token_hash(body.token)
+    reset = await db.password_reset_tokens.find_one(
+        {"token_hash": token_digest, "expires_at": {"$gt": now}}, {"_id": 0}
+    )
+    if not reset:
+        raise HTTPException(status_code=400, detail="This password reset link is invalid or expired. Request a new link.")
+    result = await db.users.update_one(
+        {"id": reset["user_id"], "is_active": True, "must_set_password": {"$ne": True}},
+        {"$set": {"password_hash": hash_password(body.password), "must_change_password": False}},
+    )
+    if result.matched_count == 0:
+        await db.password_reset_tokens.delete_one({"token_hash": token_digest})
+        raise HTTPException(status_code=400, detail="This password reset link is no longer valid")
+    await db.password_reset_tokens.delete_many({"user_id": reset["user_id"]})
+    await db.sessions.delete_many({"user_id": reset["user_id"]})
+    await record_audit("password_reset_by_email", "users", reset["user_id"], "User", details={"password": "reset"})
+    _clear_session_cookie(response)
     return OkResult(ok=True)
 
 

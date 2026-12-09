@@ -14,7 +14,7 @@ from lib.email import send_email
 from lib.quotation_pdf import build_quote_pdf
 from models.crm import (
     QUOTE_STATUSES, HistoryEvent, Quote, QuoteInput, QuoteRevise,
-    LOST_REASONS, LineItem, MarginReport, MarginRow, NoteInput, Project, ProjectConversionInput, Reminder, QuoteRevision, StatusUpdate, compute_totals, landed_factor, price_items,
+    LOST_REASONS, LineItem, MarginReport, MarginRow, NoteInput, Project, ProjectConversionInput, Reminder, QuoteRevision, StatusUpdate, QuotePricingIntelligence, QuotePriceHistoryItem, compute_totals, landed_factor, price_items,
     unit_cost_inr, SendResult,
 )
 from routers.overview import selected_manager_owner, load_settings
@@ -356,6 +356,62 @@ async def get_quote(id: str):
     return Quote(**await get_or_404("quotes", id, "Quote"))
 
 
+@router.get("/quotes/{id}/pricing-intelligence", response_model=QuotePricingIntelligence)
+async def quote_pricing_intelligence(id: str):
+    """Find earlier lost quotations that included the same part number or product model."""
+    quote = await get_or_404("quotes", id, "Quote")
+    current_items = quote.get("items", [])
+
+    def same_product(current: dict, previous: dict) -> bool:
+        current_pn = str(current.get("part_number") or "").strip().casefold()
+        previous_pn = str(previous.get("part_number") or "").strip().casefold()
+        if current_pn and previous_pn:
+            return current_pn == previous_pn
+        current_model = str(current.get("model_no") or "").strip().casefold()
+        previous_model = str(previous.get("model_no") or "").strip().casefold()
+        current_brand = str(current.get("brand") or "").strip().casefold()
+        previous_brand = str(previous.get("brand") or "").strip().casefold()
+        return bool(current_model and current_model == previous_model and (not current_brand or not previous_brand or current_brand == previous_brand))
+
+    history = await list_docs("quotes", {"status": "lost"}, owner_id=quote.get("owner_id"))
+    matches: list[QuotePriceHistoryItem] = []
+    for previous in history:
+        if previous.get("id") == id:
+            continue
+        lost_event = max(
+            (event for event in previous.get("history", []) if event.get("status") == "lost"),
+            key=lambda event: str(event.get("at") or ""),
+            default=None,
+        )
+        lost_on = str((lost_event or {}).get("at") or previous.get("updated_at") or previous.get("created_at") or "")[:10]
+        for old_item in previous.get("items", []):
+            for current_item in current_items:
+                if not same_product(current_item, old_item):
+                    continue
+                label = " · ".join(part for part in (
+                    str(current_item.get("brand") or "").strip(),
+                    str(current_item.get("model_no") or "").strip(),
+                    str(current_item.get("part_number") or "").strip(),
+                    str(current_item.get("product") or "").strip(),
+                ) if part)
+                matches.append(QuotePriceHistoryItem(
+                    previous_quote_id=previous["id"], quote_number=previous.get("number", ""),
+                    customer_company=previous.get("customer_company", "Unknown customer"),
+                    lost_on=lost_on,
+                    lost_reason=previous.get("lost_reason", ""), lost_remarks=previous.get("lost_remarks", ""),
+                    competitor_name=previous.get("lost_competitor_name", ""),
+                    competitor_price=previous.get("lost_competitor_price"),
+                    competitor_currency=previous.get("lost_competitor_currency", "INR"),
+                    matched_product=label or str(current_item.get("product") or "Product"),
+                    part_number=str(current_item.get("part_number") or ""),
+                    current_unit_price=float(current_item.get("unit_price") or 0),
+                    previous_unit_price=float(old_item.get("unit_price") or 0),
+                ))
+                break
+    matches.sort(key=lambda item: item.lost_on, reverse=True)
+    return QuotePricingIntelligence(matches=matches[:50])
+
+
 @router.post("/quotes/{id}/email", response_model=SendResult)
 async def email_quote(id: str, user: dict = Depends(current_user)):
     """Send the current quotation PDF to the saved customer email using configured SMTP."""
@@ -597,10 +653,20 @@ async def update_quote_status(id: str, body: StatusUpdate):
     if body.status == "lost":
         if body.reason not in LOST_REASONS:
             raise HTTPException(status_code=422, detail="Pick a reason for losing this quote")
+        if body.reason == "Price too high" and (not body.competitor_name.strip() or body.competitor_price is None or body.competitor_price <= 0):
+            raise HTTPException(status_code=422, detail="Enter the competitor and the price shared by the customer")
         remarks = (body.remarks or body.note).strip()
         note = f"Lost: {body.reason}" + (f" · {remarks}" if remarks else "")
-        return Quote(**await set_status("quotes", id, "lost", note, QUOTE_STATUSES, {"lost_reason": body.reason, "lost_remarks": remarks}))
-    return Quote(**await set_status("quotes", id, body.status, body.note, QUOTE_STATUSES, {"lost_reason": "", "lost_remarks": ""}))
+        return Quote(**await set_status("quotes", id, "lost", note, QUOTE_STATUSES, {
+            "lost_reason": body.reason, "lost_remarks": remarks,
+            "lost_competitor_name": body.competitor_name.strip(),
+            "lost_competitor_price": body.competitor_price,
+            "lost_competitor_currency": body.competitor_currency,
+        }))
+    return Quote(**await set_status("quotes", id, body.status, body.note, QUOTE_STATUSES, {
+        "lost_reason": "", "lost_remarks": "", "lost_competitor_name": "",
+        "lost_competitor_price": None, "lost_competitor_currency": "INR",
+    }))
 
 
 @router.get("/quotes-meta/lost-reasons", response_model=list[str])

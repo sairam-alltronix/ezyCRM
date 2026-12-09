@@ -184,6 +184,29 @@ export interface StatusUpdate {
   note: string;
   reason?: string;
   remarks?: string;
+  competitor_name?: string;
+  competitor_price?: number | null;
+  competitor_currency?: "INR" | "USD" | "EUR";
+}
+
+export interface QuotePriceHistoryItem {
+  previous_quote_id: string;
+  quote_number: string;
+  customer_company: string;
+  lost_on: string;
+  lost_reason: string;
+  lost_remarks: string;
+  competitor_name: string;
+  competitor_price: number | null;
+  competitor_currency: "INR" | "USD" | "EUR";
+  matched_product: string;
+  part_number: string;
+  current_unit_price: number;
+  previous_unit_price: number;
+}
+
+export interface QuotePricingIntelligence {
+  matches: QuotePriceHistoryItem[];
 }
 
 export interface NoteInput {
@@ -217,6 +240,9 @@ export interface Lead extends LeadInput {
   status: string;
   lost_reason?: string;
   lost_remarks?: string;
+  lost_competitor_name?: string;
+  lost_competitor_price?: number | null;
+  lost_competitor_currency?: "INR" | "USD" | "EUR";
   project_id: string | null;
   created_at: string;
   history: HistoryEvent[];
@@ -344,6 +370,9 @@ export interface Quote extends QuoteInput {
   status: string;
   lost_reason: string;
   lost_remarks?: string;
+  lost_competitor_name?: string;
+  lost_competitor_price?: number | null;
+  lost_competitor_currency?: "INR" | "USD" | "EUR";
   totals: Totals;
   revisions: QuoteRevision[];
   created_at: string;

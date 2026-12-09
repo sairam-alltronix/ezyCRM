@@ -6,7 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
-import type { AuditLogEntry, Quote, QuoteInput, QuoteRevise, SendResult, UserPublic } from "@/lib/types";
+import type { AuditLogEntry, Quote, QuoteInput, QuotePricingIntelligence, QuoteRevise, SendResult, UserPublic } from "@/lib/types";
 import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, landedFactor, repriceItems, useCrmMutation } from "@/lib/format";
 import { EmptyState, Field, Panel } from "@/components/Field";
 import { LineItemsEditor } from "@/components/LineItemsEditor";
@@ -21,6 +21,7 @@ import { cn } from "@/lib/utils";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from "@/components/ui/dropdown";
 import { useAuth } from "@/lib/auth";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
+import { QuotePriceHistoryDialog } from "@/components/QuotePriceHistoryDialog";
 import { WhatsAppFollowUp } from "@/components/WhatsAppFollowUp";
 import { toast } from "sonner";
 import { ProjectSelect } from "@/components/ProjectSelect";
@@ -57,6 +58,11 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
   const sendQuote = useCrmMutation(() => apiPost<SendResult>(`/quotes/${quote.id}/email`), {
     onSuccess: (result) => toast.success(`Quotation emailed to ${result.recipient}`),
   });
+  const pricingIntelligence = useQuery({
+    queryKey: ["quote-pricing-intelligence", quote.id],
+    queryFn: () => apiGet<QuotePricingIntelligence>(`/quotes/${quote.id}/pricing-intelligence`),
+  });
+  const [priceHistoryOpen, setPriceHistoryOpen] = useState(false);
   const convertToProject = useCrmMutation((business_type: "trading" | "manufacturing") => apiPost<Quote>(`/quotes/${quote.id}/convert-to-project`, { business_type }), { success: "Quote converted to project" });
   const settings = useSettings();
   const minMargin = settings.data?.min_margin_percent ?? 0;
@@ -64,6 +70,14 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
     success: `Saved as Rev ${quote.revision + 1}`,
     onSuccess: () => setNote(""),
   });
+  const sendAfterReview = () => {
+    const revision = quote.revision > 1 ? ` Rev ${quote.revision}` : "";
+    if (window.confirm(`Send ${quote.number}${revision} (${inr(quote.totals.total)}) to the contact email saved on this quote or its linked project, with the quotation PDF attached?`)) sendQuote.mutate();
+  };
+  const requestEmailQuote = () => {
+    if (pricingIntelligence.data?.matches.length) setPriceHistoryOpen(true);
+    else sendAfterReview();
+  };
 
   return (
     <>
@@ -100,11 +114,8 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
             variant="outline"
             size="sm"
             data-testid="quote-send-email-button"
-            disabled={sendQuote.isPending}
-            onClick={() => {
-              const revision = quote.revision > 1 ? ` Rev ${quote.revision}` : "";
-              if (window.confirm(`Send ${quote.number}${revision} (${inr(quote.totals.total)}) to the contact email saved on this quote or its linked project, with the quotation PDF attached?`)) sendQuote.mutate();
-            }}
+            disabled={sendQuote.isPending || pricingIntelligence.isLoading}
+            onClick={requestEmailQuote}
           >
             <Send className="size-3.5" /> {sendQuote.isPending ? "Sending…" : "Email quote"}
           </Button>
@@ -212,6 +223,13 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           <AttachmentsPanel entityType="quote" entityId={quote.id} title={`${quote.number} · Rev ${quote.revision}`} />
         </div>
       </div>
+      <QuotePriceHistoryDialog
+        open={priceHistoryOpen}
+        onOpenChange={setPriceHistoryOpen}
+        matches={pricingIntelligence.data?.matches ?? []}
+        continueLabel="Continue to email quote"
+        onContinue={() => { setPriceHistoryOpen(false); sendAfterReview(); }}
+      />
     </>
   );
 }

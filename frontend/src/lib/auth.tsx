@@ -68,7 +68,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   // Activation links must work even when the invitation is opened in a browser
   // that currently has another user's authenticated session.
-  if (location.pathname === "/activate") {
+  if (location.pathname === "/activate" || location.pathname === "/reset-password") {
     return <AuthScreen setupRequired={false} onAuthenticated={() => undefined} />;
   }
 

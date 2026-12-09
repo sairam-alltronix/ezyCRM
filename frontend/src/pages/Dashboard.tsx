@@ -34,11 +34,21 @@ const BUCKET_STYLE: Record<string, string> = {
 
 const priorityLabel = (score: number) => score >= 95 ? "Act now" : score >= 80 ? "Today" : score >= 65 ? "Next" : "Plan";
 
+function MoreToggle({ total, limit, expanded, onClick }: { total: number; limit: number; expanded: boolean; onClick: () => void }) {
+  if (total <= limit) return null;
+  return <div className="border-t border-border/70 px-4 py-2 text-center">
+    <button type="button" onClick={onClick} className="rounded-md px-3 py-1 text-xs font-medium text-primary transition-colors hover:bg-primary/5">
+      {expanded ? "Show less" : `More · ${total - limit}`}
+    </button>
+  </div>;
+}
+
 export default function Dashboard() {
   const { user } = useAuth();
   const [managerId, setManagerId] = useState("");
   const [customerRankBy, setCustomerRankBy] = useState("won_value");
   const [customerRankLimit, setCustomerRankLimit] = useState("10");
+  const [expandedCards, setExpandedCards] = useState<Record<string, boolean>>({});
   const isDirector = user.role === "admin";
   const managers = useQuery({
     queryKey: ["users", "managers"],
@@ -71,6 +81,8 @@ export default function Dashboard() {
     if (score == null) return "Incomplete cost";
     return ["won_margin_percent", "conversion", "collection"].includes(customerRankBy) ? `${score.toFixed(1)}%` : customerRankBy === "orders" ? String(score) : inrCompact(score);
   };
+  const visibleItems = <T,>(key: string, items: T[], limit = 4) => expandedCards[key] ? items : items.slice(0, limit);
+  const toggleCard = (key: string) => setExpandedCards((current) => ({ ...current, [key]: !current[key] }));
   return (
     <div>
       <PageHeader
@@ -121,13 +133,14 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
-          {d.coaching.actions.map((action) => <article key={action.id} data-testid={`dashboard-coach-${action.id}`} className={cn("relative flex min-w-0 flex-col overflow-hidden rounded-lg border p-4", action.priority_score >= 95 ? "border-red-500/25 bg-red-500/[0.04]" : action.kind === "win" ? "border-emerald-500/20 bg-emerald-500/[0.04]" : action.kind === "focus" ? "border-amber-500/20 bg-amber-500/[0.04]" : "border-border bg-background/40")}>
+          {visibleItems("sales-coach", d.coaching.actions, 3).map((action) => <article key={action.id} data-testid={`dashboard-coach-${action.id}`} className={cn("relative flex min-w-0 flex-col overflow-hidden rounded-lg border p-4", action.priority_score >= 95 ? "border-red-500/25 bg-red-500/[0.04]" : action.kind === "win" ? "border-emerald-500/20 bg-emerald-500/[0.04]" : action.kind === "focus" ? "border-amber-500/20 bg-amber-500/[0.04]" : "border-border bg-background/40")}>
             <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{priorityLabel(action.priority_score)}</span><span className="rounded-full border border-border/70 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground">{action.signal}</span></div>
             <div className="text-sm font-semibold">{action.title}</div>
             <p className="mt-1 flex-1 text-xs leading-5 text-muted-foreground">{action.detail}</p>
             <Link to={action.href} className="mt-3 inline-flex w-fit items-center gap-1 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90">{action.action_label}<ArrowUpRight className="size-3.5" /></Link>
           </article>)}
         </div>
+        <MoreToggle total={d.coaching.actions.length} limit={3} expanded={!!expandedCards["sales-coach"]} onClick={() => toggleCard("sales-coach")} />
       </Panel>}
 
       {d?.project_coaching && <Panel className="mb-6 overflow-hidden border-violet-500/20 bg-gradient-to-br from-violet-500/[0.06] via-card to-card" testId="dashboard-project-coach">
@@ -142,13 +155,14 @@ export default function Dashboard() {
           </div>
         </div>
         <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
-          {d.project_coaching.actions.map((action) => <article key={action.id} data-testid={`dashboard-project-coach-${action.id}`} className={cn("flex min-w-0 flex-col rounded-lg border p-4", action.priority_score >= 95 ? "border-red-500/25 bg-red-500/[0.04]" : action.kind === "win" ? "border-emerald-500/20 bg-emerald-500/[0.04]" : action.kind === "focus" ? "border-amber-500/20 bg-amber-500/[0.04]" : "border-border bg-background/40")}>
+          {visibleItems("project-coach", d.project_coaching.actions, 3).map((action) => <article key={action.id} data-testid={`dashboard-project-coach-${action.id}`} className={cn("flex min-w-0 flex-col rounded-lg border p-4", action.priority_score >= 95 ? "border-red-500/25 bg-red-500/[0.04]" : action.kind === "win" ? "border-emerald-500/20 bg-emerald-500/[0.04]" : action.kind === "focus" ? "border-amber-500/20 bg-amber-500/[0.04]" : "border-border bg-background/40")}>
             <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{priorityLabel(action.priority_score)}</span><span className="rounded-full border border-border/70 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground">{action.signal}</span></div>
             <div className="text-sm font-semibold">{action.title}</div>
             <p className="mt-1 flex-1 text-xs leading-5 text-muted-foreground">{action.detail}</p>
             <Link to={action.href} className="mt-3 inline-flex w-fit items-center gap-1 text-xs font-semibold text-primary hover:underline">{action.action_label}<ArrowUpRight className="size-3.5" /></Link>
           </article>)}
         </div>
+        <MoreToggle total={d.project_coaching.actions.length} limit={3} expanded={!!expandedCards["project-coach"]} onClick={() => toggleCard("project-coach")} />
       </Panel>}
 
       <div className="grid gap-6 xl:grid-cols-12">
@@ -158,7 +172,7 @@ export default function Dashboard() {
             <Link to="/reminders" className="text-xs text-sky-400 hover:underline" data-testid="dashboard-followups-open">All reminders</Link>
           </div>
           <ul className="divide-y divide-border">
-            {d?.follow_ups.map((item) => <li key={item.id} data-testid={`dashboard-followup-${item.id}`}>
+            {d && visibleItems("follow-ups", d.follow_ups).map((item) => <li key={item.id} data-testid={`dashboard-followup-${item.id}`}>
               <Link to={ENTITY_PATH[item.entity_type](item.entity_id)} className="flex items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-white/[0.02]">
                 <div className="min-w-0"><div className="truncate text-sm font-medium">{item.label}</div><div className="truncate text-xs text-muted-foreground">{item.detail}</div></div>
                 <div className="shrink-0 text-right"><div className={cn("text-[10px] font-semibold uppercase tracking-wide", item.bucket === "overdue" ? "text-red-400" : "text-amber-400")}>{item.bucket === "overdue" ? "Overdue" : "Due today"}</div><div className="font-mono text-[11px] text-muted-foreground">{fmtDate(item.due_date)}</div></div>
@@ -167,6 +181,7 @@ export default function Dashboard() {
             {d && d.follow_ups.length === 0 && <EmptyState text="No lead, quote, or reminder follow-ups are due." testId="dashboard-followups-empty" />}
             {!d && <EmptyState text={q.isLoading ? "Loading follow-ups…" : "Follow-ups unavailable."} />}
           </ul>
+          {d && <MoreToggle total={d.follow_ups.length} limit={4} expanded={!!expandedCards["follow-ups"]} onClick={() => toggleCard("follow-ups")} />}
         </Panel>
 
         <Panel className="xl:col-span-5" testId="dashboard-quotes-awaiting-response">
@@ -175,7 +190,7 @@ export default function Dashboard() {
             <Link to="/quotes" className="text-xs text-sky-400 hover:underline" data-testid="dashboard-quotes-open">All quotes</Link>
           </div>
           <ul className="divide-y divide-border">
-            {d?.quotes_awaiting_response.map((quote) => <li key={quote.id} data-testid={`dashboard-awaiting-quote-${quote.id}`}>
+            {d && visibleItems("awaiting-quotes", d.quotes_awaiting_response).map((quote) => <li key={quote.id} data-testid={`dashboard-awaiting-quote-${quote.id}`}>
               <Link to={`/quotes/${quote.id}`} className="block px-5 py-3 transition-colors hover:bg-white/[0.02]">
                 <div className="flex items-start justify-between gap-3"><div className="min-w-0"><div className="truncate text-sm font-medium">{quote.customer_company}</div><div className="font-mono text-[11px] text-muted-foreground">{quote.number}{quote.subject ? ` · ${quote.subject}` : ""}</div></div><StatusBadge status={quote.status} /></div>
                 <div className="mt-1 flex justify-between gap-3 text-[11px] text-muted-foreground"><span>{quote.follow_up_date ? `Follow-up ${fmtDate(quote.follow_up_date)}` : `Valid until ${fmtDate(quote.valid_until)}`}</span><span className="font-mono">{inrCompact(quote.total)}</span></div>
@@ -184,6 +199,7 @@ export default function Dashboard() {
             {d && d.quotes_awaiting_response.length === 0 && <EmptyState text="No sent quotes are waiting for a response." testId="dashboard-awaiting-quotes-empty" />}
             {!d && <EmptyState text={q.isLoading ? "Loading quotes…" : "Quote data unavailable."} />}
           </ul>
+          {d && <MoreToggle total={d.quotes_awaiting_response.length} limit={4} expanded={!!expandedCards["awaiting-quotes"]} onClick={() => toggleCard("awaiting-quotes")} />}
         </Panel>
 
         <Panel className="xl:col-span-12" testId="dashboard-manufacturing-queue">
@@ -192,13 +208,14 @@ export default function Dashboard() {
             <Link to="/projects" className="text-xs text-sky-400 hover:underline" data-testid="dashboard-manufacturing-open">All projects</Link>
           </div>
           <div className="divide-y divide-border">
-            {d?.manufacturing_queue.map((project) => <Link key={project.id} to={`/projects/${project.id}`} data-testid={`dashboard-manufacturing-${project.id}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-white/[0.02]">
+            {d && visibleItems("manufacturing", d.manufacturing_queue).map((project) => <Link key={project.id} to={`/projects/${project.id}`} data-testid={`dashboard-manufacturing-${project.id}`} className="flex flex-wrap items-center justify-between gap-3 px-5 py-3 transition-colors hover:bg-white/[0.02]">
               <div className="min-w-0"><div className="font-mono text-[11px] text-muted-foreground">{project.number}</div><div className="truncate text-sm font-medium">{project.customer_company}</div><div className="truncate text-xs text-muted-foreground">{project.name}</div></div>
               <div className="flex items-center gap-3"><span className="rounded-full bg-violet-500/10 px-2.5 py-1 text-xs font-medium text-violet-300">{project.current_stage}</span><span className="text-xs text-muted-foreground">{statusLabel(project.status)}</span></div>
             </Link>)}
             {d && d.manufacturing_queue.length === 0 && <EmptyState text="No manufacturing projects are currently in discussion or manufacturing." testId="dashboard-manufacturing-empty" />}
             {!d && <EmptyState text={q.isLoading ? "Loading manufacturing queue…" : "Manufacturing queue unavailable."} />}
           </div>
+          {d && <MoreToggle total={d.manufacturing_queue.length} limit={4} expanded={!!expandedCards.manufacturing} onClick={() => toggleCard("manufacturing")} />}
         </Panel>
 
         <Panel className="xl:col-span-8" testId="dashboard-projects">
@@ -212,7 +229,7 @@ export default function Dashboard() {
             </Link>
           </div>
           <div className="divide-y divide-border">
-            {d?.projects.map((p) => (
+            {d && visibleItems("projects", d.projects).map((p) => (
               <Link key={p.id} to={`/projects/${p.id}`} data-testid={`dashboard-project-${p.id}`} className="grid gap-4 px-5 py-4 transition-colors duration-150 hover:bg-white/[0.02] md:grid-cols-[220px_1fr]">
                 <div>
                   <div className="font-mono text-[11px] text-muted-foreground">{p.number}</div>
@@ -226,6 +243,7 @@ export default function Dashboard() {
             {d && d.projects.length === 0 && <EmptyState text="No active projects yet. Convert a qualified lead to start." />}
             {!d && <EmptyState text={q.isLoading ? "Loading projects…" : "Project data unavailable right now."} />}
           </div>
+          {d && <MoreToggle total={d.projects.length} limit={4} expanded={!!expandedCards.projects} onClick={() => toggleCard("projects")} />}
         </Panel>
 
         <Panel className="xl:col-span-4" testId="dashboard-reminders">
@@ -234,7 +252,7 @@ export default function Dashboard() {
             <Link to="/reminders" className="text-xs text-sky-400 hover:underline" data-testid="dashboard-all-reminders-link">Open</Link>
           </div>
           <ul className="divide-y divide-border">
-            {d?.reminders.map((r) => (
+            {d && visibleItems("reminders", d.reminders).map((r) => (
               <li key={r.id} className="px-5 py-3" data-testid={`dashboard-reminder-${r.id}`}>
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
@@ -254,6 +272,7 @@ export default function Dashboard() {
             {d && d.reminders.length === 0 && <EmptyState text="All clear: no open reminders." />}
             {!d && <EmptyState text={q.isLoading ? "Loading…" : "Reminders unavailable."} />}
           </ul>
+          {d && <MoreToggle total={d.reminders.length} limit={4} expanded={!!expandedCards.reminders} onClick={() => toggleCard("reminders")} />}
         </Panel>
 
         <Panel className="xl:col-span-12" testId="dashboard-customer-leaderboard">
@@ -308,7 +327,7 @@ export default function Dashboard() {
             <p className="text-xs text-muted-foreground">Reasons across lost leads, lost quotes, and cancelled projects. Values are estimated or quoted amounts.</p>
           </div>
           <div className="space-y-3 px-5 py-4">
-            {d?.lost_reasons.map((r) => {
+            {d && visibleItems("lost-reasons", d.lost_reasons, 5).map((r) => {
               const max = Math.max(...(d?.lost_reasons.map((x) => x.count) ?? [1]));
               return (
                 <div key={r.reason} data-testid={`lost-reason-${r.reason.toLowerCase().replace(/[^a-z]+/g, "-")}`}>
@@ -324,6 +343,7 @@ export default function Dashboard() {
             })}
             {d && d.lost_reasons.length === 0 && <EmptyState text="No loss reasons have been recorded yet. Keep recording outcomes to improve future decisions." testId="lost-reasons-empty" />}
           </div>
+          {d && <MoreToggle total={d.lost_reasons.length} limit={5} expanded={!!expandedCards["lost-reasons"]} onClick={() => toggleCard("lost-reasons")} />}
         </Panel>
 
         <Panel className="xl:col-span-12" testId="dashboard-activity">
@@ -331,7 +351,7 @@ export default function Dashboard() {
             <h2 className="text-base font-semibold">Recent activity</h2>
           </div>
           <ul className="divide-y divide-border">
-            {d?.activity.map((a, i) => (
+            {d && visibleItems("activity", d.activity, 6).map((a, i) => (
               <li key={i} className="flex flex-wrap items-center gap-x-3 gap-y-1 px-4 py-2.5 text-sm sm:flex-nowrap sm:px-5">
                 <span className="w-20 shrink-0 text-[11px] uppercase tracking-wider text-muted-foreground">{ENTITY_LABEL[a.entity_type]}</span>
                 <Link to={ENTITY_PATH[a.entity_type](a.entity_id)} className="min-w-0 flex-1 truncate hover:text-sky-300">
@@ -344,6 +364,7 @@ export default function Dashboard() {
             ))}
             {!d && <EmptyState text={q.isLoading ? "Loading…" : "Activity unavailable."} />}
           </ul>
+          {d && <MoreToggle total={d.activity.length} limit={6} expanded={!!expandedCards.activity} onClick={() => toggleCard("activity")} />}
         </Panel>
       </div>
     </div>

@@ -5,9 +5,10 @@ import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Letterhead } from "@/components/Letterhead";
 import { apiGet } from "@/lib/api";
-import type { ProjectDetail, Quote, OperationalSettings, UserPublic } from "@/lib/types";
+import type { ProjectDetail, Quote, QuotePricingIntelligence, OperationalSettings, UserPublic } from "@/lib/types";
 import { amountInWords, fmtDate } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
+import { QuotePriceHistoryDialog } from "@/components/QuotePriceHistoryDialog";
 
 const num = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const n2 = (v: number) => num.format(v || 0);
@@ -27,8 +28,17 @@ export default function PrintQuote() {
   const [printView, setPrintView] = useState<"customer" | "internal">("customer");
   const settings = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const quoteQ = useQuery({ queryKey: ["quote", id], queryFn: () => apiGet<Quote>(`/quotes/${id}`) });
+  const pricingIntelligence = useQuery({
+    queryKey: ["quote-pricing-intelligence", id],
+    queryFn: () => apiGet<QuotePricingIntelligence>(`/quotes/${id}/pricing-intelligence`),
+    enabled: !!id,
+  });
+  const [priceHistoryOpen, setPriceHistoryOpen] = useState(false);
   const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
   const quote = quoteQ.isError ? undefined : quoteQ.data;
+  useEffect(() => {
+    if (pricingIntelligence.data?.matches.length) setPriceHistoryOpen(true);
+  }, [pricingIntelligence.data?.matches.length]);
   const quoteIsWon = quote?.status === "won";
   useEffect(() => {
     if (quote && quote.status !== "won") setPrintView("customer");
@@ -87,6 +97,13 @@ export default function PrintQuote() {
 
   return (
     <div className="min-h-screen bg-slate-200 py-8 text-slate-900 print:bg-white print:py-0">
+      <QuotePriceHistoryDialog
+        open={priceHistoryOpen}
+        onOpenChange={setPriceHistoryOpen}
+        matches={pricingIntelligence.data?.matches ?? []}
+        continueLabel="Review quotation"
+        onContinue={() => setPriceHistoryOpen(false)}
+      />
       <div className={`no-print mx-auto mb-4 flex flex-wrap items-center justify-between gap-3 px-2 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`}>
         <div className="flex flex-wrap items-center gap-3">
           <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white p-1">
@@ -101,7 +118,7 @@ export default function PrintQuote() {
             </div>
           </>}
         </div>
-        <Button data-testid="print-button" onClick={() => window.print()} disabled={!quote}>
+        <Button data-testid="print-button" onClick={() => window.print()} disabled={!quote || pricingIntelligence.isLoading}>
           <Printer className="size-4" /> Print / Save PDF
         </Button>
       </div>

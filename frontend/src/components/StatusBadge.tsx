@@ -31,6 +31,9 @@ export function StatusMenu({ path, status, options, testId }: { path: string; st
   const [note, setNote] = useState("");
   const [remarks, setRemarks] = useState("");
   const [reason, setReason] = useState("");
+  const [competitorName, setCompetitorName] = useState("");
+  const [competitorPrice, setCompetitorPrice] = useState("");
+  const [competitorCurrency, setCompetitorCurrency] = useState<"INR" | "USD" | "EUR">("INR");
   const [askReason, setAskReason] = useState(false);
   const [reasonStatus, setReasonStatus] = useState<"lost" | "cancelled">("lost");
   const needsReason = path.startsWith("/quotes/") || path.startsWith("/leads/") || path.startsWith("/projects/");
@@ -41,6 +44,9 @@ export function StatusMenu({ path, status, options, testId }: { path: string; st
       setNote("");
       setRemarks("");
       setReason("");
+      setCompetitorName("");
+      setCompetitorPrice("");
+      setCompetitorCurrency("INR");
       setAskReason(false);
     },
   });
@@ -49,19 +55,29 @@ export function StatusMenu({ path, status, options, testId }: { path: string; st
     if ((needsReason && value === "lost") || (path.startsWith("/projects/") && value === "cancelled")) {
       setReason("");
       setRemarks("");
+      setCompetitorName("");
+      setCompetitorPrice("");
+      setCompetitorCurrency("INR");
       setReasonStatus(value as "lost" | "cancelled");
       setAskReason(true);
       return;
     }
     m.mutate({ status: value, note });
   };
+  const needsCompetitorPrice = reason === "Price too high";
+  const saveLostStatus = () => m.mutate({
+    status: reasonStatus, note: "", reason, remarks,
+    competitor_name: competitorName,
+    competitor_price: competitorPrice ? Number(competitorPrice) : null,
+    competitor_currency: competitorCurrency,
+  });
 
   return (
     <Popover open={open} onOpenChange={(value) => { setOpen(value); if (!value) setAskReason(false); }}>
       <PopoverTrigger data-testid={testId} className="inline-flex items-center gap-1 rounded-md outline-none transition-opacity duration-150 hover:opacity-80 focus-visible:ring-2 focus-visible:ring-sky-400" onClick={(event) => event.stopPropagation()}>
         <StatusBadge status={status} /><ChevronDown className="size-3 text-muted-foreground" />
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-72 p-2" onClick={(event) => event.stopPropagation()}>
+      <PopoverContent align="start" className="w-[min(32rem,calc(100vw-2rem))] p-2" onClick={(event) => event.stopPropagation()}>
         {askReason ? (
           <div className="grid gap-2 p-1" data-testid={`${testId}-reasons`}>
             <div className="px-1 pb-1 text-[11px] font-semibold uppercase tracking-[0.15em] text-red-500">{reasonStatus === "cancelled" ? "Why was it cancelled?" : "Why was it lost?"}</div>
@@ -71,12 +87,23 @@ export function StatusMenu({ path, status, options, testId }: { path: string; st
                 {LOST_REASONS.map((item) => <option key={item} value={item}>{item}</option>)}
               </select>
             </label>
+            {needsCompetitorPrice && <div className="grid gap-2 rounded-md border border-amber-500/25 bg-amber-500/5 p-2 sm:grid-cols-[1.2fr_1fr_0.7fr]" data-testid={`${testId}-competitor-fields`}>
+              <label className="grid gap-1 text-xs text-muted-foreground">Competitor name *
+                <input data-testid={`${testId}-competitor-name`} required maxLength={160} disabled={m.isPending} value={competitorName} onChange={(event) => setCompetitorName(event.target.value)} placeholder="Who did the customer choose?" className="h-9 min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground" />
+              </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">Competitor price *
+                <input data-testid={`${testId}-competitor-price`} type="number" required min="0.01" step="any" disabled={m.isPending} value={competitorPrice} onChange={(event) => setCompetitorPrice(event.target.value)} placeholder="Price shared by customer" className="h-9 min-w-0 rounded-md border border-input bg-background px-2 text-sm text-foreground" />
+              </label>
+              <label className="grid gap-1 text-xs text-muted-foreground">Currency
+                <select data-testid={`${testId}-competitor-currency`} disabled={m.isPending} value={competitorCurrency} onChange={(event) => setCompetitorCurrency(event.target.value as typeof competitorCurrency)} className="h-9 rounded-md border border-input bg-background px-2 text-sm text-foreground"><option value="INR">INR ₹</option><option value="USD">USD $</option><option value="EUR">EUR €</option></select>
+              </label>
+            </div>}
             <label className="grid gap-1 text-xs text-muted-foreground">Additional remarks (optional)
               <Textarea data-testid={`${testId}-remarks`} placeholder="Add useful context, such as a competitor or technical gap" value={remarks} onChange={(event) => setRemarks(event.target.value)} className="min-h-16 text-xs" />
             </label>
             <div className="flex justify-end gap-2 pt-1">
               <button type="button" onClick={() => setAskReason(false)} className="rounded px-2 py-1.5 text-xs text-muted-foreground hover:text-foreground" data-testid={`${testId}-reason-back`}>Back</button>
-              <button type="button" disabled={!reason || m.isPending} data-testid={`${testId}-reason-save`} onClick={() => m.mutate({ status: reasonStatus, note: "", reason, remarks })} className="rounded-md bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground disabled:opacity-50">
+              <button type="button" disabled={!reason || (needsCompetitorPrice && (!competitorName.trim() || !competitorPrice || Number(competitorPrice) <= 0)) || m.isPending} data-testid={`${testId}-reason-save`} onClick={saveLostStatus} className="rounded-md bg-destructive px-3 py-1.5 text-xs font-semibold text-destructive-foreground disabled:opacity-50">
                 {m.isPending ? "Saving…" : reasonStatus === "cancelled" ? "Save cancellation reason" : "Save lost reason"}
               </button>
             </div>

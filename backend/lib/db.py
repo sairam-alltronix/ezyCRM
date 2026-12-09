@@ -113,6 +113,11 @@ INDEXES["activation_tokens"] = [
     IndexModel([("user_id", ASCENDING)], name="activation_user"),
     IndexModel([("expires_at", ASCENDING)], name="activation_expiry", expireAfterSeconds=0),
 ]
+INDEXES["password_reset_tokens"] = [
+    IndexModel([("token_hash", ASCENDING)], name="password_reset_token_unique", unique=True),
+    IndexModel([("user_id", ASCENDING)], name="password_reset_user"),
+    IndexModel([("expires_at", ASCENDING)], name="password_reset_expiry", expireAfterSeconds=0),
+]
 INDEXES["signup_requests"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
     IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="signup_status_created"),

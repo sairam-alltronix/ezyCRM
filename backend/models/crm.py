@@ -79,6 +79,29 @@ class StatusUpdate(BaseModel):
     note: str = ""
     reason: str = ""  # required when a lead or quote is marked lost
     remarks: str = ""
+    competitor_name: str = ""
+    competitor_price: Optional[float] = Field(default=None, ge=0)
+    competitor_currency: Literal["INR", "USD", "EUR"] = "INR"
+
+
+class QuotePriceHistoryItem(BaseModel):
+    previous_quote_id: str
+    quote_number: str
+    customer_company: str
+    lost_on: str = ""
+    lost_reason: str = ""
+    lost_remarks: str = ""
+    competitor_name: str = ""
+    competitor_price: Optional[float] = None
+    competitor_currency: Literal["INR", "USD", "EUR"] = "INR"
+    matched_product: str
+    part_number: str = ""
+    current_unit_price: float = 0
+    previous_unit_price: float = 0
+
+
+class QuotePricingIntelligence(BaseModel):
+    matches: list[QuotePriceHistoryItem] = Field(default_factory=list)
 
 
 def landed_factor(freight: float = 0, duty: float = 0, clearing: float = 0) -> float:
@@ -164,6 +187,9 @@ class Lead(LeadInput):
     status: str = "new"
     lost_reason: str = ""
     lost_remarks: str = ""
+    lost_competitor_name: str = ""
+    lost_competitor_price: Optional[float] = None
+    lost_competitor_currency: Literal["INR", "USD", "EUR"] = "INR"
     project_id: Optional[str] = None
     created_at: datetime = Field(default_factory=_now)
     history: list[HistoryEvent] = []
@@ -338,6 +364,9 @@ class Quote(QuoteInput):
     status: str = "draft"
     lost_reason: str = ""
     lost_remarks: str = ""
+    lost_competitor_name: str = ""
+    lost_competitor_price: Optional[float] = None
+    lost_competitor_currency: Literal["INR", "USD", "EUR"] = "INR"
     totals: Totals
     revisions: list[QuoteRevision] = []
     created_at: datetime = Field(default_factory=_now)

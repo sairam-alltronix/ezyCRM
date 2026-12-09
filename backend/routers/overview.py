@@ -1,7 +1,9 @@
 """Dashboard + company settings."""
 
 import os
-from datetime import date, timedelta
+import re
+from datetime import date, datetime, timedelta
+from calendar import monthrange
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -15,6 +17,41 @@ from models.crm import ActivityItem, CompanySettings, Dashboard, DashboardCoachA
 from routers.reminders import to_out
 
 router = APIRouter(tags=["overview"])
+
+
+def production_period_bounds(period: str, fiscal_start_month: int) -> tuple[date, date] | None:
+    """Return the calendar boundaries represented by a project production release period."""
+    text = period.strip()
+    month_match = re.match(r"^([A-Za-z]+)\s+(\d{4})$", text)
+    if month_match:
+        try:
+            start = date(int(month_match.group(2)), datetime.strptime(month_match.group(1), "%B").month, 1)
+        except ValueError:
+            try:
+                start = date(int(month_match.group(2)), datetime.strptime(month_match.group(1), "%b").month, 1)
+            except ValueError:
+                return None
+        return start, date(start.year, start.month, monthrange(start.year, start.month)[1])
+    quarter_match = re.match(r"^Q([1-4])\s+FY\s+(\d{4})-\d{2}$", text, re.IGNORECASE)
+    fiscal_match = re.match(r"^FY\s*(\d{4})-\d{2}$", text, re.IGNORECASE)
+    if quarter_match or fiscal_match:
+        start_year = int((quarter_match or fiscal_match).group(2 if quarter_match else 1))
+        start = date(start_year, fiscal_start_month, 1)
+        end_year = start_year + (1 if fiscal_start_month != 1 else 0)
+        end_month = fiscal_start_month - 1 or 12
+        end = date(end_year, end_month, monthrange(end_year, end_month)[1])
+        if quarter_match:
+            quarter_start_index = (fiscal_start_month - 1) + (int(quarter_match.group(1)) - 1) * 3
+            quarter_year = start_year + quarter_start_index // 12
+            quarter_month = quarter_start_index % 12 + 1
+            quarter_start = date(quarter_year, quarter_month, 1)
+            quarter_end_index = quarter_start_index + 2
+            quarter_end_year = start_year + quarter_end_index // 12
+            quarter_end_month = quarter_end_index % 12 + 1
+            quarter_end = date(quarter_end_year, quarter_end_month, monthrange(quarter_end_year, quarter_end_month)[1])
+            return quarter_start, quarter_end
+        return start, end
+    return None
 
 
 async def load_settings() -> CompanySettings:
@@ -101,12 +138,12 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         realized_order_subtotal = (order_value * quote.totals.subtotal / quoted_total) if order_value > 0 and quoted_total > 0 else quote.totals.subtotal
         won_quote_margin += realized_order_subtotal - quote_cost
     target_month = today[:7]
+    settings = await load_settings()
     monthly_order_booking = sum(
         customer_order_amount(order) for order in customer_orders
         if (order.get("customer_po_date") or (order.get("oa_date") if order.get("document_type") == "oa" or order.get("oa_amount") else order.get("pi_date")) or "")[:7] == target_month
     )
     if user.get("role") in {"admin", "manager"}:
-        settings = await load_settings()
         targets = [target for target in settings.monthly_sales_targets if target.month == target_month]
         if user.get("role") == "manager":
             targets = [target for target in targets if target.manager_id == user.get("id")]
@@ -336,6 +373,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         "pipeline-review": 50, "project-momentum": 50,
     }
     signal_labels = {
+        "monthly-booking": "Order booked this month",
         "overdue-followups": f"{overdue_count} overdue customer or task follow-ups",
         "quote-expiring": "Open quote validity ends within 7 days",
         "quote-followup": "Open quote has no scheduled follow-up",
@@ -353,7 +391,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         actions=coach_actions,
     )
     project_actions: list[DashboardCoachAction] = []
-    live_projects = [p for p in project_summaries if p.status in ("in_discussion", "active", "on_hold")]
+    live_projects = [p for p in project_summaries if p.status not in ("completed", "cancelled")]
     project_task_counts: dict[str, int] = {}
     for reminder in rem_out:
         if reminder.bucket == "overdue" and reminder.entity_type == "project" and reminder.entity_id:
@@ -385,6 +423,123 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
             detail=f"There has been no timeline update for {inactive_days} days. Add a brief status note and confirm the next customer or supplier milestone.",
             action_label="Update project", href=f"/projects/{project.id}",
         ))
+    # Project intelligence follows the PoC -> technical evaluation -> mass production lifecycle.
+    for project in live_projects:
+        if project.poc_order_status == "awaiting_order":
+            project_actions.append(DashboardCoachAction(
+                id=f"project-poc-order-{project.id}", kind="focus", title=f"Confirm the PoC order for {project.number}",
+                detail=f"PoC order is still awaited for {project.poc_quantity:g} units. Confirm the customer's PO timing and the next evaluation milestone.",
+                action_label="Update PoC plan", href=f"/projects/{project.id}",
+            ))
+        elif project.poc_order_status in ("rfq_released", "tender_submitted"):
+            status_text = "RFQ released" if project.poc_order_status == "rfq_released" else "tender submitted"
+            project_actions.append(DashboardCoachAction(
+                id=f"project-poc-response-{project.id}", kind="opportunity", title=f"Follow up on {project.number} PoC order",
+                detail=f"The PoC {status_text}. Confirm the customer's decision date, trial quantity ({project.poc_quantity:g}), and any requested support.",
+                action_label="Review project", href=f"/projects/{project.id}",
+            ))
+        elif project.poc_order_status == "not_planned" and (project.poc_quantity > 0 or project.volume_forecast_quantity > 0):
+            project_actions.append(DashboardCoachAction(
+                id=f"project-poc-plan-{project.id}", kind="opportunity", title=f"Agree a PoC plan for {project.number}",
+                detail=f"A customer volume of {project.volume_forecast_quantity:g} ({project.volume_forecast_basis}) is recorded. Confirm the PoC quantity and expected order timing with the customer.",
+                action_label="Set PoC plan", href=f"/projects/{project.id}",
+            ))
+        if project.poc_order_status == "received" and project.technical_evaluation_status == "not_started":
+            project_actions.append(DashboardCoachAction(
+                id=f"project-evaluation-start-{project.id}", kind="opportunity", title=f"Start the technical evaluation for {project.number}",
+                detail=f"The PoC order is recorded for {project.poc_quantity:g} units. Assign the evaluation owner, confirm success criteria, and schedule the customer review.",
+                action_label="Plan evaluation", href=f"/projects/{project.id}",
+            ))
+        if project.technical_evaluation_status == "unsuccessful":
+            project_actions.append(DashboardCoachAction(
+                id=f"project-evaluation-blocker-{project.id}", kind="focus", title=f"Resolve the technical evaluation blocker for {project.number}",
+                detail=project.technical_support_notes.strip() or "Record the customer's failure criteria, agree corrective action with the technical team, and set the next review date.",
+                action_label="Review evaluation", href=f"/projects/{project.id}",
+            ))
+        elif project.technical_evaluation_status == "in_progress":
+            project_actions.append(DashboardCoachAction(
+                id=f"project-evaluation-{project.id}", kind="focus", title=f"Move {project.number} technical evaluation forward",
+                detail=project.technical_support_notes.strip() or "Add evaluation results, customer support needs, sample status, and the date for the next technical review.",
+                action_label="Update evaluation", href=f"/projects/{project.id}",
+            ))
+        elif project.technical_evaluation_status == "successful" and project.mass_production_status == "not_started":
+            project_actions.append(DashboardCoachAction(
+                id=f"project-production-plan-{project.id}", kind="opportunity", title=f"Prepare mass production for {project.number}",
+                detail="Technical evaluation is successful. Confirm the production quantity basis and capture the first customer release with its status and timing.",
+                action_label="Plan production", href=f"/projects/{project.id}",
+            ))
+
+        if project.mass_production_quantity_basis == "total":
+            total_status = project.mass_production_total_status
+            if project.mass_production_total_quantity > 0 and total_status == "on_hold":
+                project_actions.append(DashboardCoachAction(
+                    id=f"project-production-hold-{project.id}", kind="focus", title=f"Unblock {project.number} production",
+                    detail=f"The total {project.mass_production_total_quantity:g}-unit production plan is on hold. Record the blocker, owner, and restart date.",
+                    action_label="Review production", href=f"/projects/{project.id}",
+                ))
+            elif project.mass_production_total_quantity > 0 and total_status in ("planned", "rfq_released", "tender_submitted", "order_received", "in_production"):
+                next_action = {
+                    "planned": "Confirm the customer release date and prepare the RFQ or tender response.",
+                    "rfq_released": "Confirm the customer's RFQ response date and resolve open commercial questions.",
+                    "tender_submitted": "Track the tender decision and agree the follow-up date with the customer.",
+                    "order_received": "Confirm supply readiness and the production start date with the customer.",
+                    "in_production": "Confirm the completion plan and keep the customer updated against the committed quantity.",
+                }[total_status]
+                project_actions.append(DashboardCoachAction(
+                    id=f"project-production-total-{project.id}", kind="opportunity", title=f"Advance {project.number} total production",
+                    detail=f"{project.mass_production_total_quantity:g} total units · {total_status.replace('_', ' ')}. {next_action}",
+                    action_label="Update production", href=f"/projects/{project.id}",
+                ))
+        else:
+            releases = project.mass_production_releases or []
+            parsed_releases = [(production_period_bounds(release.period, settings.fiscal_year_start_month), release) for release in releases]
+            overdue_release = next(((bounds, release) for bounds, release in parsed_releases if bounds and bounds[1] < today_date and release.status not in ("completed", "on_hold")), None)
+            held_release = next(((bounds, release) for bounds, release in parsed_releases if release.status == "on_hold"), None)
+            upcoming_release = next(((bounds, release) for bounds, release in parsed_releases if bounds and today_date <= bounds[0] <= today_date + timedelta(days=30) and release.status == "planned"), None)
+            if held_release:
+                _, release = held_release
+                project_actions.append(DashboardCoachAction(
+                    id=f"project-release-hold-{project.id}", kind="focus", title=f"Unblock a production release for {project.number}",
+                    detail=f"The {release.period} release ({release.quantity:g} units) is on hold. Confirm the blocker, owner, and revised commitment.",
+                    action_label="Review release", href=f"/projects/{project.id}",
+                ))
+            elif overdue_release:
+                _, release = overdue_release
+                project_actions.append(DashboardCoachAction(
+                    id=f"project-release-overdue-{project.id}", kind="focus", title=f"Update the overdue {release.period} release for {project.number}",
+                    detail=f"The {release.quantity:g}-unit release is still marked {release.status.replace('_', ' ')}. Confirm the actual status and revised customer schedule.",
+                    action_label="Update release", href=f"/projects/{project.id}",
+                ))
+            elif upcoming_release:
+                _, release = upcoming_release
+                project_actions.append(DashboardCoachAction(
+                    id=f"project-release-upcoming-{project.id}", kind="opportunity", title=f"Prepare {project.number} {release.period} release",
+                    detail=f"The {release.quantity:g}-unit release is coming up. Confirm customer readiness, material availability, and the next status update.",
+                    action_label="Review release", href=f"/projects/{project.id}",
+                ))
+        historical_price_loss = next((
+            (lost_quote, old_item, project_item)
+            for project_item in project.items
+            for lost_quote in quotes if lost_quote.get("status") == "lost"
+            for old_item in lost_quote.get("items", [])
+            if (
+                (str(project_item.part_number or "").strip() and str(project_item.part_number).strip().casefold() == str(old_item.get("part_number") or "").strip().casefold())
+                or (str(project_item.model_no or "").strip() and str(project_item.model_no).strip().casefold() == str(old_item.get("model_no") or "").strip().casefold()
+                    and (not project_item.brand.strip() or not str(old_item.get("brand") or "").strip() or project_item.brand.strip().casefold() == str(old_item.get("brand") or "").strip().casefold()))
+            )
+        ), None)
+        if historical_price_loss:
+            lost_quote, old_item, project_item = historical_price_loss
+            competitor = lost_quote.get("lost_competitor_name") or "competitor not recorded"
+            competitor_price = lost_quote.get("lost_competitor_price")
+            competitor_currency = lost_quote.get("lost_competitor_currency", "INR")
+            competitor_context = f" Customer-reported competitor price: {competitor_price:,.2f} {competitor_currency} ({competitor})." if competitor_price is not None else f" Competitor pricing was not captured ({competitor})."
+            product_reference = f"PN {project_item.part_number}" if project_item.part_number else f"model {project_item.model_no}"
+            project_actions.append(DashboardCoachAction(
+                id=f"project-prior-price-loss-{project.id}", kind="focus", title=f"Review prior pricing feedback for {project.number}",
+                detail=f"{product_reference} was in lost quote {lost_quote.get('number', '')} for {lost_quote.get('customer_company', 'another customer')} ({lost_quote.get('lost_reason') or 'reason not recorded'}). Previous unit rate was ₹{float(old_item.get('unit_price') or 0):,.2f}.{competitor_context} Recheck current landed cost and the offer before quoting.",
+                action_label="Review project products", href=f"/projects/{project.id}",
+            ))
     upcoming_commitments = []
     commitment_end = today_date + timedelta(days=7)
     for collection, rows, date_field, label in (
@@ -400,7 +555,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
                 continue
             if today_date <= expected <= commitment_end:
                 upcoming_commitments.append((expected, collection, row, label))
-    if upcoming_commitments and len(project_actions) < 3:
+    if upcoming_commitments:
         expected, collection, record, label = min(upcoming_commitments, key=lambda item: item[0])
         project = next((p for p in project_summaries if p.id == record.get("project_id")), None)
         if project:
@@ -425,13 +580,50 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
             detail="Active projects have no overdue project tasks or near-term commitments flagged. Post short timeline updates as milestones are completed.",
             action_label="Review projects", href="/projects",
         ))
-    project_scores = {"project-overdue-tasks": 99, "project-commitment": 90, "project-stale": 85, "project-next-stage": 65, "project-momentum": 55}
-    project_actions = [action.model_copy(update={"priority_score": project_scores.get(action.id, 50), "signal": action.detail}) for action in project_actions]
+    project_scores = {
+        "project-overdue-tasks": 99, "project-evaluation-blocker": 98, "project-release-hold": 97, "project-production-hold": 97,
+        "project-release-overdue": 96, "project-poc-order": 93, "project-evaluation": 90,
+        "project-poc-response": 86, "project-stale": 85, "project-release-upcoming": 82, "project-evaluation-start": 81, "project-prior-price-loss": 88,
+        "project-production-total": 80, "project-production-plan": 78, "project-poc-plan": 74, "project-commitment": 72,
+        "project-next-stage": 65, "project-momentum": 55,
+    }
+    project_signal_labels = {
+        "project-overdue-tasks": "Overdue tasks",
+        "project-evaluation-blocker": "Technical blocker",
+        "project-release-hold": "Release on hold",
+        "project-production-hold": "Production on hold",
+        "project-release-overdue": "Release overdue",
+        "project-poc-order": "PoC order pending",
+        "project-evaluation": "Evaluation in progress",
+        "project-poc-response": "Customer response needed",
+        "project-stale": "No recent update",
+        "project-release-upcoming": "Release approaching",
+        "project-evaluation-start": "PoC order received",
+        "project-prior-price-loss": "Historical price loss",
+        "project-production-total": "Total production plan",
+        "project-production-plan": "Ready for production planning",
+        "project-poc-plan": "PoC plan needed",
+        "project-commitment": "Upcoming commitment",
+        "project-next-stage": "Next milestone",
+        "project-momentum": "Project health check",
+    }
+    project_actions = [action.model_copy(update={
+        "priority_score": next((score for key, score in project_scores.items() if action.id.startswith(key)), 50),
+        "signal": next((label for key, label in project_signal_labels.items() if action.id.startswith(key)), "Project action"),
+    }) for action in project_actions]
     project_actions.sort(key=lambda action: action.priority_score, reverse=True)
+    poc_projects = sum(1 for project in live_projects if project.poc_order_status in ("awaiting_order", "rfq_released", "tender_submitted"))
+    evaluation_projects = sum(1 for project in live_projects if project.technical_evaluation_status in ("in_progress", "unsuccessful"))
+    production_projects = sum(1 for project in live_projects if project.mass_production_status == "ongoing")
+    project_headline = f"{poc_projects} PoC · {evaluation_projects} technical evaluations · {production_projects} in mass production"
+    project_message = "Priorities follow the customer's journey from PoC order through technical evaluation to production releases, with overdue tasks and OEM/delivery commitments also considered."
+    if not live_projects:
+        project_headline = "No active customer projects"
+        project_message = "Create a project to track forecast quantity, PoC, technical evaluation, and staged mass-production demand."
     project_coaching = DashboardCoaching(
-        headline=f"{len(live_projects)} active project{'s' if len(live_projects) != 1 else ''} to move forward",
-        message="Project suggestions use progress history, overdue project tasks, and expected OEM or delivery dates in this workspace.",
-        actions=project_actions[:3],
+        headline=project_headline,
+        message=project_message,
+        actions=project_actions[:5],
     )
     return Dashboard(
         today=today,

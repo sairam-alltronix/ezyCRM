@@ -9,7 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Letterhead } from "@/components/Letterhead";
 import { EmptyState } from "@/components/Field";
-import { errMsg, fmtDate, inr, LOST_REASONS } from "@/lib/format";
+import { errMsg, fmtDate, inr, LOST_REASONS, money } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import type { Lead, OperationalSettings, ProjectSummary, Quote, UserPublic } from "@/lib/types";
 
@@ -18,6 +18,11 @@ type LostRow = {
   key: string; kind: LostKind; lost_date: string; reference: string; customer: string; opportunity: string;
   category: string; segment: string; remarks: string; manager: string; owner_id: string; value: number; href: string;
 };
+
+const lostRemarks = (remarks: string | undefined, competitor: string | undefined, price: number | null | undefined, currency: "INR" | "USD" | "EUR" | undefined) => [
+  remarks?.trim(),
+  competitor || price != null ? `Competitor: ${competitor || "not recorded"}${price != null ? ` · customer-reported price ${money(price, currency ?? "INR")}` : ""}` : "",
+].filter(Boolean).join(" · ");
 
 const lostDate = (history: { status: string; at: string }[], terminal: string, fallback: string) =>
   [...history].filter((event) => event.status === terminal).sort((a, b) => b.at.localeCompare(a.at))[0]?.at?.slice(0, 10) ?? fallback.slice(0, 10);
@@ -48,7 +53,7 @@ export default function LostReport() {
     const leads = (leadsQ.data ?? []).filter((lead) => lead.status === "lost").map((lead): LostRow => ({
       key: `lead:${lead.id}`, kind: "Lead", lost_date: lostDate(lead.history ?? [], "lost", lead.created_at),
       reference: `LD-${lead.id.slice(0, 8).toUpperCase()}`, customer: lead.company, opportunity: lead.requirement || lead.contact_name,
-      category: lead.lost_reason || "Not recorded", segment: lead.segment || lead.source || "—", remarks: lead.lost_remarks || "",
+      category: lead.lost_reason || "Not recorded", segment: lead.segment || lead.source || "—", remarks: lostRemarks(lead.lost_remarks, lead.lost_competitor_name, lead.lost_competitor_price, lead.lost_competitor_currency),
       manager: ownerName(lead.owner_id), owner_id: lead.owner_id ?? "",
       value: Number(lead.estimated_value || 0), href: "/leads",
     }));
@@ -62,7 +67,7 @@ export default function LostReport() {
     const quotes = (quotesQ.data ?? []).filter((quote) => quote.status === "lost").map((quote): LostRow => ({
       key: `quote:${quote.id}`, kind: "Quote", lost_date: lostDate(quote.history ?? [], "lost", quote.created_at),
       reference: quote.number, customer: quote.customer_company, opportunity: quote.subject || quote.project_name,
-      category: quote.lost_reason || "Not recorded", segment: quote.customer?.segment || "—", remarks: quote.lost_remarks || "",
+      category: quote.lost_reason || "Not recorded", segment: quote.customer?.segment || "—", remarks: lostRemarks(quote.lost_remarks, quote.lost_competitor_name, quote.lost_competitor_price, quote.lost_competitor_currency),
       manager: ownerName(quote.owner_id),
       owner_id: quote.owner_id ?? "", value: Number(quote.totals?.total || 0), href: `/quotes/${quote.id}`,
     }));

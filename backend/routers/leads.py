@@ -44,10 +44,20 @@ async def update_lead_status(id: str, body: StatusUpdate):
     if body.status == "lost":
         if body.reason not in LOST_REASONS:
             raise HTTPException(status_code=422, detail="Pick a reason for losing this lead")
+        if body.reason == "Price too high" and (not body.competitor_name.strip() or body.competitor_price is None or body.competitor_price <= 0):
+            raise HTTPException(status_code=422, detail="Enter the competitor and the price shared by the customer")
         remarks = (body.remarks or body.note).strip()
         note = f"Lost: {body.reason}" + (f" · {remarks}" if remarks else "")
-        return Lead(**await set_status("leads", id, "lost", note, LEAD_STATUSES, {"lost_reason": body.reason, "lost_remarks": remarks}))
-    return Lead(**await set_status("leads", id, body.status, body.note, LEAD_STATUSES, {"lost_reason": "", "lost_remarks": ""}))
+        return Lead(**await set_status("leads", id, "lost", note, LEAD_STATUSES, {
+            "lost_reason": body.reason, "lost_remarks": remarks,
+            "lost_competitor_name": body.competitor_name.strip(),
+            "lost_competitor_price": body.competitor_price,
+            "lost_competitor_currency": body.competitor_currency,
+        }))
+    return Lead(**await set_status("leads", id, body.status, body.note, LEAD_STATUSES, {
+        "lost_reason": "", "lost_remarks": "", "lost_competitor_name": "",
+        "lost_competitor_price": None, "lost_competitor_currency": "INR",
+    }))
 
 
 @router.post("/leads/{id}/convert-to-customer", response_model=Customer)

@@ -52,6 +52,15 @@ class PasswordActivation(BaseModel):
     password: str = Field(min_length=12, max_length=72)
 
 
+class ForgotPasswordInput(BaseModel):
+    email: EmailStr
+
+    @field_validator("email")
+    @classmethod
+    def normalize_forgot_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
 class SetupInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: EmailStr
