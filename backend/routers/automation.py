@@ -7,6 +7,7 @@ from pymongo.errors import DuplicateKeyError
 
 from lib.auth import admin_user
 from lib.db import db
+from lib.task_notifications import notify_task_assigned
 from lib.dates import today_iso
 from lib.crud import record_audit
 from models.crm import AutomationRule, Reminder
@@ -178,6 +179,8 @@ async def run_automation() -> dict:
                 continue
             calendar_updates = await sync_reminder_calendar(doc, assignee_id or owner_id or "")
             await db.reminders.update_one({"id": doc["id"]}, {"$set": calendar_updates})
+            if assignee_id:
+                await notify_task_assigned(doc, assignee_id, "EzyCRM task automation")
             await record_audit("created", "reminders", doc["id"], doc["title"], after=doc, owner_id=owner_id,
                                actor={"id": "system", "name": "Task automation", "role": "system"})
             created += 1

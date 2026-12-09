@@ -9,7 +9,8 @@ from lib.crud import audit_created, audit_updated, aware, delete_or_404, get_or_
 from lib.dates import today_iso
 from lib.db import db
 from lib.email import send_email
-from models.crm import DigestResult, Reminder, ReminderInput, ReminderOut
+from lib.task_notifications import notify_task_assigned
+from models.crm import DigestResult, Reminder, ReminderInput, ReminderOut, TaskNotification
 from routers.google_calendar import sync_reminder_calendar
 
 router = APIRouter(tags=["reminders"])
@@ -60,6 +61,46 @@ async def list_reminders(user: dict = Depends(current_user)):
     return [to_out(d, today) for d in docs]
 
 
+@router.get("/notifications", response_model=list[TaskNotification])
+async def list_notifications(user: dict = Depends(current_user)):
+    return await db.task_notifications.find(
+        {"recipient_id": user["id"], "dismissed": {"$ne": True}}, {"_id": 0}
+    ).sort("created_at", -1).to_list(100)
+
+
+@router.patch("/notifications/{notification_id}/read", response_model=TaskNotification)
+async def read_notification(notification_id: str, user: dict = Depends(current_user)):
+    result = await db.task_notifications.find_one_and_update(
+        {"id": notification_id, "recipient_id": user["id"]},
+        {"$set": {"read_at": datetime.now(timezone.utc)}},
+        return_document=True,
+        projection={"_id": 0},
+    )
+    if not result:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return TaskNotification(**result)
+
+
+@router.post("/notifications/read-all")
+async def read_all_notifications(user: dict = Depends(current_user)):
+    await db.task_notifications.update_many(
+        {"recipient_id": user["id"], "read_at": None, "dismissed": {"$ne": True}},
+        {"$set": {"read_at": datetime.now(timezone.utc)}},
+    )
+    return {"ok": True}
+
+
+@router.delete("/notifications/{notification_id}")
+async def dismiss_notification(notification_id: str, user: dict = Depends(current_user)):
+    result = await db.task_notifications.update_one(
+        {"id": notification_id, "recipient_id": user["id"]},
+        {"$set": {"dismissed": True}},
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Notification not found")
+    return {"ok": True}
+
+
 async def _task_assignment(body: ReminderInput, user: dict) -> tuple[str, str, str | None]:
     owner_id = user.get("manager_id") if user.get("role") == "coordinator" else user.get("id")
     target_id = body.assigned_to_id or user["id"]
@@ -87,6 +128,8 @@ async def create_reminder(body: ReminderInput, user: dict = Depends(current_user
     stored.update(await sync_reminder_calendar(stored, user["id"]))
     await db.reminders.insert_one(stored)
     await audit_created("reminders", stored)
+    if target_id != user["id"]:
+        await notify_task_assigned(stored, target_id, user.get("name", "A teammate"))
     return to_out(stored, today_iso())
 
 
@@ -103,6 +146,8 @@ async def update_reminder(id: str, body: ReminderInput, user: dict = Depends(cur
     await db.reminders.update_one({"id": id}, {"$set": {**updates, **sync_updates}})
     updated = await get_or_404("reminders", id)
     await audit_updated("reminders", before, updated)
+    if target_id != user["id"] and target_id != before.get("assigned_to_id"):
+        await notify_task_assigned(updated, target_id, user.get("name", "A teammate"))
     return to_out(updated, today_iso())
 
 

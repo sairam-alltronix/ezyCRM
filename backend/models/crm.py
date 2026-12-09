@@ -505,6 +505,20 @@ class Reminder(ReminderInput):
 
 class ReminderOut(Reminder):
     bucket: Literal["overdue", "today", "upcoming", "done"]
+
+
+class TaskNotification(BaseModel):
+    id: str = Field(default_factory=_id)
+    recipient_id: str
+    task_id: str
+    task_title: str
+    task_due_date: str
+    task_priority: Literal["low", "normal", "high", "urgent"] = "normal"
+    task_entity_label: str = ""
+    assigned_by_name: str = ""
+    created_at: datetime = Field(default_factory=_now)
+    read_at: Optional[datetime] = None
+    dismissed: bool = False
     calendar_sync_status: Literal["not_connected", "synced", "error"] = "not_connected"
     calendar_sync_error: str = ""
 

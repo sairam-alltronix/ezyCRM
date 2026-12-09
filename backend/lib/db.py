@@ -71,6 +71,11 @@ INDEXES["reminders"] = [
     IndexModel([("automation_key", ASCENDING)], name="automation_key_unique", unique=True, partialFilterExpression={"automation_key": {"$type": "string"}}),
     IndexModel([("assigned_to_id", ASCENDING), ("due_date", ASCENDING)], name="assignee_due"),
 ]
+INDEXES["task_notifications"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("recipient_id", ASCENDING), ("created_at", DESCENDING)], name="recipient_recent"),
+    IndexModel([("recipient_id", ASCENDING), ("read_at", ASCENDING), ("dismissed", ASCENDING)], name="recipient_unread"),
+]
 INDEXES["users"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
     IndexModel([("manager_id", ASCENDING), ("role", ASCENDING)], name="manager_team"),

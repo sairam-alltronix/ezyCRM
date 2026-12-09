@@ -1,12 +1,12 @@
-import { useEffect, useState } from "react";
-import { NavLink, Outlet, useLocation } from "react-router-dom";
-import { useQuery } from "@tanstack/react-query";
+import { useEffect, useRef, useState } from "react";
+import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BellRing, BookOpen, Boxes, Building2, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, Receipt, Settings2, ShoppingBag, Truck, UserCheck, UsersRound, Wrench,
+  Bell, BellRing, BookOpen, Boxes, Building2, CalendarClock, CheckCheck, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, Receipt, Settings2, ShoppingBag, Truck, UserCheck, UsersRound, Wrench, X,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
-import { apiGet } from "@/lib/api";
-import type { Dashboard, OperationalSettings, SettingsOut } from "@/lib/types";
+import { apiGet, apiPatch, apiPost } from "@/lib/api";
+import type { Dashboard, OperationalSettings, SettingsOut, TaskNotification } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
@@ -45,9 +45,14 @@ const NAV_SECTIONS = [
 
 export default function AppShell() {
   const { pathname } = useLocation();
+  const navigate = useNavigate();
   const { user, signOut } = useAuth();
   const { applyCompanyLogoTheme } = useTheme();
+  const queryClient = useQueryClient();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [assignmentToasts, setAssignmentToasts] = useState<TaskNotification[]>([]);
+  const seenNotificationIds = useRef<Set<string> | null>(null);
   const nav = [
     ...(user.role === "admin" ? NAV : NAV.filter((item) => item.id !== "settings")),
     ...(user.role === "admin" || user.role === "manager" ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
@@ -56,6 +61,36 @@ export default function AppShell() {
   const primaryIds = new Set(mobilePrimary.map((item) => item.id));
   const isMoreActive = !nav.some((item) => primaryIds.has(item.id) && (item.path === "/" ? pathname === "/" : pathname.startsWith(item.path)));
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => apiGet<Dashboard>("/dashboard") });
+  const notifications = useQuery({
+    queryKey: ["task-notifications", user.id], queryFn: () => apiGet<TaskNotification[]>("/notifications"),
+    refetchInterval: 20_000, refetchIntervalInBackground: false,
+  });
+  const unreadNotifications = (notifications.data ?? []).filter((item) => !item.read_at).length;
+  const readNotification = useMutation({
+    mutationFn: (id: string) => apiPatch<TaskNotification>(`/notifications/${id}/read`, {}),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["task-notifications", user.id] }),
+  });
+  const readAllNotifications = useMutation({
+    mutationFn: () => apiPost<{ ok: boolean }>("/notifications/read-all", {}),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["task-notifications", user.id] }),
+  });
+  useEffect(() => {
+    const rows = notifications.data;
+    if (!rows) return;
+    if (seenNotificationIds.current === null) {
+      seenNotificationIds.current = new Set(rows.map((row) => row.id));
+      return;
+    }
+    const fresh = rows.filter((row) => !seenNotificationIds.current?.has(row.id));
+    for (const row of rows) seenNotificationIds.current.add(row.id);
+    if (fresh.length) setAssignmentToasts((current) => [...fresh, ...current].slice(0, 3));
+  }, [notifications.data]);
+  const openTask = (item: TaskNotification) => {
+    readNotification.mutate(item.id);
+    setNotificationsOpen(false);
+    setAssignmentToasts((current) => current.filter((row) => row.id !== item.id));
+    navigate("/reminders");
+  };
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => apiGet<SettingsOut>("/settings"), enabled: user.role === "admin" });
   const operational = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const companyName = operational.data?.company_name?.trim() || settings.data?.company_name?.trim() || "Company";
@@ -136,6 +171,26 @@ export default function AppShell() {
             <span className="hidden max-w-40 truncate text-xs text-muted-foreground lg:inline" title={user.email}>{user.name}</span>
             <span className="md:hidden"><ReminderDialog compact triggerTestId="header-quick-reminder-mobile-button" /></span>
             <span className="hidden md:inline-flex"><ReminderDialog triggerLabel="Quick reminder" triggerTestId="header-quick-reminder-button" /></span>
+            <Sheet open={notificationsOpen} onOpenChange={setNotificationsOpen}>
+              <SheetTrigger render={<Button variant="ghost" size="sm" className="relative h-9 w-9 px-0" aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}`} data-testid="notifications-button" />}>
+                <Bell className="size-4" />
+                {unreadNotifications > 0 && <span data-testid="notifications-unread-count" className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-red-500 px-1 text-center text-[9px] leading-4 text-white">{unreadNotifications > 99 ? "99+" : unreadNotifications}</span>}
+              </SheetTrigger>
+              <SheetContent side="right" className="w-[min(100vw,26rem)] max-w-md gap-0 p-0" data-testid="notifications-panel">
+                <SheetHeader className="border-b border-border pr-12">
+                  <div className="flex items-center justify-between gap-3"><SheetTitle>Notifications</SheetTitle>{unreadNotifications > 0 && <Button variant="ghost" size="sm" className="h-8 text-xs" disabled={readAllNotifications.isPending} onClick={() => readAllNotifications.mutate()}><CheckCheck className="size-3.5" />Mark all read</Button>}</div>
+                  <p className="text-xs text-muted-foreground">Task assignments and updates for you.</p>
+                </SheetHeader>
+                <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                  {notifications.isLoading ? <p className="p-5 text-center text-sm text-muted-foreground">Loading notifications…</p>
+                    : notifications.data?.length ? <div className="space-y-2">{notifications.data.map((item) => <button key={item.id} type="button" onClick={() => openTask(item)} data-testid={`notification-${item.id}`} className={cn("w-full rounded-xl border p-3 text-left transition-colors hover:bg-secondary/70", item.read_at ? "border-border bg-background" : "border-sky-500/30 bg-sky-500/5")}>
+                      <div className="flex items-start gap-3"><span className={cn("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg", item.read_at ? "bg-secondary text-muted-foreground" : "bg-sky-500/10 text-sky-500")}><BellRing className="size-4" /></span><span className="min-w-0 flex-1"><span className="flex items-start justify-between gap-2"><strong className="text-sm">Task assigned to you</strong><span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium capitalize", item.task_priority === "urgent" || item.task_priority === "high" ? "bg-red-500/10 text-red-500" : "bg-secondary text-muted-foreground")}>{item.task_priority}</span></span><span className="mt-1 block break-words text-sm">{item.task_title}</span><span className="mt-1 block text-xs text-muted-foreground">{item.assigned_by_name ? `Assigned by ${item.assigned_by_name} · ` : ""}Due {item.task_due_date}</span>{item.task_entity_label && <span className="mt-1 block truncate text-xs text-muted-foreground">{item.task_entity_label}</span>}<span className="mt-1 block text-[10px] text-muted-foreground">{new Date(item.created_at).toLocaleString()}</span></span></div>
+                    </button>)}</div>
+                    : <div className="px-5 py-12 text-center"><Bell className="mx-auto mb-3 size-8 text-muted-foreground/60" /><p className="text-sm font-medium">You’re all caught up</p><p className="mt-1 text-xs text-muted-foreground">New tasks assigned to you will appear here.</p></div>}
+                </div>
+                <div className="border-t border-border p-3"><Button variant="outline" className="w-full" onClick={() => { setNotificationsOpen(false); navigate("/reminders"); }}>Open tasks</Button></div>
+              </SheetContent>
+            </Sheet>
             <ThemeToggle />
             <Button variant="ghost" size="sm" className="h-9 w-9 px-0 sm:h-7 sm:w-auto sm:px-2.5" onClick={() => void signOut()} data-testid="sign-out-button" aria-label="Sign out">
               <LogOut className="size-4" /><span className="hidden sm:inline">Sign out</span>
@@ -177,6 +232,11 @@ export default function AppShell() {
           <Button variant="outline" className="mt-2 w-full" onClick={() => void signOut()} data-testid="mobile-sign-out-button"><LogOut className="size-4" /> Sign out</Button>
         </SheetContent>
       </Sheet>
+      <div aria-live="polite" aria-relevant="additions" className="pointer-events-none fixed bottom-20 right-3 z-[60] flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-2 md:bottom-4 md:right-5">
+        {assignmentToasts.map((item) => <article key={item.id} role="status" data-testid={`assignment-toast-${item.id}`} className="pointer-events-auto rounded-xl border border-sky-500/30 bg-popover p-4 text-popover-foreground shadow-xl shadow-black/10">
+          <div className="flex items-start gap-3"><span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-500"><BellRing className="size-4" /></span><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold text-sky-500">New task assigned</p><p className="mt-1 break-words text-sm font-semibold">{item.task_title}</p></div><Button variant="ghost" size="icon-sm" aria-label="Dismiss notification card" onClick={() => setAssignmentToasts((current) => current.filter((row) => row.id !== item.id))}><X className="size-4" /></Button></div><p className="mt-1 text-xs text-muted-foreground">{item.assigned_by_name ? `Assigned by ${item.assigned_by_name} · ` : ""}Due {item.task_due_date}</p>{item.task_entity_label && <p className="mt-1 truncate text-xs text-muted-foreground">{item.task_entity_label}</p>}<div className="mt-3 flex items-center justify-between"><span className="inline-flex items-center gap-1 text-[11px] capitalize text-muted-foreground"><CalendarClock className="size-3.5" />{item.task_priority} priority</span><Button size="sm" className="h-7" onClick={() => openTask(item)}>View task</Button></div></div></div>
+        </article>)}
+      </div>
     </div>
   );
 }

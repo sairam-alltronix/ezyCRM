@@ -474,6 +474,19 @@ export interface Reminder extends ReminderInput {
   automation_rule?: string;
 }
 
+export interface TaskNotification {
+  id: string;
+  task_id: string;
+  task_title: string;
+  task_due_date: string;
+  task_priority: "low" | "normal" | "high" | "urgent";
+  task_entity_label: string;
+  assigned_by_name: string;
+  created_at: string;
+  read_at: string | null;
+  dismissed: boolean;
+}
+
 export interface GoogleCalendarStatus {
   configured: boolean;
   connected: boolean;
