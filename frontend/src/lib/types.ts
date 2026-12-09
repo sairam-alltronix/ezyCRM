@@ -226,6 +226,18 @@ export interface ProjectInput {
   business_type: "trading" | "manufacturing";
   items: LineItem[];
   customer_id?: string | null;
+  division_department: string;
+  volume_forecast_quantity: number;
+  volume_forecast_basis: "total" | "annual" | "yoy";
+  poc_order_status: "not_planned" | "awaiting_order" | "rfq_released" | "tender_submitted" | "received";
+  poc_quantity: number;
+  technical_evaluation_status: "not_started" | "in_progress" | "successful" | "unsuccessful";
+  technical_support_notes: string;
+  mass_production_status: "not_started" | "ongoing" | "completed";
+  mass_production_quantity_basis: "total" | "yoy" | "mom" | "qoq";
+  mass_production_total_quantity: number;
+  mass_production_total_status: "planned" | "rfq_released" | "tender_submitted" | "order_received" | "in_production" | "completed" | "on_hold";
+  mass_production_releases: { period: string; quantity: number; status: "planned" | "rfq_released" | "tender_submitted" | "order_received" | "in_production" | "completed" | "on_hold"; notes: string }[];
   name: string;
   customer_company: string;
   contact_name: string;
@@ -237,6 +249,7 @@ export interface ProjectInput {
   salesperson_name: string;
   salesperson_email: string; // CC'd on despatch emails
   manufacturing_status: "not_started" | "in_progress" | "completed";
+  team_member_ids: string[];
 }
 
 export interface Project extends ProjectInput {
@@ -249,6 +262,7 @@ export interface Project extends ProjectInput {
   lost_remarks?: string;
   created_at: string;
   history: HistoryEvent[];
+  team_members?: { id: string; name: string; role: "manager" | "coordinator" }[];
 }
 
 export interface ProjectProgressUpdate {
@@ -313,6 +327,9 @@ export interface QuoteRevision {
   totals: Totals;
   usd_rate: number;
   eur_rate: number;
+  freight_percent: number;
+  duty_percent: number;
+  clearing_percent: number;
   note: string;
   created_at: string;
 }
@@ -519,6 +536,8 @@ export interface CompanySettings {
   quote_terms: string;
   payment_term_options: string[];
   unit_options: string[];
+  fiscal_year_start_month: number;
+  fiscal_year_dropdown_years: number;
   default_usd_rate: number;
   default_eur_rate: number;
   default_margin_percent: number;
@@ -647,12 +666,17 @@ export interface Dashboard {
   manufacturing_queue: ProjectSummary[];
   activity: ActivityItem[];
   lost_reasons: LostReasonStat[];
+  lost_leads_count: number;
+  lost_quotes_count: number;
+  cancelled_projects_count: number;
+  lost_pipeline_value_inr: number;
   coaching: DashboardCoaching;
   project_coaching: DashboardCoaching;
   actual_revenue_inr: number | null;
   actual_gross_profit_inr: number | null;
   actual_margin_percent: number | null;
   actual_cost_coverage_percent: number;
+  posted_sales_invoice_count: number;
   monthly_target_inr: number | null;
   target_achievement_percent: number | null;
 }
@@ -666,6 +690,8 @@ export interface DashboardCoaching {
 export interface DashboardCoachAction {
   id: string;
   kind: "win" | "focus" | "opportunity";
+  priority_score: number;
+  signal: string;
   title: string;
   detail: string;
   action_label: string;

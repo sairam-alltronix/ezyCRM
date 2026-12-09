@@ -72,6 +72,18 @@ export default function PrintQuote() {
     style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2,
   }).format(amount || 0);
   const linkedPi = projQ.data?.pis.find((pi) => pi.quote_id === quote?.id);
+  const productionBasisLabel = p ? ({ total: "Total quantity", yoy: "Year-on-year", mom: "Month-on-month", qoq: "Quarter-on-quarter" } as const)[p.mass_production_quantity_basis] : "";
+  const readableStatus = (value: string) => value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+  const projectCommercialPlan = p && <section className="border-b border-slate-500">
+    <div className="border-b border-slate-300 bg-slate-100 px-3 py-2 font-semibold uppercase tracking-wide text-slate-600">Project forecast and production plan</div>
+    <table className="w-full border-collapse"><tbody>
+      <tr><Cell>Project status</Cell><Cell>{readableStatus(p.status)}</Cell><Cell>Initial forecast</Cell><Cell>{p.volume_forecast_quantity || "—"} · {readableStatus(p.volume_forecast_basis)}</Cell></tr>
+      <tr><Cell>PoC order</Cell><Cell>{readableStatus(p.poc_order_status)}{p.poc_quantity ? ` · ${p.poc_quantity} units` : ""}</Cell><Cell>Technical evaluation</Cell><Cell>{readableStatus(p.technical_evaluation_status)}</Cell></tr>
+      <tr><Cell>Mass production</Cell><Cell>{readableStatus(p.mass_production_status)}</Cell><Cell>Quantity basis</Cell><Cell>{productionBasisLabel}</Cell></tr>
+      {p.mass_production_quantity_basis === "total" ? <tr><Cell>Total quantity</Cell><Cell>{p.mass_production_total_quantity} units</Cell><Cell>Quantity status</Cell><Cell>{readableStatus(p.mass_production_total_status)}</Cell></tr> : (p.mass_production_releases ?? []).map((release, index) => <tr key={index}><Cell>{release.period || `${productionBasisLabel} release`}</Cell><Cell>{release.quantity} units</Cell><Cell>Status</Cell><Cell>{readableStatus(release.status)}{release.notes ? ` · ${release.notes}` : ""}</Cell></tr>)}
+    </tbody></table>
+    <p className="px-3 py-2 text-[9px] text-slate-600">Quoted rates are specific to this quotation revision. Rates and totals may change for later release quantities or future quotations.</p>
+  </section>;
 
   return (
     <div className="min-h-screen bg-slate-200 py-8 text-slate-900 print:bg-white print:py-0">
@@ -120,6 +132,7 @@ export default function PrintQuote() {
                   ...(user.role === "admin" ? [["Sales / Product Manager", managerName] as [string, string]] : []),
                 ].map(([label, value]) => <tr key={label} className="border-b border-slate-300 last:border-0"><td className="w-36 px-3 py-1.5 text-slate-500">{label}</td><td className="px-3 py-1.5 font-medium">{value}</td></tr>)}</tbody></table>
               </section>
+              {projectCommercialPlan}
               <div className="grid grid-cols-3 border-b border-slate-500">
                 <div className="border-r border-slate-400 p-3"><div className="text-slate-500">Quote subtotal (ex GST)</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.subtotal)}</div></div>
                 <div className="border-r border-slate-400 p-3"><div className="text-slate-500">GST</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.tax)}</div></div>
@@ -181,6 +194,7 @@ export default function PrintQuote() {
               </table>
             </section>
 
+            {projectCommercialPlan}
             <p className="px-4 py-3 text-slate-700">Dear Sir/Madam, thank you for your enquiry. We are pleased to quote our best prices as below:</p>
 
             <table className="w-full border-collapse" data-testid="print-items-table">

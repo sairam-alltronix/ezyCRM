@@ -151,7 +151,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
       }}
     >
       <SettingsSection title="Company and bank details" description="Company identity, branding, address, and quotation bank information." icon={<Building2 className="size-4" />} defaultOpen testId="settings-section-company">
-      <div className="grid min-w-0 gap-5 lg:grid-cols-2">
+      <div className="grid min-w-0 gap-5 2xl:grid-cols-2">
       <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
         <h2 className="text-base font-semibold">Company details (printed on quotations & reports)</h2>
         <div className="flex items-center gap-4 rounded-lg border border-dashed border-border p-3" data-testid="settings-logo">
@@ -197,7 +197,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
       </div>
       </SettingsSection>
       <SettingsSection title="Sales and pricing" description="Quotation defaults, customer payment terms, and manager targets." icon={<SlidersHorizontal className="size-4" />} testId="settings-section-sales">
-      <div className="grid gap-5 lg:grid-cols-2">
+      <div className="grid gap-5 2xl:grid-cols-2">
       <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
           <h2 className="text-base font-semibold">Quotation defaults</h2>
           {area("quote_terms", "Pre-filled on every new quote (editable per quote)", 7)}
@@ -211,6 +211,12 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
             {numf("default_clearing_percent", "Default clearing % (USD lines)")}
           </div>
         </Panel>
+      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-fiscal-year">
+        <div><h2 className="text-base font-semibold">Fiscal year configuration</h2><p className="mt-1 text-xs text-muted-foreground">Set the start month and how many fiscal years are available in YoY and QoQ release schedules.</p></div>
+        <Field label="Fiscal year starts in"><select data-testid="settings-fiscal-year-start-month" className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.fiscal_year_start_month} onChange={(event) => setF({ ...f, fiscal_year_start_month: Number(event.target.value) })}>{["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].map((month, index) => <option key={month} value={index + 1}>{month}</option>)}</select></Field>
+        <Field label="Fiscal years available in release dropdowns"><Input data-testid="settings-fiscal-year-dropdown-years" type="number" min={5} max={100} step={1} value={f.fiscal_year_dropdown_years} onChange={(event) => setF({ ...f, fiscal_year_dropdown_years: Math.min(100, Math.max(5, Number(event.target.value || 5))) })} /></Field>
+        <p className="text-xs text-muted-foreground">The list moves forward with the current fiscal year. Increase this value to plan farther ahead. Periods are labeled with start and end years, for example FY 2027-28. Existing project releases are retained.</p>
+      </Panel>
       <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-payment-terms">
         <div><h2 className="text-base font-semibold">Customer payment terms</h2><p className="mt-1 text-xs text-muted-foreground">Manage the choices shown when recording a customer PI or Sales Order / OA. Terms containing an advance require a PI; credit, net-day, PDC, and against-delivery terms select Sales Order / OA.</p></div>
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -247,7 +253,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           {f.unit_options.length ? f.unit_options.map((unit) => <div key={unit} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span>{unit}</span><Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${unit}`} onClick={() => setF((current) => ({ ...current, unit_options: current.unit_options.filter((item) => item !== unit) }))}><Trash2 className="size-4" /></Button></div>) : <div className="p-3 text-sm text-muted-foreground">No units configured. Add a unit before saving product details.</div>}
         </div>
       </Panel>
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6 lg:col-span-2" data-testid="settings-sales-targets">
+      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6 2xl:col-span-2" data-testid="settings-sales-targets">
         <div><h2 className="text-base font-semibold">Monthly sales targets</h2><p className="mt-1 text-xs text-muted-foreground">Set one INR target per manager and month. Targets are compared with posted invoices excluding GST.</p></div>
         <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr_1fr_auto] sm:items-end">
           <Field label="Sales / Product Manager"><select className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={targetManagerId} onChange={(event) => setTargetManagerId(event.target.value)}><option value="">Select manager</option>{(managersQ.data ?? []).map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}</select></Field>

@@ -80,6 +80,29 @@ def _company_key(company: str) -> str:
     return " ".join(company.casefold().split())
 
 
+async def migrate_company_master() -> None:
+    """Merge duplicate parent companies globally and repoint their customer contacts."""
+    companies = await db.companies.find({}, {"_id": 0}).sort("created_at", 1).to_list(100000)
+    canonical_by_key: dict[str, dict[str, Any]] = {}
+    for company in companies:
+        key = _company_key(company.get("name", ""))
+        if not key:
+            continue
+        canonical = canonical_by_key.get(key)
+        if canonical is None:
+            canonical = company
+            canonical_by_key[key] = canonical
+            if company.get("name_key") != key:
+                await db.companies.update_one({"id": company["id"]}, {"$set": {"name_key": key}})
+            continue
+        duplicate_id = company["id"]
+        await db.customers.update_many(
+            {"company_id": duplicate_id},
+            {"$set": {"company_id": canonical["id"], "company": canonical["name"], "company_key": key}},
+        )
+        await db.companies.delete_one({"id": duplicate_id})
+
+
 async def migrate_customer_keys() -> None:
     """Add normalized company/division keys before enforcing the composite unique index."""
     async for customer in db.customers.find(

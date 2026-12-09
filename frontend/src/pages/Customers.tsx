@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { Building2, Mail, MapPin, Pencil, Phone, Plus, Search, Users } from "lucide-react";
+import { Building2, Pencil, Plus, Search, Users } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -23,6 +23,8 @@ export default function Customers() {
   const { user } = useAuth();
   const isDirector = user.role === "admin";
   const [search, setSearch] = useState("");
+  const [companyFilter, setCompanyFilter] = useState("all");
+  const [segmentFilter, setSegmentFilter] = useState("all");
   const [open, setOpen] = useState(false);
   const [editing, setEditing] = useState<Customer | null>(null);
   const [form, setForm] = useState<CustomerInput>(blankCustomer());
@@ -33,19 +35,24 @@ export default function Customers() {
   const companiesQuery = useQuery({ queryKey: ["companies"], queryFn: () => apiGet<import("@/lib/types").Company[]>("/companies") });
   const customers = customersQuery.data ?? [];
   const companies = companiesQuery.data ?? [];
+  const segmentOptions = [...new Set(customers.map((customer) => customer.segment).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const save = useCrmMutation(({ id, body }: { id?: string; body: CustomerInput }) =>
     id ? apiPut<Customer>(`/customers/${id}`, body) : apiPost<Customer>("/customers", body), {
     success: editing ? "Customer updated" : "Customer added",
     onSuccess: () => setOpen(false),
   });
   const saveCompany = useCrmMutation((body: { name: string }) => apiPost("/companies", body), {
-    success: "Company added",
+    success: "Company ready",
     onSuccess: () => { setCompanyOpen(false); setCompanyName(""); },
   });
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase();
-    return customers.filter((customer) => !term || `${customer.customer_number} ${customer.company} ${customer.segment} ${customer.division_department} ${customer.contact_name} ${customer.email} ${customer.phone} ${customer.gstin}`.toLowerCase().includes(term));
-  }, [customers, search]);
+    return customers.filter((customer) =>
+      (companyFilter === "all" || customer.company_id === companyFilter)
+      && (segmentFilter === "all" || customer.segment === segmentFilter)
+      && (!term || `${customer.customer_number} ${customer.company} ${customer.segment} ${customer.division_department} ${customer.contact_name} ${customer.email} ${customer.phone} ${customer.gstin}`.toLowerCase().includes(term)),
+    );
+  }, [customers, search, companyFilter, segmentFilter]);
   const newCustomer = () => { setEditing(null); setForm(blankCustomer()); setOpen(true); };
   const editCustomer = (customer: Customer) => {
     setEditing(customer);
@@ -59,25 +66,35 @@ export default function Customers() {
     <TabsList className="mb-4"><TabsTrigger value="customers" data-testid="customer-master-customers-tab"><Users className="mr-1.5 size-4" />Customers <span className="ml-1 font-mono text-xs">{customers.length}</span></TabsTrigger><TabsTrigger value="companies" data-testid="customer-master-companies-tab"><Building2 className="mr-1.5 size-4" />Companies <span className="ml-1 font-mono text-xs">{companies.length}</span></TabsTrigger></TabsList>
     <TabsContent value="customers">
     <Panel>
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-        <p className="text-sm text-muted-foreground">{customers.length} {customers.length === 1 ? "customer" : "customers"}</p>
-        <div className="relative w-full sm:w-80"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input className="pl-9" data-testid="customer-search-input" placeholder="Search customers..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+      <div className="grid gap-2 border-b border-border px-4 py-3 sm:grid-cols-2 xl:grid-cols-4">
+        <div className="relative sm:col-span-2"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input className="pl-9" data-testid="customer-search-input" placeholder="Search contact, email, phone, GSTIN..." value={search} onChange={(event) => setSearch(event.target.value)} /></div>
+        <select aria-label="Filter contacts by company" data-testid="customer-company-filter" className="h-9 rounded-md border border-input bg-background px-3 text-sm" value={companyFilter} onChange={(event) => setCompanyFilter(event.target.value)}><option value="all">All companies</option>{companies.map((company) => <option key={company.id} value={company.id}>{company.name}</option>)}</select>
+        <select aria-label="Filter contacts by segment" data-testid="customer-segment-filter" className="h-9 rounded-md border border-input bg-background px-3 text-sm" value={segmentFilter} onChange={(event) => setSegmentFilter(event.target.value)}><option value="all">All segments</option>{segmentOptions.map((segment) => <option key={segment} value={segment}>{segment}</option>)}</select>
+        <p className="text-xs text-muted-foreground sm:col-span-2 xl:col-span-4">Showing {rows.length} of {customers.length} contact records</p>
       </div>
-      <div className="divide-y divide-border">
-        {rows.map((customer) => <div key={customer.id} className="grid gap-3 px-4 py-4 sm:grid-cols-[minmax(0,1.3fr)_minmax(0,1fr)_minmax(0,1fr)_auto] sm:items-center" data-testid={`customer-row-${customer.id}`}>
-          <div className="min-w-0"><div className="flex items-center gap-2 font-medium"><Building2 className="size-4 shrink-0 text-sky-500" /><Link to={`/customers/${customer.id}`} className="truncate hover:text-sky-400 hover:underline" data-testid={`customer-detail-link-${customer.id}`}>{customer.company}</Link></div><div className="mt-1 pl-6 font-mono text-[11px] text-muted-foreground">{customer.customer_number}{customer.division_department ? ` · ${customer.division_department}` : ""}</div>{customer.segment && <div className="mt-1 pl-6 text-[11px] text-sky-500">{customer.segment}</div>}{customer.gstin && <div className="mt-1 pl-6 font-mono text-[11px] text-muted-foreground">GSTIN {customer.gstin}</div>}{isDirector && <div className="mt-1 pl-6 text-[11px] text-muted-foreground" data-testid={`customer-creator-${customer.id}`}>Created by: <span className="text-foreground">{customer.created_by_name || "Unknown"}</span></div>}</div>
-          <div className="min-w-0 text-xs text-muted-foreground">{customer.contact_name && <div className="truncate text-foreground">{customer.contact_name}</div>}{customer.email && <div className="mt-1 flex items-center gap-1.5 truncate"><Mail className="size-3 shrink-0" />{customer.email}</div>}</div>
-          <div className="min-w-0 text-xs text-muted-foreground">{customer.phone && <div className="flex items-center gap-1.5"><Phone className="size-3 shrink-0" />{customer.phone}</div>}{customer.billing_address && <div className="mt-1 flex items-start gap-1.5"><MapPin className="mt-0.5 size-3 shrink-0" /><span className="line-clamp-2">{customer.billing_address}</span></div>}</div>
-          <div className="flex justify-end gap-1"><Button variant="ghost" size="icon-sm" title="Edit customer" data-testid={`edit-customer-${customer.id}`} onClick={() => editCustomer(customer)}><Pencil className="size-3.5" /></Button><DeleteButton path={`/customers/${customer.id}`} label="Customer" testId={`delete-customer-${customer.id}`} /></div>
-        </div>)}
-      </div>
-      {rows.length === 0 && <EmptyState text={customersQuery.isLoading ? "Loading customers..." : customersQuery.isError ? "Customer records are unavailable." : search ? "No matching customers." : "No customers yet. Add one here, then select it while preparing a quote."} testId="customers-empty" />}
+      {rows.length > 0 ? <div className="overflow-x-auto">
+        <table className="w-full min-w-[1000px] border-collapse text-xs" data-testid="customer-contacts-table">
+          <thead><tr className="border-b border-border bg-muted/40 text-left text-[10px] uppercase tracking-wide text-muted-foreground">{["Company", "Contact / ID", "Division", "Segment", "Email", "Phone", "GSTIN", "Actions"].map((heading) => <th key={heading} className="px-3 py-2 font-medium">{heading}</th>)}</tr></thead>
+          <tbody className="divide-y divide-border/70">
+            {rows.map((customer) => <tr key={customer.id} data-testid={"customer-row-" + customer.id}>
+              <td className="max-w-48 px-3 py-2"><Link to={"/customers/" + customer.id} className="inline-flex items-center gap-1.5 truncate font-medium hover:text-sky-400 hover:underline" data-testid={"customer-detail-link-" + customer.id}><Building2 className="size-3.5 shrink-0 text-sky-500" />{customer.company}</Link></td>
+              <td className="px-3 py-2"><Link to={"/customers/" + customer.id} className="font-medium hover:underline">{customer.contact_name || "Unnamed contact"}</Link><div className="mt-0.5 font-mono text-[10px] text-muted-foreground">{customer.customer_number}{isDirector ? " · Created by " + (customer.created_by_name || "Unknown") : ""}</div></td>
+              <td className="px-3 py-2 text-muted-foreground">{customer.division_department || "—"}</td>
+              <td className="px-3 py-2">{customer.segment || "—"}</td>
+              <td className="max-w-56 truncate px-3 py-2">{customer.email || "—"}</td>
+              <td className="whitespace-nowrap px-3 py-2">{customer.phone || "—"}</td>
+              <td className="whitespace-nowrap px-3 py-2 font-mono">{customer.gstin || "—"}</td>
+              <td className="px-3 py-1.5"><div className="flex items-center justify-end gap-1"><Button variant="ghost" size="icon-sm" title="Edit contact" data-testid={"edit-customer-" + customer.id} onClick={() => editCustomer(customer)}><Pencil className="size-3.5" /></Button><DeleteButton path={"/customers/" + customer.id} label="Customer" testId={"delete-customer-" + customer.id} /></div></td>
+            </tr>)}
+          </tbody>
+        </table>
+      </div> : <EmptyState text={customersQuery.isLoading ? "Loading contacts..." : customersQuery.isError ? "Customer records are unavailable." : customers.length ? "No contacts match these filters." : "No customers yet. Add one here, then select it while preparing a quote."} testId="customers-empty" />}
     </Panel>
     </TabsContent>
     <TabsContent value="companies">
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3"><p className="text-sm text-muted-foreground">{companies.length} {companies.length === 1 ? "company" : "companies"}</p><div className="relative w-full sm:w-80"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input className="pl-9" placeholder="Search companies..." value={search} onChange={(event) => setSearch(event.target.value)} data-testid="company-search-input" /></div></div>
-        <div className="divide-y divide-border">{companies.filter((company) => !search.trim() || company.name.toLowerCase().includes(search.trim().toLowerCase())).map((company) => <div key={company.id} className="flex items-center justify-between gap-4 px-4 py-4" data-testid={`company-row-${company.id}`}><div className="flex min-w-0 items-center gap-3"><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Building2 className="size-4" /></span><div className="min-w-0"><div className="truncate font-medium">{company.name}</div><div className="mt-0.5 text-xs text-muted-foreground">{company.customer_count} customer {company.customer_count === 1 ? "record" : "records"}</div></div></div><DeleteButton path={`/companies/${company.id}`} label="Company" testId={`delete-company-${company.id}`} /></div>)}</div>
+        <div className="divide-y divide-border">{companies.filter((company) => !search.trim() || company.name.toLowerCase().includes(search.trim().toLowerCase())).map((company) => <div key={company.id} className="flex items-center justify-between gap-4 px-4 py-4" data-testid={`company-row-${company.id}`}><Link to={`/companies/${company.id}`} className="flex min-w-0 items-center gap-3 hover:text-primary" data-testid={`company-detail-link-${company.id}`}><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Building2 className="size-4" /></span><div className="min-w-0"><div className="truncate font-medium">{company.name}</div><div className="mt-0.5 text-xs text-muted-foreground">{company.customer_count} customer {company.customer_count === 1 ? "record" : "records"} · View company overview</div></div></Link><DeleteButton path={`/companies/${company.id}`} label="Company" testId={`delete-company-${company.id}`} /></div>)}</div>
         {!companies.length && <EmptyState text={companiesQuery.isLoading ? "Loading companies..." : companiesQuery.isError ? "Company records are unavailable." : "No companies yet. Add a company, then create customer records under it."} testId="companies-empty" />}
       </Panel>
     </TabsContent>

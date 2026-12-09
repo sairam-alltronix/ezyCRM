@@ -71,6 +71,24 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
     order_amounts_by_quote = customer_order_amounts_by_quote(pis)
     pos = await list_docs("purchase_orders", owner_id=owner_id)
     dels = await list_docs("deliveries", owner_id=owner_id)
+    invoices = await list_docs("invoices", owner_id=owner_id)
+    posted_invoices = [invoice for invoice in invoices if invoice.get("status") == "posted"]
+    actual_revenue = 0.0
+    actual_cost = 0.0
+    actual_cost_lines = 0
+    actual_line_count = 0
+    for invoice in posted_invoices:
+        sign = -1 if invoice.get("document_type") == "credit_note" else 1
+        for line in invoice.get("lines", []):
+            actual_line_count += 1
+            actual_revenue += sign * float(line.get("revenue_ex_gst_inr") or 0)
+            if line.get("actual_cost_inr") is not None:
+                actual_cost_lines += 1
+                actual_cost += sign * float(line.get("actual_cost_inr") or 0)
+    actual_revenue = round(actual_revenue, 2)
+    actual_cost = round(actual_cost, 2)
+    cost_coverage = round(actual_cost_lines / actual_line_count * 100, 2) if actual_line_count else 0.0
+    actual_profit = round(actual_revenue - actual_cost, 2) if posted_invoices and actual_line_count and actual_cost_lines == actual_line_count else None
     won_quote_margin = 0.0
     for quote_doc in quotes:
         if quote_doc.get("status") != "won":
@@ -158,6 +176,18 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
     activity.sort(key=lambda a: a.at, reverse=True)
 
     lost: dict[str, LostReasonStat] = {}
+    lost_leads = [lead for lead in leads if lead.get("status") == "lost"]
+    lost_quotes = [quote for quote in quotes if quote.get("status") == "lost"]
+    cancelled_projects = [project for project in projects if project.get("status") == "cancelled"]
+    for lead in lost_leads:
+        key = lead.get("lost_reason") or "Not recorded"
+        stat = lost.setdefault(key, LostReasonStat(reason=key, count=0, value=0))
+        stat.count += 1
+        stat.value += float(lead.get("estimated_value") or 0)
+    for project in cancelled_projects:
+        key = project.get("lost_reason") or "Not recorded"
+        stat = lost.setdefault(key, LostReasonStat(reason=key, count=0, value=0))
+        stat.count += 1
     for q in quotes:
         if q["status"] == "lost":
             key = q.get("lost_reason") or "Not recorded"
@@ -199,6 +229,25 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
             detail=f"{quote.get('customer_company', 'A customer')} has an open quote without a follow-up date. Agree on a decision date or a short check-in.",
             action_label="Open quote", href=f"/quotes/{quote['id']}",
         ))
+    expiring_quotes = []
+    decision_window = date.fromisoformat(today) + timedelta(days=7)
+    for quote in quotes:
+        if quote.get("status") not in ("sent", "negotiation") or not quote.get("valid_until"):
+            continue
+        try:
+            expiry = date.fromisoformat(str(quote["valid_until"])[:10])
+        except ValueError:
+            continue
+        if date.fromisoformat(today) <= expiry <= decision_window:
+            expiring_quotes.append((expiry, quote))
+    if expiring_quotes:
+        expiry, quote = min(expiring_quotes, key=lambda row: (row[0], -float(row[1].get("totals", {}).get("total", 0))))
+        days_left = (expiry - date.fromisoformat(today)).days
+        coach_actions.append(DashboardCoachAction(
+            id="quote-expiring", kind="focus", title=f"Protect {quote['number']} before validity ends",
+            detail=f"{quote.get('customer_company', 'A customer')} has {('today' if days_left == 0 else f'{days_left} days')} left on the quote. Confirm the decision date or revise the offer before it expires.",
+            action_label="Open expiring quote", href=f"/quotes/{quote['id']}",
+        ))
     qualified_leads = [lead for lead in leads if lead.get("status") == "qualified"]
     if qualified_leads:
         coach_actions.append(DashboardCoachAction(
@@ -221,13 +270,19 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
             detail=f"₹{remaining:,.0f} remains against the ₹{monthly_target:,.0f} target. Prioritize active quotes with an agreed customer decision date.",
             action_label="Review open quotes", href="/quotes",
         ))
+    repeat_loss = max(lost.values(), key=lambda row: row.count, default=None)
+    if repeat_loss and repeat_loss.count >= 2:
+        coach_actions.insert(0, DashboardCoachAction(
+            id="loss-pattern", kind="focus", title=f"Address repeat losses: {repeat_loss.reason}",
+            detail=f"This reason appears in {repeat_loss.count} lost or cancelled records. Review upcoming offers for the same risk and agree a response with the team before sending.",
+            action_label="Review lost records", href="/reports/lost",
+        ))
     if not coach_actions:
         coach_actions.append(DashboardCoachAction(
             id="pipeline-review", kind="opportunity", title="Build the next opportunity",
             detail="Your current follow-ups are clear. Use the time to reconnect with a customer, qualify an enquiry, or add a new prospect.",
             action_label="Open leads", href="/leads",
         ))
-    coach_actions = coach_actions[:3]
     coach_role = user.get("role")
     coach_manager_id = user.get("manager_id") if coach_role == "coordinator" else owner_id
     coach_manager = await db.users.find_one(
@@ -242,6 +297,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
             "qualified-leads": "Help prepare a proposal for qualified interest",
             "lead-followup": "Help schedule the next lead contact",
             "monthly-target": "Help move the monthly target forward",
+            "loss-pattern": "Help prevent another loss from this pattern",
         }
         coach_actions = [
             action.model_copy(update={
@@ -272,6 +328,25 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
     else:
         coach_headline = "Small, consistent follow-ups build a stronger sales pipeline."
         coach_message = "Recommendations are based on the follow-ups, open quotes, qualified leads, and bookings in this workspace."
+    action_scores = {
+        "overdue-followups": 98, "quote-expiring": 96, "project-overdue-tasks": 97,
+        "project-commitment": 90, "quote-followup": 86, "project-stale": 84,
+        "loss-pattern": 80, "monthly-target": 76, "qualified-leads": 70,
+        "lead-followup": 68, "monthly-booking": 62, "project-next-stage": 58,
+        "pipeline-review": 50, "project-momentum": 50,
+    }
+    signal_labels = {
+        "overdue-followups": f"{overdue_count} overdue customer or task follow-ups",
+        "quote-expiring": "Open quote validity ends within 7 days",
+        "quote-followup": "Open quote has no scheduled follow-up",
+        "loss-pattern": "Repeated recorded loss reason",
+        "monthly-target": "Current bookings are below the monthly target",
+        "qualified-leads": f"{len(qualified_leads)} qualified leads ready for progression",
+        "lead-followup": "Open leads have no next contact date",
+    }
+    coach_actions = [action.model_copy(update={"priority_score": action_scores.get(action.id, 50), "signal": signal_labels.get(action.id, action.detail)}) for action in coach_actions]
+    coach_actions.sort(key=lambda action: action.priority_score, reverse=True)
+    coach_actions = coach_actions[:3]
     coaching = DashboardCoaching(
         headline=coach_headline,
         message=coach_message,
@@ -350,6 +425,9 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
             detail="Active projects have no overdue project tasks or near-term commitments flagged. Post short timeline updates as milestones are completed.",
             action_label="Review projects", href="/projects",
         ))
+    project_scores = {"project-overdue-tasks": 99, "project-commitment": 90, "project-stale": 85, "project-next-stage": 65, "project-momentum": 55}
+    project_actions = [action.model_copy(update={"priority_score": project_scores.get(action.id, 50), "signal": action.detail}) for action in project_actions]
+    project_actions.sort(key=lambda action: action.priority_score, reverse=True)
     project_coaching = DashboardCoaching(
         headline=f"{len(live_projects)} active project{'s' if len(live_projects) != 1 else ''} to move forward",
         message="Project suggestions use progress history, overdue project tasks, and expected OEM or delivery dates in this workspace.",
@@ -378,6 +456,15 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         manufacturing_queue=manufacturing_queue[:10],
         activity=activity[:12],
         lost_reasons=sorted(lost.values(), key=lambda r: (r.count, r.value), reverse=True),
+        lost_leads_count=len(lost_leads),
+        lost_quotes_count=len(lost_quotes),
+        cancelled_projects_count=len(cancelled_projects),
+        lost_pipeline_value_inr=round(sum(row.value for row in lost.values()), 2),
+        actual_revenue_inr=actual_revenue if posted_invoices else None,
+        actual_gross_profit_inr=actual_profit,
+        actual_margin_percent=round(actual_profit / actual_revenue * 100, 2) if actual_profit is not None and actual_revenue else None,
+        actual_cost_coverage_percent=cost_coverage,
+        posted_sales_invoice_count=len(posted_invoices),
         coaching=coaching,
         project_coaching=project_coaching,
         monthly_target_inr=monthly_target,

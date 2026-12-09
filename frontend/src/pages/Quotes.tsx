@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { apiGet } from "@/lib/api";
 import type { Quote } from "@/lib/types";
 import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, statusLabel } from "@/lib/format";
-import { EmptyState, PageHeader, Panel } from "@/components/Field";
+import { EmptyState, LoadingState, PageHeader, Panel } from "@/components/Field";
 import { StatusMenu } from "@/components/StatusBadge";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
@@ -53,8 +53,27 @@ export default function Quotes() {
               </button>
             ))}
           </div>
-          <Input data-testid="quote-search-input" placeholder="Search quotes…" value={search} onChange={(e) => setSearch(e.target.value)} className="w-64" />
+          <Input data-testid="quote-search-input" placeholder="Search quotes…" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full sm:w-64" />
         </div>
+        <div className="divide-y divide-border md:hidden">
+          {rows.map((x) => <article key={x.id} data-testid={`quote-mobile-card-${x.id}`} className="space-y-3 p-4 transition-colors hover:bg-muted/40">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0"><div className="break-words font-mono text-xs font-semibold text-primary">{x.number}</div><div className="mt-1 break-words text-sm font-semibold">{x.customer_company}</div><div className="mt-0.5 break-words text-xs text-muted-foreground">{x.subject || x.project_name}</div></div>
+              <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`quote-mobile-status-${x.id}`} />
+            </div>
+            <div className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-xs">
+              <div><div className="text-muted-foreground">Total</div><div className="mt-0.5 font-mono font-medium tabular-nums text-inr">{inr(x.totals.total)}</div></div>
+              <div><div className="text-muted-foreground">Line items</div><div className="mt-0.5 font-mono">{x.items.length}</div></div>
+              <div><div className="text-muted-foreground">Valid until</div><div className="mt-0.5 font-mono">{fmtDate(x.valid_until)}</div></div>
+              <div><div className="text-muted-foreground">Follow-up</div><div className="mt-0.5 font-mono">{fmtDate(x.follow_up_date)}</div></div>
+              {user.role === "admin" && <div className="col-span-2"><div className="text-muted-foreground">Sales / Product Manager</div><div className="mt-0.5">{x.owner_id ? managersById.get(x.owner_id) ?? "Unassigned" : "Unassigned"}</div></div>}
+            </div>
+            {x.history.length > 0 && x.history[x.history.length - 1].note && <p className="line-clamp-2 border-l-2 border-primary/40 pl-2 text-xs text-muted-foreground">{x.history[x.history.length - 1].note}<span className="ml-1 font-mono text-[10px]">{fmtDateTime(x.history[x.history.length - 1].at)}</span></p>}
+            {x.lost_reason && <p className="text-xs text-destructive">{x.lost_reason}{x.lost_remarks ? ` · ${x.lost_remarks}` : ""}</p>}
+            <button type="button" onClick={() => nav(`/quotes/${x.id}`)} className="inline-flex min-h-10 items-center gap-1 text-xs font-medium text-primary hover:underline">Open quote <span aria-hidden="true">→</span></button>
+          </article>)}
+        </div>
+        <div className="hidden md:block">
         <Table>
           <TableHeader>
             <TableRow>
@@ -98,7 +117,8 @@ export default function Quotes() {
             ))}
           </TableBody>
         </Table>
-        {rows.length === 0 && <EmptyState testId="quotes-empty" text={q.isLoading ? "Loading quotes…" : q.isError ? "Quotes unavailable right now." : "No quotes in this view."} />}
+        </div>
+        {rows.length === 0 && q.isLoading ? <LoadingState testId="quotes-loading" label="Loading quotes" /> : rows.length === 0 && <EmptyState testId="quotes-empty" text={q.isError ? "Quotes unavailable right now." : "No quotes in this view."} />}
       </Panel>
     </div>
   );

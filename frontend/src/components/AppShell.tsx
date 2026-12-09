@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  Bell, BellRing, BookOpen, Boxes, Building2, CalendarClock, CheckCheck, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, Receipt, Settings2, ShoppingBag, Truck, UserCheck, UsersRound, Wrench, X,
+  BarChart3, Bell, BellRing, BookOpen, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, ShoppingBag, Truck, UserCheck, UsersRound, Wrench, X,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
@@ -18,6 +18,7 @@ import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/co
 
 const NAV = [
   { name: "Overview", path: "/", icon: LayoutDashboard, id: "overview" },
+  { name: "Business & Project Analytics", path: "/analytics", icon: BarChart3, id: "analytics" },
   { name: "Leads", path: "/leads", icon: UserCheck, id: "leads" },
   { name: "Customers", path: "/customers", icon: Building2, id: "customers" },
   { name: "Projects", path: "/projects", icon: GitMerge, id: "projects" },
@@ -35,13 +36,18 @@ const NAV = [
 ];
 
 const NAV_SECTIONS = [
-  { name: "Workspace", ids: ["overview"] },
+  { name: "Workspace", ids: ["overview", "analytics"] },
   { name: "Sales", ids: ["leads", "customers", "quotes"] },
   { name: "Execution", ids: ["projects", "pi", "po", "rmas", "deliveries"] },
   { name: "Catalog & reports", ids: ["product-master", "brand-report", "lost-report"] },
   { name: "Tools & help", ids: ["reminders", "user-guide"] },
   { name: "Administration", ids: ["settings", "users"] },
 ];
+
+function getSidebarCollapsedPreference() {
+  try { return window.localStorage.getItem("ezycrm-sidebar-collapsed") === "true"; }
+  catch { return false; }
+}
 
 export default function AppShell() {
   const { pathname } = useLocation();
@@ -50,13 +56,18 @@ export default function AppShell() {
   const { applyCompanyLogoTheme } = useTheme();
   const queryClient = useQueryClient();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
+  const [sidebarCollapsed, setSidebarCollapsed] = useState(getSidebarCollapsedPreference);
   const [notificationsOpen, setNotificationsOpen] = useState(false);
+  const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [assignmentToasts, setAssignmentToasts] = useState<TaskNotification[]>([]);
   const seenNotificationIds = useRef<Set<string> | null>(null);
+  const userMenuRef = useRef<HTMLDivElement>(null);
   const nav = [
     ...(user.role === "admin" ? NAV : NAV.filter((item) => item.id !== "settings")),
     ...(user.role === "admin" || user.role === "manager" ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
   ];
+  const activePage = nav.find((item) => item.path === "/" ? pathname === "/" : pathname === item.path || pathname.startsWith(`${item.path}/`));
+  useEffect(() => { try { window.localStorage.setItem("ezycrm-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the layout usable when storage is unavailable. */ } }, [sidebarCollapsed]);
   const mobilePrimary = nav.filter((item) => ["overview", "leads", "projects", "quotes"].includes(item.id));
   const primaryIds = new Set(mobilePrimary.map((item) => item.id));
   const isMoreActive = !nav.some((item) => primaryIds.has(item.id) && (item.path === "/" ? pathname === "/" : pathname.startsWith(item.path)));
@@ -85,6 +96,21 @@ export default function AppShell() {
     for (const row of rows) seenNotificationIds.current.add(row.id);
     if (fresh.length) setAssignmentToasts((current) => [...fresh, ...current].slice(0, 3));
   }, [notifications.data]);
+  useEffect(() => {
+    if (!userMenuOpen) return;
+    const closeOnOutsideClick = (event: MouseEvent) => {
+      if (!userMenuRef.current?.contains(event.target as Node)) setUserMenuOpen(false);
+    };
+    const closeOnEscape = (event: KeyboardEvent) => {
+      if (event.key === "Escape") setUserMenuOpen(false);
+    };
+    document.addEventListener("mousedown", closeOnOutsideClick);
+    document.addEventListener("keydown", closeOnEscape);
+    return () => {
+      document.removeEventListener("mousedown", closeOnOutsideClick);
+      document.removeEventListener("keydown", closeOnEscape);
+    };
+  }, [userMenuOpen]);
   const openTask = (item: TaskNotification) => {
     readNotification.mutate(item.id);
     setNotificationsOpen(false);
@@ -102,16 +128,16 @@ export default function AppShell() {
 
   return (
     <div className="flex min-h-dvh bg-background">
-      <aside className="no-print sticky top-0 hidden h-screen w-60 shrink-0 flex-col border-r border-sidebar-border bg-sidebar md:flex">
-        <div className="flex items-center gap-2.5 px-5 py-5">
+      <aside className={cn("no-print sticky top-0 hidden h-screen shrink-0 flex-col border-r border-sidebar-border bg-sidebar transition-[width] duration-200 md:flex", sidebarCollapsed ? "w-[4.5rem]" : "w-60")}>
+        <div className={cn("flex items-center gap-2.5 py-5", sidebarCollapsed ? "justify-center px-2" : "px-5")}>
           <BrandMark className="size-8 shrink-0" />
-          <div>
+          {!sidebarCollapsed && <div className="min-w-0">
             <div className="font-heading text-[15px] font-bold tracking-tight" data-testid="brand-name">{CRM_PRODUCT_NAME}</div>
             <div className="max-w-36 truncate text-[10px] font-medium text-muted-foreground" data-testid="sidebar-company-name" title={companyName}>by {companyName}</div>
             <div className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">CRM · Ops</div>
-          </div>
+          </div>}
         </div>
-        <nav aria-label="Main navigation" className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
+        <nav aria-label="Main navigation" className={cn("min-h-0 flex-1 overflow-y-auto py-2", sidebarCollapsed ? "px-2" : "px-3")}>
           {NAV_SECTIONS.map((section) => {
             const sectionItems = section.ids.flatMap((id) => {
               const item = nav.find((entry) => entry.id === id);
@@ -119,7 +145,7 @@ export default function AppShell() {
             });
             if (!sectionItems.length) return null;
             return <section key={section.name} className="mb-3 last:mb-0">
-              <h2 className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/70">{section.name}</h2>
+              {!sidebarCollapsed && <h2 className="px-3 pb-1 pt-2 text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground/70">{section.name}</h2>}
               <div className="flex flex-col gap-0.5">
                 {sectionItems.map((n) => {
             const active = n.path === "/" ? pathname === "/" : pathname.startsWith(n.path);
@@ -127,19 +153,22 @@ export default function AppShell() {
               <NavLink
                 key={n.path}
                 to={n.path}
+                title={sidebarCollapsed ? n.name : undefined}
+                aria-label={sidebarCollapsed ? n.name : undefined}
                 data-testid={`nav-${n.id}`}
                 className={cn(
-                  "group relative flex items-center gap-3 rounded-md px-3 py-2 text-sm transition-colors duration-150",
+                  "group relative flex items-center gap-3 rounded-md py-2 text-sm transition-colors duration-150",
+                  sidebarCollapsed ? "justify-center px-2" : "px-3",
                   active ? "bg-sidebar-accent text-foreground" : "text-muted-foreground hover:bg-sidebar-accent/60 hover:text-foreground",
                 )}
               >
-                {active && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-sky-400" />}
-                <n.icon className="size-4" />
-                <span className="flex-1">{n.name}</span>
-                {n.tag && (
+                {active && !sidebarCollapsed && <span className="absolute inset-y-1.5 left-0 w-0.5 rounded-full bg-primary" />}
+                <n.icon className="size-4 shrink-0" />
+                {!sidebarCollapsed && <span className="flex-1">{n.name}</span>}
+                {!sidebarCollapsed && n.tag && (
                   <span className={cn("font-mono text-[10px]", n.tag === "USD" ? "text-usd" : "text-inr")}>{n.tag}</span>
                 )}
-                {n.id === "reminders" && alertCount > 0 && (
+                {!sidebarCollapsed && n.id === "reminders" && alertCount > 0 && (
                   <span data-testid="nav-reminders-count" className="rounded-full bg-red-500/15 px-1.5 font-mono text-[11px] text-red-300">
                     {alertCount}
                   </span>
@@ -151,28 +180,31 @@ export default function AppShell() {
             </section>;
           })}
         </nav>
-        <div className="border-t border-sidebar-border px-5 py-4 text-[11px] text-muted-foreground">
+        {!sidebarCollapsed && <div className="border-t border-sidebar-border px-5 py-4 text-[11px] text-muted-foreground">
           <div>Lead → Quote → PI → PO → Delivery</div>
           <div className="mt-2 text-[10px] text-muted-foreground/70">Designed &amp; Developed by Sai Ram Santhosh</div>
-        </div>
+        </div>}
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border bg-background/90 px-3 backdrop-blur-md sm:px-5 md:px-6">
+        <header className="no-print sticky top-0 z-30 flex h-14 items-center justify-between gap-2 border-b border-border/80 bg-card/95 px-3 shadow-sm backdrop-blur-xl sm:px-5 md:h-16 md:px-6">
           <div className="flex min-w-0 items-center gap-2 md:hidden">
             <BrandMark className="size-8 shrink-0" />
             <span className="truncate font-heading text-sm font-bold" data-testid="mobile-brand-name">{CRM_PRODUCT_NAME}</span>
           </div>
-          <div className="hidden items-center gap-2 text-xs text-muted-foreground md:flex">
+          <div className="hidden min-w-0 items-center gap-3 text-xs text-muted-foreground md:flex">
+            <Button variant="outline" size="icon-sm" className="size-9 shrink-0 rounded-xl bg-background shadow-xs" aria-label={sidebarCollapsed ? "Expand sidebar" : "Collapse sidebar"} aria-expanded={!sidebarCollapsed} onClick={() => setSidebarCollapsed((value) => !value)} data-testid="sidebar-collapse-button">
+              {sidebarCollapsed ? <PanelLeftOpen className="size-4" /> : <PanelLeftClose className="size-4" />}
+            </Button>
+            <span className="hidden min-w-0 truncate text-[13px] lg:inline"><span className="text-muted-foreground/70">Workspace / </span><strong className="font-semibold text-foreground">{activePage?.name ?? "CRM"}</strong></span>
             <span className="size-1.5 animate-pulse-dot rounded-full bg-emerald-400" />
-            <span data-testid="header-today">Today · {dash.data && !dash.isError ? dash.data.today : "—"}</span>
+            <span className="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1 text-[11px] font-medium text-muted-foreground" data-testid="header-today">Today · {dash.data && !dash.isError ? dash.data.today : "—"}</span>
           </div>
-          <div className="flex shrink-0 items-center gap-1 sm:gap-2 md:gap-3">
-            <span className="hidden max-w-40 truncate text-xs text-muted-foreground lg:inline" title={user.email}>{user.name}</span>
-            <span className="md:hidden"><ReminderDialog compact triggerTestId="header-quick-reminder-mobile-button" /></span>
-            <span className="hidden md:inline-flex"><ReminderDialog triggerLabel="Quick reminder" triggerTestId="header-quick-reminder-button" /></span>
+          <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2 md:gap-2.5">
+            <span className="md:hidden"><ReminderDialog compact triggerLabel="Quick reminder" triggerClassName="!size-9" triggerTestId="header-quick-reminder-mobile-button" /></span>
+            <span className="hidden md:inline-flex"><ReminderDialog compact triggerLabel="Quick reminder" triggerClassName="!size-9" triggerTestId="header-quick-reminder-button" /></span>
             <Sheet open={notificationsOpen} onOpenChange={setNotificationsOpen}>
-              <SheetTrigger render={<Button variant="ghost" size="sm" className="relative h-9 w-9 px-0" aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}`} data-testid="notifications-button" />}>
+              <SheetTrigger render={<Button variant="ghost" size="sm" className="relative h-9 w-9 rounded-lg px-0 text-muted-foreground transition-colors hover:bg-muted hover:text-foreground" aria-label={`Notifications${unreadNotifications ? `, ${unreadNotifications} unread` : ""}`} title="Notifications" data-testid="notifications-button" />}>
                 <Bell className="size-4" />
                 {unreadNotifications > 0 && <span data-testid="notifications-unread-count" className="absolute -right-0.5 -top-0.5 min-w-4 rounded-full bg-red-500 px-1 text-center text-[9px] leading-4 text-white">{unreadNotifications > 99 ? "99+" : unreadNotifications}</span>}
               </SheetTrigger>
@@ -191,10 +223,22 @@ export default function AppShell() {
                 <div className="border-t border-border p-3"><Button variant="outline" className="w-full" onClick={() => { setNotificationsOpen(false); navigate("/reminders"); }}>Open tasks</Button></div>
               </SheetContent>
             </Sheet>
-            <ThemeToggle />
-            <Button variant="ghost" size="sm" className="h-9 w-9 px-0 sm:h-7 sm:w-auto sm:px-2.5" onClick={() => void signOut()} data-testid="sign-out-button" aria-label="Sign out">
-              <LogOut className="size-4" /><span className="hidden sm:inline">Sign out</span>
-            </Button>
+            <ThemeToggle compact />
+            <div className="relative" ref={userMenuRef}>
+              <button type="button" className="ml-0.5 flex h-9 min-w-9 items-center justify-center gap-2 rounded-lg px-1.5 text-left transition-colors hover:bg-muted lg:ml-1 lg:px-2" aria-label={`User menu for ${user.name}`} aria-haspopup="menu" aria-expanded={userMenuOpen} title={user.name} data-testid="user-menu-trigger" onClick={() => setUserMenuOpen((open) => !open)}>
+                <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">{user.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("")}</span>
+                <span className="hidden max-w-36 leading-tight lg:grid"><span className="truncate text-xs font-semibold text-foreground">{user.name}</span><span className="truncate text-[10px] text-muted-foreground">{user.role === "admin" ? "Director" : user.role === "manager" ? "Sales / Product Manager" : user.role === "coordinator" ? "Sales Co-Ordinator" : "Team member"}</span></span>
+                <ChevronDown className="hidden size-3.5 text-muted-foreground lg:block" />
+              </button>
+              {userMenuOpen && <div role="menu" aria-label="User account" className="absolute right-0 top-full z-50 mt-2 w-60 rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-xl">
+                <div className="grid gap-0.5 border-b border-border px-3 py-2.5">
+                  <span className="truncate text-sm font-semibold">{user.name}</span>
+                  <span className="truncate text-xs text-muted-foreground">{user.email}</span>
+                  <span className="mt-0.5 text-[10px] text-muted-foreground">{user.role === "admin" ? "Director" : user.role === "manager" ? "Sales / Product Manager" : user.role === "coordinator" ? "Sales Co-Ordinator" : "Team member"}</span>
+                </div>
+                <button type="button" role="menuitem" onClick={() => { setUserMenuOpen(false); void signOut(); }} data-testid="sign-out-button" className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><LogOut className="size-4" />Sign out</button>
+              </div>}
+            </div>
           </div>
         </header>
         <main className="min-w-0 flex-1 overflow-x-clip px-3 py-4 pb-24 sm:px-5 sm:py-5 md:px-6 md:py-6 md:pb-8 lg:px-8">
@@ -206,12 +250,12 @@ export default function AppShell() {
         <nav aria-label="Primary navigation" className="no-print fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(0,0,0,0.08)] backdrop-blur-lg md:hidden">
           {mobilePrimary.map((item) => {
             const active = item.path === "/" ? pathname === "/" : pathname.startsWith(item.path);
-            return <NavLink key={item.id} to={item.path} data-testid={`mnav-${item.id}`} className={cn("flex min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-medium", active ? "text-sky-500" : "text-muted-foreground")}>
+            return <NavLink key={item.id} to={item.path} data-testid={`mnav-${item.id}`} className={cn("flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-medium", active ? "text-primary" : "text-muted-foreground")}>
               <item.icon className="size-[18px]" />
               <span className="max-w-full truncate">{item.name === "Overview" ? "Home" : item.name}</span>
             </NavLink>;
           })}
-          <SheetTrigger render={<button type="button" aria-label="Open more navigation" data-testid="mnav-more" className={cn("flex min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-medium", isMoreActive ? "text-sky-500" : "text-muted-foreground")} />}>
+          <SheetTrigger render={<button type="button" aria-label="Open more navigation" data-testid="mnav-more" className={cn("flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-medium", isMoreActive ? "text-primary" : "text-muted-foreground")} />}>
             <MoreHorizontal className="size-[18px]" /><span>More</span>
           </SheetTrigger>
         </nav>
@@ -229,7 +273,6 @@ export default function AppShell() {
               </NavLink>;
             })}
           </nav>
-          <Button variant="outline" className="mt-2 w-full" onClick={() => void signOut()} data-testid="mobile-sign-out-button"><LogOut className="size-4" /> Sign out</Button>
         </SheetContent>
       </Sheet>
       <div aria-live="polite" aria-relevant="additions" className="pointer-events-none fixed bottom-20 right-3 z-[60] flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-2 md:bottom-4 md:right-5">

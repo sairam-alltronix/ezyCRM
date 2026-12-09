@@ -27,14 +27,16 @@ async def _ensure_company_links(customers: list[dict]) -> None:
             continue
         name = customer["company"].strip()
         key = _company_key(name)
-        owner_id = customer.get("owner_id")
         candidate = Company(name=name)
-        await db.companies.update_one(
-            {"owner_id": owner_id, "name_key": key},
-            {"$setOnInsert": {**candidate.model_dump(), "name_key": key, **({"owner_id": owner_id} if owner_id else {})}},
-            upsert=True,
-        )
-        parent = await db.companies.find_one({"owner_id": owner_id, "name_key": key}, {"_id": 0, "id": 1})
+        try:
+            await db.companies.update_one(
+                {"name_key": key},
+                {"$setOnInsert": {**candidate.model_dump(), "name_key": key, **({"owner_id": customer.get("owner_id")} if customer.get("owner_id") else {})}},
+                upsert=True,
+            )
+        except DuplicateKeyError:
+            pass
+        parent = await db.companies.find_one({"name_key": key}, {"_id": 0, "id": 1})
         if parent:
             await db.customers.update_one({"id": customer["id"], "company_id": {"$exists": False}}, {"$set": {"company_id": parent["id"]}})
             customer["company_id"] = parent["id"]
@@ -42,20 +44,20 @@ async def _ensure_company_links(customers: list[dict]) -> None:
 
 async def _resolve_company(body: CustomerInput) -> tuple[str, str]:
     if body.company_id:
-        parent = await db.companies.find_one(scoped_query({"id": body.company_id}), {"_id": 0, "id": 1, "name": 1})
+        parent = await db.companies.find_one({"id": body.company_id}, {"_id": 0, "id": 1, "name": 1})
         if not parent:
             raise HTTPException(status_code=422, detail="Select a valid company")
         return parent["id"], parent["name"]
     name = body.company.strip()
     key = _company_key(name)
-    company = await db.companies.find_one(scoped_query({"name_key": key}), {"_id": 0})
+    company = await db.companies.find_one({"name_key": key}, {"_id": 0})
     if not company:
         candidate = Company(name=name)
         stored = stamp_owner({**candidate.model_dump(), "name_key": key})
         try:
             await db.companies.insert_one(stored)
         except DuplicateKeyError:
-            company = await db.companies.find_one(scoped_query({"name_key": key}), {"_id": 0})
+            company = await db.companies.find_one({"name_key": key}, {"_id": 0})
         else:
             await audit_created("companies", stored)
             company = stored
@@ -66,7 +68,7 @@ async def _resolve_company(body: CustomerInput) -> tuple[str, str]:
 async def list_companies():
     customer_docs = await db.customers.find(scoped_query(), {"_id": 0, "id": 1, "company": 1, "company_id": 1, "owner_id": 1}).to_list(10000)
     await _ensure_company_links(customer_docs)
-    docs = await db.companies.find(scoped_query(), {"_id": 0}).sort("name", 1).to_list(10000)
+    docs = await db.companies.find({}, {"_id": 0}).sort("name", 1).to_list(10000)
     counts: dict[str, int] = {}
     for row in customer_docs:
         if row.get("company_id"):
@@ -76,24 +78,31 @@ async def list_companies():
 
 @router.post("/companies", response_model=Company, status_code=201)
 async def create_company(body: CompanyInput):
+    key = _company_key(body.name)
+    existing = await db.companies.find_one({"name_key": key}, {"_id": 0})
+    if existing:
+        return Company(**{**existing, "customer_count": await db.customers.count_documents(scoped_query({"company_id": existing["id"]}))})
     company = Company(name=body.name)
-    stored = stamp_owner({**company.model_dump(), "name_key": _company_key(company.name)})
+    stored = stamp_owner({**company.model_dump(), "name_key": key})
     try:
         await db.companies.insert_one(stored)
     except DuplicateKeyError as exc:
-        raise HTTPException(status_code=409, detail="This company already exists") from exc
+        existing = await db.companies.find_one({"name_key": key}, {"_id": 0})
+        if existing:
+            return Company(**{**existing, "customer_count": await db.customers.count_documents(scoped_query({"company_id": existing["id"]}))})
+        raise HTTPException(status_code=409, detail="Could not create the company") from exc
     await audit_created("companies", stored)
     return company
 
 
 @router.delete("/companies/{company_id}", response_model=CustomerResult)
 async def delete_company(company_id: str):
-    before = await db.companies.find_one(scoped_query({"id": company_id}), {"_id": 0})
+    before = await db.companies.find_one({"id": company_id}, {"_id": 0})
     if not before:
         raise HTTPException(status_code=404, detail="Company not found")
-    if await db.customers.count_documents(scoped_query({"company_id": company_id})):
+    if await db.customers.count_documents({"company_id": company_id}):
         raise HTTPException(status_code=409, detail="This company has customer records. Remove or move them before deleting the company.")
-    await db.companies.delete_one(scoped_query({"id": company_id}))
+    await db.companies.delete_one({"id": company_id})
     await record_audit("deleted", "companies", company_id, before.get("name", company_id), before=before, owner_id=before.get("owner_id"))
     return CustomerResult(ok=True)
 

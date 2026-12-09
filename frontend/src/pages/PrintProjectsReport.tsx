@@ -54,10 +54,12 @@ export default function PrintProjectsReport() {
     const rows = projects.map((project) => {
       const update = latestUpdate(project);
       const manager = project.owner_id ? managers.get(project.owner_id) ?? "Unassigned" : "Unassigned";
-      return [project.number, project.customer_company, project.name, project.business_type === "manufacturing" ? "Manufacturing" : "Trading", statusLabel(project.status), project.current_stage, project.items?.length ? project.items.map((item) => `${item.brand ? `${item.brand} · ` : ""}${item.model_no || item.part_number || item.product} (${item.qty} ${item.unit})`).join("; ") : "", ...(isDirector ? [manager] : []), update?.note || (update ? `Status: ${statusLabel(update.status)}` : "No updates recorded"), update?.at || project.created_at];
+      const projectTeam = project.team_members?.map((member) => `${member.name} · ${member.role === "manager" ? "Sales / Product Manager" : "Sales Co-Ordinator"}`).join("; ") || "No team assigned";
+      const lifecycle = `Forecast ${project.volume_forecast_quantity || 0} ${project.volume_forecast_basis}; PoC ${statusLabel(project.poc_order_status)}; evaluation ${statusLabel(project.technical_evaluation_status)}; mass production ${statusLabel(project.mass_production_status)}`;
+      return [project.number, project.customer_company, project.name, project.business_type === "manufacturing" ? "Manufacturing" : "Trading", statusLabel(project.status), project.current_stage, lifecycle, projectTeam, project.items?.length ? project.items.map((item) => `${item.brand ? `${item.brand} · ` : ""}${item.model_no || item.part_number || item.product} (${item.qty} ${item.unit})`).join("; ") : "", ...(isDirector ? [manager] : []), update?.note || (update ? `Status: ${statusLabel(update.status)}` : "No updates recorded"), update?.at || project.created_at];
     });
     try {
-      await downloadExcel("EzyCRM_All_Projects_Report", [{ name: "Projects", headers: ["Project ID", "Customer", "Opportunity", "Type", "Status", "Current stage", "Products", ...(isDirector ? ["Sales / Product Manager"] : []), "Latest update", "Updated at"], rows }]);
+      await downloadExcel("EzyCRM_All_Projects_Report", [{ name: "Projects", headers: ["Project ID", "Customer", "Opportunity", "Type", "Status", "Current stage", "Volume / PoC / evaluation / mass production", "Project team", "Products", ...(isDirector ? ["Sales / Product Manager"] : []), "Latest update", "Updated at"], rows }]);
     } catch (error) { toast.error(errMsg(error)); }
   };
 
@@ -111,7 +113,7 @@ export default function PrintProjectsReport() {
             <div className="overflow-x-auto print-report-scroll">
               <table className="w-full min-w-[900px] border-collapse text-[10px] print-report-table" data-testid="projects-report-table">
                 <thead><tr className="bg-slate-100 text-left uppercase tracking-wide text-slate-700">
-                  {["Project", "Customer / opportunity", "Type", "Status", "Current stage", "Products", ...(user.role === "admin" ? ["Sales / Product Manager"] : []), "Latest update", "Updated"].map((heading) => <th key={heading} className="border border-slate-400 px-2 py-2 font-semibold">{heading}</th>)}
+                  {["Project", "Customer / opportunity", "Type", "Status", "Current stage", "Volume / PoC / evaluation / mass production", "Project team", "Products", ...(user.role === "admin" ? ["Sales / Product Manager"] : []), "Latest update", "Updated"].map((heading) => <th key={heading} className="border border-slate-400 px-2 py-2 font-semibold">{heading}</th>)}
                 </tr></thead>
                 <tbody>
                   {projects.map((project) => {
@@ -122,13 +124,15 @@ export default function PrintProjectsReport() {
                       <td className="whitespace-nowrap border border-slate-400 px-2 py-2">{project.business_type === "manufacturing" ? "Manufacturing" : "Trading"}</td>
                       <td className="whitespace-nowrap border border-slate-400 px-2 py-2">{statusLabel(project.status)}</td>
                       <td className="whitespace-nowrap border border-slate-400 px-2 py-2">{project.current_stage}</td>
+                      <td className="min-w-48 border border-slate-400 px-2 py-2">Forecast {project.volume_forecast_quantity || 0} ({project.volume_forecast_basis}); PoC {statusLabel(project.poc_order_status)}; Evaluation {statusLabel(project.technical_evaluation_status)}; Mass production {statusLabel(project.mass_production_status)}</td>
+                      <td className="min-w-44 border border-slate-400 px-2 py-2">{project.team_members?.length ? project.team_members.map((member) => <div key={member.id}>{member.name}<span className="text-slate-500"> · {member.role === "manager" ? "Manager" : "Coordinator"}</span></div>) : "No team assigned"}</td>
                       <td className="min-w-44 border border-slate-400 px-2 py-2">{project.items?.length ? project.items.map((item) => `${item.brand ? `${item.brand} · ` : ""}${item.model_no || item.part_number || item.product} (${item.qty} ${item.unit})`).join("; ") : "—"}</td>
                       {user.role === "admin" && <td className="border border-slate-400 px-2 py-2">{project.owner_id ? managers.get(project.owner_id) ?? "Unassigned" : "Unassigned"}</td>}
                       <td className="min-w-56 border border-slate-400 px-2 py-2">{update?.note || (update ? `Status: ${statusLabel(update.status)}` : "No updates recorded")}</td>
                       <td className="whitespace-nowrap border border-slate-400 px-2 py-2">{update ? fmtDateTime(update.at) : fmtDate(project.created_at.slice(0, 10))}</td>
                     </tr>;
                   })}
-                  {projects.length === 0 && <tr><td className="border border-slate-400 px-3 py-5 text-center text-slate-500" colSpan={isDirector ? 9 : 8}>No projects match the selected filters.</td></tr>}
+                  {projects.length === 0 && <tr><td className="border border-slate-400 px-3 py-5 text-center text-slate-500" colSpan={isDirector ? 10 : 9}>No projects match the selected filters.</td></tr>}
                 </tbody>
               </table>
             </div>

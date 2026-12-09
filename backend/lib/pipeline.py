@@ -3,6 +3,7 @@
 from typing import Any
 
 from lib.crud import list_docs
+from lib.db import db
 from models.crm import ExecutionStep, ProjectSummary
 
 
@@ -17,6 +18,13 @@ def compute_steps(project: dict, quotes: list[dict], pis: list[dict], pos: list[
             detail="Converted from lead" if project.get("lead_id") else "Direct project",
         )
     ]
+
+    forecast_qty = project.get("volume_forecast_quantity", 0) or 0
+    forecast_basis = {"total": "total project quantity", "annual": "annual quantity", "yoy": "year-on-year forecast"}.get(project.get("volume_forecast_basis", "annual"), "annual quantity")
+    steps.append(ExecutionStep(
+        key="volume_forecast", label="Volume forecast", state="done" if forecast_qty > 0 else "pending",
+        detail=f"{forecast_qty:g} · {forecast_basis}" if forecast_qty > 0 else "Customer volume not recorded",
+    ))
 
     won = [q for q in quotes if q["status"] == "won"]
     q = _latest(quotes)
@@ -47,12 +55,47 @@ def compute_steps(project: dict, quotes: list[dict], pis: list[dict], pos: list[
         (p.get("oa_number") or p.get("number"))
         if order_is_oa else (p.get("number") or p.get("oa_number"))
     )
-    if done_pis and p:
-        steps.append(ExecutionStep(key="pi", label=order_label, state="done", detail=f"{order_number} · {p['status'].replace('_', ' ')}"))
-    elif p:
-        steps.append(ExecutionStep(key="pi", label=order_label, state="active", detail=f"{order_number} · {p['status']}"))
+    poc_order_status = project.get("poc_order_status", "not_planned")
+    if p:
+        poc_state = "done" if done_pis else "active"
+        poc_detail = f"{order_label} {order_number} · {p['status'].replace('_', ' ')}"
+    elif poc_order_status == "received":
+        poc_state, poc_detail = "done", f"PoC order received · {project.get('poc_quantity', 0):g} units" if project.get("poc_quantity", 0) else "PoC order received"
+    elif poc_order_status in {"awaiting_order", "rfq_released", "tender_submitted"}:
+        poc_state = "active"
+        poc_detail = {
+            "awaiting_order": "Awaiting customer PoC order",
+            "rfq_released": "PoC RFQ released · awaiting customer order",
+            "tender_submitted": "PoC tender submitted · awaiting customer order",
+        }[poc_order_status]
     else:
-        steps.append(ExecutionStep(key="pi", label="Customer PI / OA", state="pending", detail="Customer order not recorded"))
+        poc_state, poc_detail = "pending", "PoC order not planned"
+    steps.append(ExecutionStep(key="poc_order", label="PoC order", state=poc_state, detail=poc_detail))
+
+    evaluation = project.get("technical_evaluation_status", "not_started")
+    evaluation_state = {"not_started": "pending", "in_progress": "active", "successful": "done", "unsuccessful": "active"}[evaluation]
+    evaluation_detail = {
+        "not_started": "Technical evaluation not started",
+        "in_progress": "Evaluation and customer support in progress",
+        "successful": "PoC evaluation successful",
+        "unsuccessful": "Evaluation unsuccessful · review next steps",
+    }[evaluation]
+    steps.append(ExecutionStep(key="technical_evaluation", label="Technical evaluation", state=evaluation_state, detail=evaluation_detail))
+
+    mass_status = project.get("mass_production_status", "not_started")
+    basis_key = project.get("mass_production_quantity_basis", "total")
+    basis = {"total": "total quantity", "yoy": "year-on-year quantity", "mom": "month-on-month quantity", "qoq": "quarter-on-quarter quantity"}.get(basis_key, "total quantity")
+    releases = project.get("mass_production_releases", [])
+    release_total = sum(float(row.get("quantity", 0) or 0) for row in releases)
+    if basis_key == "total":
+        total_qty = float(project.get("mass_production_total_quantity", 0) or 0)
+        total_status = str(project.get("mass_production_total_status", "planned")).replace("_", " ")
+        plan_detail = f" · {total_qty:g} units · {total_status}" if total_qty else f" · {total_status}"
+    else:
+        release_detail = f" · {len(releases)} releases, {release_total:g} planned" if releases else " · no releases entered"
+        plan_detail = release_detail
+    mass_detail = {"not_started": "Awaiting successful PoC", "ongoing": f"On-Going in Mass Production · {basis}{plan_detail}", "completed": f"Mass production completed · {basis}{plan_detail}"}[mass_status]
+    steps.append(ExecutionStep(key="mass_production", label="Mass production", state={"not_started": "pending", "ongoing": "active", "completed": "done"}[mass_status], detail=mass_detail))
 
     if manufacturing:
         manufacturing_status = project.get("manufacturing_status", "not_started")
@@ -85,6 +128,9 @@ def compute_steps(project: dict, quotes: list[dict], pis: list[dict], pos: list[
 
 async def summarize_projects(projects: list[dict], owner_id: str | None = None) -> list[ProjectSummary]:
     ids = [p["id"] for p in projects]
+    member_ids = list({member_id for p in projects for member_id in p.get("team_member_ids", [])})
+    members = await db.users.find({"id": {"$in": member_ids}, "is_active": True}, {"_id": 0, "id": 1, "name": 1, "role": 1}).to_list(1000) if member_ids else []
+    members_by_id = {member["id"]: member for member in members}
     q = {"project_id": {"$in": ids}}
     groups: dict[str, dict[str, list[Any]]] = {i: {"q": [], "pi": [], "po": [], "d": []} for i in ids}
     for key, coll in (("q", "quotes"), ("pi", "proforma_invoices"), ("po", "purchase_orders"), ("d", "deliveries")):
@@ -94,5 +140,9 @@ async def summarize_projects(projects: list[dict], owner_id: str | None = None) 
     for p in projects:
         g = groups[p["id"]]
         steps, current = compute_steps(p, g["q"], g["pi"], g["po"], g["d"])
-        out.append(ProjectSummary(**p, steps=steps, current_stage=current))
+        team_members = [
+            {"id": member_id, "name": members_by_id[member_id]["name"], "role": members_by_id[member_id]["role"]}
+            for member_id in p.get("team_member_ids", []) if member_id in members_by_id
+        ]
+        out.append(ProjectSummary(**p, steps=steps, current_stage=current, team_members=team_members))
     return out

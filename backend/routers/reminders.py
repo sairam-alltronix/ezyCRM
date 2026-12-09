@@ -116,6 +116,13 @@ async def _task_assignment(body: ReminderInput, user: dict) -> tuple[str, str, s
             owner_id = target.get("manager_id")
         elif target.get("role") == "manager":
             owner_id = target["id"]
+    if body.entity_type == "project" and body.entity_id:
+        project = await db.projects.find_one(scoped_query({"id": body.entity_id}), {"_id": 0, "team_member_ids": 1})
+        if not project:
+            raise HTTPException(status_code=404, detail="Project not found")
+        team_member_ids = project.get("team_member_ids") or []
+        if team_member_ids and target_id not in team_member_ids:
+            raise HTTPException(status_code=403, detail="Assign this project task to a member of the project team")
     return target_id, target.get("name", ""), owner_id
 
 

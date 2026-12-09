@@ -118,7 +118,7 @@ def compute_totals(items: list[LineItem]) -> Totals:
 
 # ---------- statuses ----------
 LEAD_STATUSES = ["new", "contacted", "qualified", "quoted", "lost", "converted"]
-PROJECT_STATUSES = ["in_discussion", "active", "on_hold", "completed", "cancelled"]
+PROJECT_STATUSES = ["in_discussion", "rfq_released", "tender_submitted", "active", "mass_production", "on_hold", "completed", "cancelled"]
 QUOTE_STATUSES = ["draft", "sent", "negotiation", "won", "lost"]
 LOST_REASONS = [
     "Price too high",
@@ -170,10 +170,43 @@ class Lead(LeadInput):
 
 
 # ---------- projects ----------
+class ProjectProductionRelease(BaseModel):
+    period: str = ""
+    quantity: float = Field(default=0, ge=0)
+    status: Literal["planned", "rfq_released", "tender_submitted", "order_received", "in_production", "completed", "on_hold"] = "planned"
+    notes: str = ""
+
+
+def _production_period_sort_key(release: ProjectProductionRelease) -> tuple[int, int, int]:
+    period = release.period.strip()
+    fiscal = re.search(r"FY\s*(\d{4})-(\d{2})", period, re.IGNORECASE)
+    if fiscal:
+        year = int(fiscal.group(1))
+        quarter = re.match(r"Q([1-4])", period, re.IGNORECASE)
+        return (year, int(quarter.group(1)) if quarter else 0, 0)
+    month = re.match(r"([A-Za-z]+)\s+(\d{4})$", period)
+    if month:
+        month_number = next((index for index, name in enumerate(("January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"), 1) if name.lower().startswith(month.group(1).lower()[:3])), 0)
+        return (int(month.group(2)), month_number, 0)
+    return (9999, 99, 99)
+
+
 class ProjectInput(BaseModel):
     business_type: Literal["trading", "manufacturing"] = "trading"
     items: list[LineItem] = Field(default_factory=list)
     customer_id: Optional[str] = None
+    division_department: str = ""
+    volume_forecast_quantity: float = Field(default=0, ge=0)
+    volume_forecast_basis: Literal["total", "annual", "yoy"] = "annual"
+    poc_order_status: Literal["not_planned", "awaiting_order", "rfq_released", "tender_submitted", "received"] = "not_planned"
+    poc_quantity: float = Field(default=0, ge=0)
+    technical_evaluation_status: Literal["not_started", "in_progress", "successful", "unsuccessful"] = "not_started"
+    technical_support_notes: str = ""
+    mass_production_status: Literal["not_started", "ongoing", "completed"] = "not_started"
+    mass_production_quantity_basis: Literal["total", "yoy", "mom", "qoq"] = "total"
+    mass_production_total_quantity: float = Field(default=0, ge=0)
+    mass_production_total_status: Literal["planned", "rfq_released", "tender_submitted", "order_received", "in_production", "completed", "on_hold"] = "planned"
+    mass_production_releases: list[ProjectProductionRelease] = Field(default_factory=list)
     name: str = Field(min_length=1)
     customer_company: str = Field(min_length=1)
     contact_name: str = ""
@@ -185,6 +218,18 @@ class ProjectInput(BaseModel):
     salesperson_name: str = ""
     salesperson_email: str = Field(default="", pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")  # CC'd on despatch emails
     manufacturing_status: Literal["not_started", "in_progress", "completed"] = "not_started"
+    team_member_ids: list[str] = Field(default_factory=list)
+
+    @field_validator("mass_production_quantity_basis", mode="before")
+    @classmethod
+    def migrate_annual_production_basis(cls, value: str) -> str:
+        # Legacy project records used annual; map them to the new YoY cadence.
+        return "yoy" if value == "annual" else value
+
+    @field_validator("mass_production_releases")
+    @classmethod
+    def order_production_releases(cls, releases: list[ProjectProductionRelease]) -> list[ProjectProductionRelease]:
+        return sorted(releases, key=_production_period_sort_key)
 
 
 class ProjectConversionInput(BaseModel):
@@ -210,9 +255,16 @@ class ExecutionStep(BaseModel):
     detail: str
 
 
+class ProjectTeamMember(BaseModel):
+    id: str
+    name: str
+    role: Literal["manager", "coordinator"]
+
+
 class ProjectSummary(Project):
     steps: list[ExecutionStep]
     current_stage: str
+    team_members: list[ProjectTeamMember] = Field(default_factory=list)
 
 
 class ProjectProgressUpdate(BaseModel):
@@ -269,6 +321,9 @@ class QuoteRevision(BaseModel):
     totals: Totals
     usd_rate: float = 0
     eur_rate: float = 0
+    freight_percent: float = 0
+    duty_percent: float = 0
+    clearing_percent: float = 0
     note: str = ""
     created_at: datetime = Field(default_factory=_now)
 
@@ -594,6 +649,8 @@ class CompanySettings(BaseModel):
         "100% against delivery",
     ], max_length=40)
     unit_options: list[str] = Field(default_factory=lambda: ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"], max_length=40)
+    fiscal_year_start_month: int = Field(default=4, ge=1, le=12)
+    fiscal_year_dropdown_years: int = Field(default=20, ge=5, le=100)
     default_usd_rate: float = Field(default=84.0, ge=0)
     default_eur_rate: float = Field(default=0, ge=0)
     default_margin_percent: float = Field(default=15.0, ge=0)
@@ -687,6 +744,8 @@ class DashboardQuoteSummary(BaseModel):
 class DashboardCoachAction(BaseModel):
     id: str
     kind: Literal["win", "focus", "opportunity"] = "opportunity"
+    priority_score: int = Field(default=50, ge=0, le=100)
+    signal: str = ""
     title: str
     detail: str
     action_label: str
@@ -722,12 +781,17 @@ class Dashboard(BaseModel):
     manufacturing_queue: list[ProjectSummary]
     activity: list[ActivityItem]
     lost_reasons: list[LostReasonStat]
+    lost_leads_count: int = 0
+    lost_quotes_count: int = 0
+    cancelled_projects_count: int = 0
+    lost_pipeline_value_inr: float = 0
     coaching: DashboardCoaching = Field(default_factory=DashboardCoaching)
     project_coaching: DashboardCoaching = Field(default_factory=DashboardCoaching)
     actual_revenue_inr: Optional[float] = None
     actual_gross_profit_inr: Optional[float] = None
     actual_margin_percent: Optional[float] = None
     actual_cost_coverage_percent: float = 0
+    posted_sales_invoice_count: int = 0
     monthly_target_inr: Optional[float] = None
     target_achievement_percent: Optional[float] = None
 

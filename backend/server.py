@@ -13,7 +13,7 @@ load_dotenv(ROOT_DIR / '.env')
 
 # MongoDB connection
 from lib.auth import COOKIE_SECURE, current_user  # noqa: E402
-from lib.crud import migrate_customer_keys, migrate_customer_links, reset_request_user, set_request_user  # noqa: E402
+from lib.crud import migrate_company_master, migrate_customer_keys, migrate_customer_links, reset_request_user, set_request_user  # noqa: E402
 from lib.db import client, db, ensure_indexes  # noqa: E402
 from routers import audit, attachments, auth, backup, catalog, customers, leads, projects, quotes, documents, deliveries, reminders, overview, google_calendar, configuration, rmas, report_exports, invoices, automation  # noqa: E402
 
@@ -22,6 +22,7 @@ from routers import audit, attachments, auth, backup, catalog, customers, leads,
 async def lifespan(app: FastAPI):
     automation_task = None
     await migrate_customer_keys()
+    await migrate_company_master()
     await ensure_indexes()
     director = await db.users.find_one({"role": "admin"}, {"_id": 0, "id": 1})
     if director:

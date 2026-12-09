@@ -1,32 +1,35 @@
 import { Routes, Route, Navigate } from "react-router-dom";
-import type { ReactNode } from "react";
+import { lazy, Suspense, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
-import AppShell from "@/components/AppShell";
-import Dashboard from "@/pages/Dashboard";
-import Leads from "@/pages/Leads";
-import PrintLeadsReport from "@/pages/PrintLeadsReport";
-import Projects from "@/pages/Project";
-import ProjectDetail from "@/pages/ProjectDetail";
-import Quotes from "@/pages/Quotes";
-import NewQuote from "@/pages/NewQuote";
-import QuoteDetail from "@/pages/QuoteDetail";
-import ProformaInvoices from "@/pages/ProformaInvoices";
-import PurchaseOrders from "@/pages/PurchaseOrders";
-import Deliveries from "@/pages/Deliveries";
-import RMAs from "@/pages/RMAs";
-import Reminders from "@/pages/Reminders";
-import Settings from "@/pages/Settings";
-import PrintQuote from "@/pages/PrintQuote";
-import PrintProject from "@/pages/PrintProject";
-import PrintProjectsReport from "@/pages/PrintProjectsReport";
-import Users from "@/pages/Users";
-import UserGuide from "@/pages/UserGuide";
-import ProductMaster from "@/pages/ProductMaster";
-import BrandReport from "@/pages/BrandReport";
-import LostReport from "@/pages/LostReport";
-import Customers from "@/pages/Customers";
-import CustomerDetail from "@/pages/CustomerDetail";
-import PrintCustomerReport from "@/pages/PrintCustomerReport";
+const AppShell = lazy(() => import("@/components/AppShell"));
+const Dashboard = lazy(() => import("@/pages/Dashboard"));
+const Analytics = lazy(() => import("@/pages/Analytics"));
+const Leads = lazy(() => import("@/pages/Leads"));
+const PrintLeadsReport = lazy(() => import("@/pages/PrintLeadsReport"));
+const Projects = lazy(() => import("@/pages/Project"));
+const ProjectDetail = lazy(() => import("@/pages/ProjectDetail"));
+const Quotes = lazy(() => import("@/pages/Quotes"));
+const NewQuote = lazy(() => import("@/pages/NewQuote"));
+const QuoteDetail = lazy(() => import("@/pages/QuoteDetail"));
+const ProformaInvoices = lazy(() => import("@/pages/ProformaInvoices"));
+const PurchaseOrders = lazy(() => import("@/pages/PurchaseOrders"));
+const Deliveries = lazy(() => import("@/pages/Deliveries"));
+const RMAs = lazy(() => import("@/pages/RMAs"));
+const Reminders = lazy(() => import("@/pages/Reminders"));
+const Settings = lazy(() => import("@/pages/Settings"));
+const PrintQuote = lazy(() => import("@/pages/PrintQuote"));
+const PrintProject = lazy(() => import("@/pages/PrintProject"));
+const PrintProjectsReport = lazy(() => import("@/pages/PrintProjectsReport"));
+const Users = lazy(() => import("@/pages/Users"));
+const UserGuide = lazy(() => import("@/pages/UserGuide"));
+const ProductMaster = lazy(() => import("@/pages/ProductMaster"));
+const BrandReport = lazy(() => import("@/pages/BrandReport"));
+const LostReport = lazy(() => import("@/pages/LostReport"));
+const Customers = lazy(() => import("@/pages/Customers"));
+const CustomerDetail = lazy(() => import("@/pages/CustomerDetail"));
+const CompanyDetail = lazy(() => import("@/pages/CompanyDetail"));
+const PrintCustomerReport = lazy(() => import("@/pages/PrintCustomerReport"));
+const PrintCompanyReport = lazy(() => import("@/pages/PrintCompanyReport"));
 import { AuthProvider } from "@/lib/auth";
 import { ThemeProvider } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
@@ -46,10 +49,13 @@ export default function App() {
   return (
     <ThemeProvider>
       <AuthProvider>
+        <Suspense fallback={<main className="grid min-h-[50vh] place-items-center p-6 text-sm text-muted-foreground" role="status">Loading workspace…</main>}>
         <Routes>
         <Route element={<AppShell />}>
           <Route path="/" element={<Dashboard />} />
+          <Route path="/analytics" element={<Analytics />} />
           <Route path="/leads" element={<Leads />} />
+          <Route path="companies/:id" element={<CompanyDetail />} />
           <Route path="customers/:id" element={<CustomerDetail />} />
           <Route path="customers" element={<Customers />} />
           <Route path="/projects" element={<Projects />} />
@@ -73,9 +79,11 @@ export default function App() {
         <Route path="/print/quote/:id" element={<PrintQuote />} />
         <Route path="/print/project/:id" element={<PrintProject />} />
         <Route path="/print/customer/:id" element={<PrintCustomerReport />} />
+        <Route path="/print/company/:id" element={<PrintCompanyReport />} />
         <Route path="/print/projects" element={<PrintProjectsReport />} />
         <Route path="/print/leads" element={<PrintLeadsReport />} />
         </Routes>
+        </Suspense>
         <Toaster richColors />
       </AuthProvider>
     </ThemeProvider>

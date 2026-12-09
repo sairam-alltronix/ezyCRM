@@ -8,7 +8,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { apiGet, apiPost } from "@/lib/api";
 import type { Customer, Lead, Project, Quote } from "@/lib/types";
 import { LEAD_STATUSES, fmtDate, inr, statusLabel, useCrmMutation } from "@/lib/format";
-import { EmptyState, PageHeader, Panel } from "@/components/Field";
+import { EmptyState, LoadingState, PageHeader, Panel } from "@/components/Field";
 import { StatusMenu } from "@/components/StatusBadge";
 import { HistorySheet, LeadDialog } from "@/components/forms";
 import { ReminderDialog } from "@/components/ReminderDialog";
@@ -76,8 +76,43 @@ export default function Leads() {
               );
             })}
           </div>
-          <Input data-testid="lead-search-input" placeholder="Search company, contact, requirement…" value={search} onChange={(e) => setSearch(e.target.value)} className="w-72" />
+          <Input data-testid="lead-search-input" placeholder="Search company, contact, requirement…" value={search} onChange={(e) => setSearch(e.target.value)} className="w-full sm:w-72" />
         </div>
+        <div className="divide-y divide-border md:hidden">
+          {rows.map((l) => <article key={l.id} data-testid={`lead-mobile-card-${l.id}`} className="space-y-3 p-4">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <h2 className="break-words text-sm font-semibold">{l.company}</h2>
+                <p className="mt-0.5 break-words text-xs text-muted-foreground">{l.contact_name}{l.phone ? ` · ${l.phone}` : ""}</p>
+                {isDirector && <p className="mt-1 text-[11px] text-muted-foreground">Created by: <span className="text-foreground">{l.created_by_name || "Unknown"}</span></p>}
+              </div>
+              <StatusMenu path={`/leads/${l.id}`} status={l.status} options={LEAD_STATUSES} testId={`lead-mobile-status-${l.id}`} />
+            </div>
+            <dl className="grid grid-cols-2 gap-x-4 gap-y-2 rounded-lg bg-muted/40 p-3 text-xs">
+              <div><dt className="text-muted-foreground">Segment</dt><dd className="mt-0.5 break-words">{l.segment || "—"}</dd></div>
+              <div><dt className="text-muted-foreground">Estimated value</dt><dd className="mt-0.5 font-mono tabular-nums text-inr">{inr(l.estimated_value)}</dd></div>
+              <div><dt className="text-muted-foreground">Requirement</dt><dd className="mt-0.5 break-words">{l.requirement || "—"}</dd></div>
+              <div><dt className="text-muted-foreground">Follow-up</dt><dd className="mt-0.5 font-mono">{fmtDate(l.follow_up_date)}</dd></div>
+            </dl>
+            {l.lost_reason && <p className="text-xs text-destructive">{l.lost_reason}{l.lost_remarks ? ` · ${l.lost_remarks}` : ""}</p>}
+            <div className="flex flex-wrap items-center gap-2" aria-label={`Actions for ${l.company}`}>
+              {l.project_id ? <Link to={`/projects/${l.project_id}`} data-testid={`lead-open-project-mobile-${l.id}`} aria-label="Open project" title="Open project" className={buttonVariants({ variant: "outline", size: "icon" })}><ExternalLink className="size-4" /></Link> : <DropdownMenu>
+                <DropdownMenuTrigger render={<Button size="icon" variant="outline" aria-label="Create project" title="Create project" data-testid={`lead-convert-project-mobile-${l.id}`} disabled={convert.isPending || l.status === "lost"}><ArrowRightLeft className="size-4" /></Button>} />
+                <DropdownMenuContent align="start"><DropdownMenuItem data-testid={`lead-convert-trading-mobile-${l.id}`} onClick={() => convert.mutate({ id: l.id, business_type: "trading" })}>Trading project</DropdownMenuItem><DropdownMenuItem data-testid={`lead-convert-manufacturing-mobile-${l.id}`} onClick={() => convert.mutate({ id: l.id, business_type: "manufacturing" })}>Manufacturing project</DropdownMenuItem></DropdownMenuContent>
+              </DropdownMenu>}
+              {l.converted_customer_id ? <Link to={`/customers/${l.converted_customer_id}`} className={buttonVariants({ variant: "outline", size: "icon" })} data-testid={`lead-open-customer-mobile-${l.id}`} aria-label="Open customer" title="Open customer"><Building2 className="size-4" /></Link> : <Button size="icon" variant="outline" aria-label="Convert to customer" title="Convert lead to a company and customer record" data-testid={`lead-convert-customer-mobile-${l.id}`} disabled={convertCustomer.isPending || l.status === "lost"} onClick={() => convertCustomer.mutate({ id: l.id })}><Building2 className="size-4" /></Button>}
+              <Button size="icon" variant="outline" aria-label="Create quote" title="Create quote" data-testid={`lead-create-quote-mobile-${l.id}`} disabled={l.status === "lost"} onClick={() => nav(`/quotes/new?leadId=${encodeURIComponent(l.id)}`)}><FileSpreadsheet className="size-4" /></Button>
+              <WhatsAppFollowUp iconOnly phone={l.phone} contactName={l.contact_name} companyName={l.company} recordLabel={l.requirement || "your enquiry"} updates={l.history} fallbackUpdate={l.notes} testId={`lead-whatsapp-mobile-${l.id}`} />
+              <ReminderDialog compact entityType="lead" entityId={l.id} entityLabel={l.company} defaultTitle={`Follow up with ${l.contact_name}`} triggerTestId={`lead-reminder-mobile-${l.id}`} />
+              <HistorySheet title={l.company} history={l.history} testId={`lead-history-mobile-${l.id}`} />
+              <AttachmentsPanel compact entityType="lead" entityId={l.id} title={l.company} />
+              <LeadDialog lead={l} trigger={<Button variant="outline" size="icon" aria-label="Edit lead" title="Edit lead" data-testid={`lead-edit-mobile-${l.id}`}><Pencil className="size-4" /></Button>} />
+              <DeleteButton path={`/leads/${l.id}`} label="Lead" testId={`lead-delete-mobile-${l.id}`} />
+            </div>
+            {quotesByLead.get(l.id)?.length ? <div className="flex flex-wrap gap-2 border-t border-border pt-2">{quotesByLead.get(l.id)?.map((quote) => <Link key={quote.id} to={`/quotes/${quote.id}`} data-testid={`lead-open-quote-mobile-${quote.id}`} className="text-xs font-medium text-primary hover:underline">Quote {quote.number}</Link>)}</div> : null}
+          </article>)}
+        </div>
+        <div className="hidden md:block">
         <Table className="table-fixed min-w-[1020px]">
           <TableHeader>
             <TableRow>
@@ -148,7 +183,8 @@ export default function Leads() {
             ))}
           </TableBody>
         </Table>
-        {rows.length === 0 && <EmptyState testId="leads-empty" text={q.isLoading ? "Loading leads…" : q.isError ? "Leads unavailable right now." : "No leads match this view."} />}
+        </div>
+        {rows.length === 0 && q.isLoading ? <LoadingState testId="leads-loading" label="Loading leads" /> : rows.length === 0 && <EmptyState testId="leads-empty" text={q.isError ? "Leads unavailable right now." : "No leads match this view."} />}
       </Panel>
     </div>
   );

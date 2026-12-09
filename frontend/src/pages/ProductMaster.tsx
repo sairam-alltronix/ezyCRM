@@ -70,7 +70,7 @@ export default function ProductMaster() {
 
   return (
     <div>
-      <PageHeader eyebrow="Catalog" title="Product Master" subtitle="Maintain brands and products once, then select them by part number while quoting. Catalog prices can be stored in INR, USD, or EUR." actions={<div className="flex flex-wrap gap-2"><Link to="/reports/brands" className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground"><FileBarChart className="size-4" /> Brand / OEM report</Link>{tab === "products" ? <Button onClick={newProduct} disabled={!brands.length} data-testid="new-product-button"><Plus className="size-4" /> Add product</Button> : <Button onClick={newBrand} data-testid="new-brand-button"><Plus className="size-4" /> Add brand</Button>}</div>} />
+      <PageHeader eyebrow="Shared catalog" title="Product Master" subtitle="One company-wide list of brands and products is available to every CRM user for quotes, BOMs, and projects. Catalog prices can be stored in INR, USD, or EUR." actions={<div className="flex flex-wrap gap-2"><Link to="/reports/brands" className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground"><FileBarChart className="size-4" /> Brand / OEM report</Link>{tab === "products" ? <Button onClick={newProduct} disabled={!brands.length} data-testid="new-product-button"><Plus className="size-4" /> Add product</Button> : <Button onClick={newBrand} data-testid="new-brand-button"><Plus className="size-4" /> Add brand</Button>}</div>} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="products" data-testid="product-master-products-tab">Products <span className="ml-1 font-mono text-xs">{products.length}</span></TabsTrigger>
@@ -79,7 +79,7 @@ export default function ProductMaster() {
         <TabsContent value="products" className="mt-4">
           <Panel>
             <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
-              <p className="text-sm text-muted-foreground">Part numbers are unique and are used to find catalog items in quotes.</p>
+              <p className="text-sm text-muted-foreground">Shared across all users. Part numbers are checked against the full company catalog.</p>
               <div className="relative w-full sm:w-72"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input className="pl-9" data-testid="product-search-input" placeholder="Search products..." value={search} onChange={(e) => setSearch(e.target.value)} /></div>
             </div>
             <div className="overflow-x-auto">

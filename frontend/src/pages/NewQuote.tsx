@@ -125,14 +125,14 @@ export default function NewQuote() {
               items={customers.data ?? []}
               value={customers.data?.find((customer) => customer.id === customerMasterId) ?? null}
               inputValue={customerSearch}
-              itemToStringValue={(customer) => `${customer.customer_number} · ${customer.company}${customer.division_department ? ` · ${customer.division_department}` : ""}`}
-              itemToStringLabel={(customer) => `${customer.customer_number} · ${customer.company}${customer.division_department ? ` · ${customer.division_department}` : ""}`}
-              filter={(customer, query) => `${customer.customer_number} ${customer.company} ${customer.division_department ?? ""}`.toLowerCase().includes(query.toLowerCase().trim())}
+              itemToStringValue={(customer) => `${customer.customer_number} · ${customer.company}${customer.contact_name ? ` · ${customer.contact_name}` : ""}${customer.division_department ? ` · ${customer.division_department}` : ""}`}
+              itemToStringLabel={(customer) => `${customer.customer_number} · ${customer.company}${customer.contact_name ? ` · ${customer.contact_name}` : ""}${customer.division_department ? ` · ${customer.division_department}` : ""}`}
+              filter={(customer, query) => `${customer.customer_number} ${customer.company} ${customer.contact_name} ${customer.division_department ?? ""}`.toLowerCase().includes(query.toLowerCase().trim())}
               onInputValueChange={(value) => { setCustomerSearch(value); setCustomerMasterId(""); }}
               onValueChange={(customer) => {
                 if (!customer) return;
                 setCustomerMasterId(customer.id);
-                setCustomerSearch(`${customer.customer_number} · ${customer.company}${customer.division_department ? ` · ${customer.division_department}` : ""}`);
+                setCustomerSearch(`${customer.customer_number} · ${customer.company}${customer.contact_name ? ` · ${customer.contact_name}` : ""}${customer.division_department ? ` · ${customer.division_department}` : ""}`);
                 setF((current) => current ? ({ ...current, customer_id: customer.id, customer: { ...(current.customer ?? blankCustomer()), customer_company: customer.company, contact_name: customer.contact_name, contact_email: customer.email, contact_phone: customer.phone, billing_address: customer.billing_address, customer_gstin: customer.gstin, segment: customer.segment ?? "" } }) : current);
               }}
             >
@@ -148,7 +148,7 @@ export default function NewQuote() {
                     <Combobox.List className="max-h-56 overflow-y-auto p-1">
                       {(customer: Customer) => <Combobox.Item key={customer.id} value={customer} data-testid={`quote-customer-option-${customer.id}`} className="flex cursor-pointer flex-col items-start rounded-md px-2.5 py-2 text-left outline-none data-highlighted:bg-accent">
                         <span className="font-mono text-xs font-semibold">{customer.customer_number} <span className="font-sans font-normal text-foreground">· {customer.company}</span></span>
-                        {customer.division_department && <span className="mt-0.5 text-[11px] text-muted-foreground">{customer.division_department}</span>}
+                        <span className="mt-0.5 text-[11px] text-muted-foreground">{[customer.contact_name, customer.division_department].filter(Boolean).join(" · ") || "Contact name not set"}</span>
                       </Combobox.Item>}
                     </Combobox.List>
                   </Combobox.Popup>

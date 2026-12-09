@@ -23,6 +23,8 @@ import { useAuth } from "@/lib/auth";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
 import { WhatsAppFollowUp } from "@/components/WhatsAppFollowUp";
 import { toast } from "sonner";
+import { ProjectSelect } from "@/components/ProjectSelect";
+import type { Customer } from "@/lib/types";
 
 function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string }) {
   const nav = useNavigate();
@@ -33,7 +35,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
     enabled: user.role === "admin" || user.role === "manager",
   });
   const [f, setF] = useState<QuoteInput>({
-    project_id: quote.project_id, lead_id: quote.lead_id, customer: quote.customer,
+    project_id: quote.project_id, lead_id: quote.lead_id, customer_id: quote.customer_id ?? null, customer: quote.customer,
     subject: quote.subject, valid_until: quote.valid_until, follow_up_date: quote.follow_up_date, terms: quote.terms,
     usd_rate: quote.usd_rate,
     eur_rate: quote.eur_rate ?? 0,
@@ -42,13 +44,16 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
     clearing_percent: quote.clearing_percent ?? 0,
     items: quote.items.map((i) => ({ ...i })),
   });
+  const customers = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers") });
   const [note, setNote] = useState("");
   // A follow-up update can move the date server-side; keep the editor field in step.
   useEffect(() => {
     setF((cur) => ({ ...cur, follow_up_date: quote.follow_up_date }));
   }, [quote.follow_up_date]);
   const [openRev, setOpenRev] = useState<number | null>(null);
-  const save = useCrmMutation((b: QuoteInput) => apiPut<Quote>(`/quotes/${quote.id}`, b), { success: "Quote saved" });
+  const save = useCrmMutation((b: QuoteInput) => apiPut<Quote>(`/quotes/${quote.id}`, b), {
+    onSuccess: (updated) => toast.success(updated.revision > quote.revision ? `Price changes saved as Rev ${updated.revision}` : "Quote saved"),
+  });
   const sendQuote = useCrmMutation(() => apiPost<SendResult>(`/quotes/${quote.id}/email`), {
     onSuccess: (result) => toast.success(`Quotation emailed to ${result.recipient}`),
   });
@@ -119,6 +124,20 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
 
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-12">
         <Panel className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 p-5 xl:col-span-12" testId="quote-editor">
+          <section className="grid gap-4 rounded-xl border border-border p-4" data-testid="quote-edit-customer-project">
+            <div><h2 className="text-sm font-semibold">Customer and project information</h2><p className="mt-1 text-xs text-muted-foreground">Update the project link and the customer details saved on this quotation, then use Save changes below.</p></div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Linked project (optional)"><ProjectSelect testId="quote-edit-project-select" value={f.project_id ?? ""} onChange={(projectId, project) => setF((current) => ({ ...current, project_id: projectId || null, customer_id: project?.customer_id ?? (projectId ? null : current.customer_id), customer: project ? { ...(current.customer ?? { project_name: "", customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), project_name: project.name, customer_company: project.customer_company, contact_name: project.contact_name, contact_email: project.contact_email, contact_phone: project.contact_phone, billing_address: project.billing_address, customer_gstin: project.customer_gstin } : current.customer }))} /></Field>
+              <Field label="Customer Master record"><select data-testid="quote-edit-customer-select" className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.customer_id ?? ""} onChange={(event) => { const customer = customers.data?.find((item) => item.id === event.target.value); setF((current) => ({ ...current, customer_id: customer?.id ?? null, customer: customer ? { ...(current.customer ?? { project_name: "", customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), customer_company: customer.company, contact_name: customer.contact_name, contact_email: customer.email, contact_phone: customer.phone, billing_address: customer.billing_address, customer_gstin: customer.gstin, segment: customer.segment ?? "" } : current.customer })) }}><option value="">Not linked</option>{(customers.data ?? []).map((customer) => <option key={customer.id} value={customer.id}>{customer.customer_number} · {customer.company}{customer.division_department ? ` · ${customer.division_department}` : ""}</option>)}</select></Field>
+              <Field label="Opportunity / project name"><Input data-testid="quote-edit-project-name" value={f.customer?.project_name ?? quote.project_name} onChange={(event) => setF((current) => ({ ...current, customer: { ...(current.customer ?? { project_name: "", customer_company: quote.customer_company, contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), project_name: event.target.value } }))} /></Field>
+              <Field label="Customer company"><Input data-testid="quote-edit-customer-company" value={f.customer?.customer_company ?? quote.customer_company} onChange={(event) => setF((current) => ({ ...current, customer_id: null, customer: { ...(current.customer ?? { project_name: quote.project_name, customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), customer_company: event.target.value } }))} /></Field>
+              <Field label="Contact person"><Input data-testid="quote-edit-contact-name" value={f.customer?.contact_name ?? ""} onChange={(event) => setF((current) => ({ ...current, customer: { ...(current.customer ?? { project_name: quote.project_name, customer_company: quote.customer_company, contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), contact_name: event.target.value } }))} /></Field>
+              <Field label="Contact email"><Input data-testid="quote-edit-contact-email" type="email" value={f.customer?.contact_email ?? ""} onChange={(event) => setF((current) => ({ ...current, customer: { ...(current.customer ?? { project_name: quote.project_name, customer_company: quote.customer_company, contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), contact_email: event.target.value } }))} /></Field>
+              <Field label="Contact phone"><Input data-testid="quote-edit-contact-phone" value={f.customer?.contact_phone ?? ""} onChange={(event) => setF((current) => ({ ...current, customer: { ...(current.customer ?? { project_name: quote.project_name, customer_company: quote.customer_company, contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), contact_phone: event.target.value } }))} /></Field>
+              <Field label="Customer GSTIN"><Input data-testid="quote-edit-customer-gstin" value={f.customer?.customer_gstin ?? ""} onChange={(event) => setF((current) => ({ ...current, customer: { ...(current.customer ?? { project_name: quote.project_name, customer_company: quote.customer_company, contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), customer_gstin: event.target.value } }))} /></Field>
+              <Field label="Billing address" className="sm:col-span-2"><Textarea data-testid="quote-edit-billing-address" value={f.customer?.billing_address ?? ""} onChange={(event) => setF((current) => ({ ...current, customer: { ...(current.customer ?? { project_name: quote.project_name, customer_company: quote.customer_company, contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), billing_address: event.target.value } }))} /></Field>
+            </div>
+          </section>
           <div className="grid gap-3 sm:grid-cols-3">
             <Field label="Subject"><Input data-testid="quote-edit-subject" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} /></Field>
             <Field label="Valid until"><Input data-testid="quote-edit-valid" type="date" value={f.valid_until ?? ""} onChange={(e) => setF({ ...f, valid_until: e.target.value || null })} /></Field>
@@ -133,7 +152,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           <Field label="Terms"><Textarea data-testid="quote-edit-terms" value={f.terms} onChange={(e) => setF({ ...f, terms: e.target.value })} /></Field>
           <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4">
             <Button variant="outline" data-testid="quote-save-button" disabled={save.isPending} onClick={() => save.mutate(f)}>
-              <Save className="size-4" /> Save changes to Rev {quote.revision}
+              <Save className="size-4" /> Save changes
             </Button>
             <div className="flex flex-wrap items-end gap-2">
               <Field label="Revision note" className="w-72">
@@ -144,6 +163,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
               </Button>
             </div>
           </div>
+          <p className="-mt-2 text-xs text-muted-foreground">Changes to prices, quantities, or pricing rates automatically create a new revision and retain the previous version.</p>
         </Panel>
 
         <div className="grid content-start gap-6 md:grid-cols-3 xl:col-span-12">

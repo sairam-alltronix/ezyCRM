@@ -49,7 +49,7 @@ export default function ProjectDetail() {
   const { user } = useAuth();
   const [expandedBomRows, setExpandedBomRows] = useState<Record<number, boolean>>({});
   const q = useQuery({ queryKey: ["project", id], queryFn: () => apiGet<Detail>(`/projects/${id}`) });
-  const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
+  const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" || user.role === "manager" });
   const managerName = ownerManagerName(q.data?.project.owner_id, team.data ?? []);
   const audit = useQuery({
     queryKey: ["audit-logs", "projects", id],
@@ -80,6 +80,7 @@ export default function ProjectDetail() {
                 <StatusMenu path={`/projects/${p.id}`} status={p.status} options={PROJECT_STATUSES} testId="project-status" />
               </div>
               <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]" data-testid="project-customer">{p.customer_company}</h1>
+              {p.division_department && <p className="text-sm text-muted-foreground" data-testid="project-division-department">Division / Department: {p.division_department}</p>}
               <p className="text-sm text-muted-foreground" data-testid="project-name">{p.name}</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {[p.contact_name, p.contact_email, p.contact_phone].filter(Boolean).join(" · ") || "No contact details"}
@@ -91,7 +92,7 @@ export default function ProjectDetail() {
               <Link to={`/print/project/${p.id}`} target="_blank" data-testid="project-print-report-button" className={buttonVariants({ variant: "default", size: "sm" })}>
                 <Printer className="size-3.5" /> Print report
               </Link>
-              <ReminderDialog entityType="project" entityId={p.id} entityLabel={`${p.number} · ${p.name}`} triggerLabel="Reminder" triggerTestId="project-reminder-button" />
+              <ReminderDialog entityType="project" entityId={p.id} entityLabel={`${p.number} · ${p.name}`} assigneeIds={p.team_member_ids?.length ? p.team_member_ids : undefined} taskMode triggerLabel="Assign task" triggerTestId="project-reminder-button" />
               <ProjectDialog project={p} trigger={<Button variant="outline" size="sm" data-testid="project-edit-button"><Pencil className="size-3.5" /> Edit</Button>} />
               <DeleteButton path={`/projects/${p.id}`} label="Project" testId="project-delete-button" onDeleted={() => nav("/projects")} />
             </div>
@@ -103,6 +104,28 @@ export default function ProjectDetail() {
               <div className="text-xs">Next step: <span className="text-sky-300" data-testid="project-current-stage">{p.current_stage}</span></div>
             </div>
             <ExecutionStepper steps={p.steps} testId="project-stepper" />
+          </Panel>
+
+          <Panel className="mb-6 p-4" testId="project-team-summary">
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div><h2 className="text-sm font-semibold">Project team</h2><p className="mt-1 text-xs text-muted-foreground">Tasks linked to this project can be assigned to these members.</p></div>
+              <div className="flex flex-wrap gap-2" data-testid="project-team-members">
+                {(p.team_members ?? []).map((member) => <span key={member.id} className="rounded-full border border-border bg-muted px-2.5 py-1 text-xs">{member.name}<span className="ml-1 text-muted-foreground">· {member.role === "manager" ? "Manager" : "Coordinator"}</span></span>)}
+                {(p.team_members ?? []).length === 0 && <span className="text-xs text-muted-foreground">No team members selected. Edit the project to add members.</span>}
+              </div>
+            </div>
+          </Panel>
+
+          <Panel className="mb-6 grid gap-4 p-5" testId="project-lifecycle-summary">
+            <div><h2 className="text-sm font-semibold">PoC to mass production</h2><p className="mt-1 text-xs text-muted-foreground">Customer volume forecast, PoC progress, technical evaluation, and phased production plan. Use Edit to update these details.</p></div>
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+              <div className="rounded-lg border border-border p-3"><div className="text-[10px] uppercase text-muted-foreground">Initial forecast</div><div className="mt-1 font-mono text-sm">{p.volume_forecast_quantity || "—"} <span className="font-sans text-xs text-muted-foreground">{{ total: "total", annual: "per year", yoy: "year-on-year" }[p.volume_forecast_basis]}</span></div></div>
+              <div className="rounded-lg border border-border p-3"><div className="text-[10px] uppercase text-muted-foreground">PoC order</div><div className="mt-1 text-sm font-medium">{{ not_planned: "Not planned", awaiting_order: "Awaiting order", rfq_released: "RFQ Released", tender_submitted: "Tender Submitted", received: "Order received" }[p.poc_order_status]}</div>{p.poc_quantity > 0 && <div className="text-xs text-muted-foreground">Qty {p.poc_quantity}</div>}</div>
+              <div className="rounded-lg border border-border p-3"><div className="text-[10px] uppercase text-muted-foreground">Technical evaluation</div><div className="mt-1 text-sm font-medium">{{ not_started: "Not started", in_progress: "In progress", successful: "Successful", unsuccessful: "Unsuccessful" }[p.technical_evaluation_status]}</div></div>
+              <div className="rounded-lg border border-border p-3"><div className="text-[10px] uppercase text-muted-foreground">Mass production</div><div className="mt-1 text-sm font-medium">{{ not_started: "Not started", ongoing: "On-Going in Mass Production", completed: "Completed" }[p.mass_production_status]}</div><div className="text-xs text-muted-foreground">{{ total: "Total quantity", yoy: "Year-on-year quantity", mom: "Month-on-month quantity", qoq: "Quarter-on-quarter quantity" }[p.mass_production_quantity_basis]}</div>{p.mass_production_quantity_basis === "total" && <div className="mt-1 text-xs">{p.mass_production_total_quantity || 0} units · {{ planned: "Planned", rfq_released: "RFQ Released", tender_submitted: "Tender Submitted", order_received: "Order Received", in_production: "In Production", completed: "Completed", on_hold: "On hold" }[p.mass_production_total_status]}</div>}</div>
+            </div>
+            {p.technical_support_notes && <div className="rounded-lg bg-muted/40 p-3 text-sm"><div className="mb-1 text-[10px] uppercase text-muted-foreground">Technical evaluation / support notes</div><p className="whitespace-pre-wrap">{p.technical_support_notes}</p></div>}
+            {p.mass_production_quantity_basis !== "total" && <div><h3 className="mb-2 text-xs font-semibold">Staggered production releases</h3>{p.mass_production_releases?.length ? <div className="overflow-x-auto"><table className="w-full min-w-[560px] text-left text-xs"><thead><tr className="border-b border-border text-[10px] uppercase text-muted-foreground"><th className="px-2 py-2">Period</th><th className="px-2 py-2">Quantity</th><th className="px-2 py-2">Status</th><th className="px-2 py-2">Notes</th></tr></thead><tbody className="divide-y divide-border/60">{p.mass_production_releases.map((release, index) => <tr key={`${release.period}-${index}`}><td className="px-2 py-2">{release.period || "—"}</td><td className="px-2 py-2 font-mono">{release.quantity}</td><td className="px-2 py-2">{{ planned: "Planned", rfq_released: "RFQ Released", tender_submitted: "Tender Submitted", order_received: "Order Received", in_production: "In Production", completed: "Completed", on_hold: "On hold" }[release.status]}</td><td className="px-2 py-2 text-muted-foreground">{release.notes || "—"}</td></tr>)}</tbody></table></div> : <p className="text-xs text-muted-foreground">No staggered production quantities entered yet.</p>}</div>}
           </Panel>
 
           {p.business_type === "manufacturing" && <Panel className="mb-6 p-5" testId="manufacturing-progress-panel">

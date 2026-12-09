@@ -4,8 +4,8 @@ import { cn } from "@/lib/utils";
 
 export function Field({ label, children, className }: { label: string; children: ReactNode; className?: string }) {
   return (
-    <div className={cn("grid gap-1.5", className)}>
-      <Label className="text-xs font-medium text-muted-foreground">{label}</Label>
+    <div className={cn("grid min-w-0 gap-1.5", className)}>
+      <Label className="text-[13px] font-medium text-muted-foreground">{label}</Label>
       {children}
     </div>
   );
@@ -36,6 +36,17 @@ export function EmptyState({ text, testId }: { text: string; testId?: string }) 
   return (
     <div data-testid={testId} className="px-6 py-12 text-center text-sm text-muted-foreground">
       {text}
+    </div>
+  );
+}
+
+export function LoadingState({ label = "Loading records", testId }: { label?: string; testId?: string }) {
+  return (
+    <div data-testid={testId} role="status" aria-live="polite" aria-label={label} className="grid gap-3 px-4 py-6 sm:px-6">
+      <span className="sr-only">{label}…</span>
+      <span className="h-3 w-2/5 animate-pulse rounded bg-muted" />
+      <span className="h-3 w-4/5 animate-pulse rounded bg-muted" />
+      <span className="h-3 w-3/5 animate-pulse rounded bg-muted" />
     </div>
   );
 }

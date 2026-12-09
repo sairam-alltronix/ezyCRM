@@ -1,12 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { History } from "lucide-react";
+import { History, Plus, Trash2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Input } from "@/components/ui/input";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Combobox } from "@base-ui/react/combobox";
 import { toast } from "sonner";
 import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/Field";
@@ -17,10 +18,11 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { errMsg, inr, useCrmMutation } from "@/lib/format";
 import type {
   Delivery, DeliveryInput, HistoryEvent, Lead, LeadInput, PIInput, POInput, ProformaInvoice, Project, ProjectInput,
-  Brand, PurchaseOrder, Quote, SendResult, OperationalSettings, UserPublic,
+  Brand, Company, Customer, PurchaseOrder, Quote, SendResult, OperationalSettings, UserPublic,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
+import { useAuth } from "@/lib/auth";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const dateAfterDays = (days: number) => {
@@ -29,6 +31,68 @@ const dateAfterDays = (days: number) => {
   const pad = (value: number) => String(value).padStart(2, "0");
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`;
 };
+
+const releaseCalendarYear = new Date().getFullYear();
+const releaseMonths = ["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"];
+
+function nextProductionPeriod(basis: "yoy" | "mom" | "qoq", period: string, offset: number): string {
+  if (basis === "mom") {
+    const match = period.match(/^([A-Za-z]+)\s+(\d{4})$/);
+    if (!match) return "";
+    const month = releaseMonths.findIndex((name) => name.toLowerCase().startsWith(match[1].toLowerCase().slice(0, 3)));
+    if (month < 0) return "";
+    const date = new Date(Number(match[2]), month + offset, 1);
+    return `${releaseMonths[date.getMonth()]} ${date.getFullYear()}`;
+  }
+  if (basis === "yoy") {
+    const match = period.match(/^FY\s+(\d{4})-(\d{2})$/i);
+    if (!match) return "";
+    const start = Number(match[1]) + offset;
+    return `FY ${start}-${String((start + 1) % 100).padStart(2, "0")}`;
+  }
+  const match = period.match(/^Q([1-4])\s+FY\s+(\d{4})-(\d{2})$/i);
+  if (!match) return "";
+  const absoluteQuarter = Number(match[2]) * 4 + Number(match[1]) - 1 + offset;
+  const startYear = Math.floor(absoluteQuarter / 4);
+  return `Q${(absoluteQuarter % 4) + 1} FY ${startYear}-${String((startYear + 1) % 100).padStart(2, "0")}`;
+}
+
+function ReleasePeriodFields({ basis, value, onChange, fiscalYearStartMonth, fiscalYearDropdownYears }: { basis: "yoy" | "mom" | "qoq"; value: string; onChange: (period: string) => void; fiscalYearStartMonth: number; fiscalYearDropdownYears: number }) {
+  const selectClass = "h-9 w-full rounded-lg border border-input bg-background px-3 text-sm";
+  const now = new Date();
+  const currentFiscalYearStart = now.getMonth() >= fiscalYearStartMonth - 1 ? now.getFullYear() : now.getFullYear() - 1;
+  const fiscalMatch = value.match(/^FY\s+(\d{4}-\d{2})$/i);
+  const quarterMatch = value.match(/^Q([1-4])\s+FY\s+(\d{4}-\d{2})$/i);
+  const monthMatch = value.match(/^([A-Za-z]+)\s+(\d{4})$/);
+  const parsedMonth = monthMatch ? releaseMonths.findIndex((month) => month.toLowerCase().startsWith(monthMatch[1].toLowerCase().slice(0, 3))) : -1;
+  const currentMonthValue = parsedMonth >= 0 && monthMatch ? `${monthMatch[2]}-${String(parsedMonth + 1).padStart(2, "0")}` : "";
+  const selectedCalendarYear = Number(monthMatch?.[2]) || releaseCalendarYear;
+  const yearOptions = Array.from({ length: Math.max(fiscalYearDropdownYears, selectedCalendarYear - releaseCalendarYear + 18) }, (_, index) => releaseCalendarYear - 2 + index);
+
+  if (basis === "mom") {
+    const [year = "", month = ""] = currentMonthValue.split("-");
+    const updateMonth = (nextYear: string, nextMonth: string) => onChange(nextYear && nextMonth ? `${releaseMonths[Number(nextMonth) - 1]} ${nextYear}` : "");
+    return <div className="grid grid-cols-2 gap-2"><Field label="Year"><select className={selectClass} value={year} onChange={(event) => updateMonth(event.target.value, month)} data-testid="project-release-year"><option value="">Select year</option>{yearOptions.map((option) => <option key={option} value={option}>{option}</option>)}</select></Field><Field label="Month"><select className={selectClass} value={month} onChange={(event) => updateMonth(year, event.target.value)} data-testid="project-release-month"><option value="">Select month</option>{releaseMonths.map((option, index) => <option key={option} value={String(index + 1).padStart(2, "0")}>{option}</option>)}</select></Field></div>;
+  }
+
+  const selectedFiscalYear = basis === "yoy" ? fiscalMatch?.[1] ?? "" : quarterMatch?.[2] ?? "";
+  const selectedFiscalYearStart = Number(selectedFiscalYear.slice(0, 4)) || currentFiscalYearStart;
+  const fyOptions = Array.from({ length: Math.max(fiscalYearDropdownYears, selectedFiscalYearStart - currentFiscalYearStart + 18) }, (_, index) => {
+    const start = currentFiscalYearStart - 2 + index;
+    return `FY ${start}-${String((start + 1) % 100).padStart(2, "0")}`;
+  });
+  const selectedValue = basis === "yoy" ? selectedFiscalYear : quarterMatch ? `${quarterMatch[1]}|${quarterMatch[2]}` : "";
+  return <Field label={basis === "yoy" ? "Fiscal year" : "Quarter / fiscal year"}><select className={selectClass} value={selectedValue} onChange={(event) => {
+    if (basis === "yoy") onChange(event.target.value ? `FY ${event.target.value}` : "");
+    else {
+      const [quarter, year] = event.target.value.split("|");
+      onChange(quarter && year ? `Q${quarter} FY ${year}` : "");
+    }
+  }} data-testid="project-release-period"><option value="">Select {basis === "yoy" ? "fiscal year" : "quarter"}</option>{basis === "yoy" ? fyOptions.map((option) => { const year = option.replace(/^FY\s+/i, ""); return <option key={option} value={year}>{option}</option>; }) : fyOptions.flatMap((option) => {
+    const year = option.replace(/^FY\s+/i, "");
+    return [1, 2, 3, 4].map((quarter) => <option key={`${year}-Q${quarter}`} value={`${quarter}|${year}`}>Q{quarter} · FY {year}</option>);
+  })}</select></Field>;
+}
 
 function FormDialog({
   trigger, title, description, open, setOpen, onOpen, onSubmit, pending, submitLabel, wide, testId, children,
@@ -147,13 +211,36 @@ export function LeadDialog({ lead, trigger }: { lead?: Lead; trigger: ReactEleme
 
 // ---------------- Project ----------------
 const blankProject: ProjectInput = {
-  business_type: "trading", items: [], name: "", customer_id: null, customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", description: "", salesperson_name: "", salesperson_email: "", manufacturing_status: "not_started",
+  business_type: "trading", items: [], name: "", customer_id: null, division_department: "", volume_forecast_quantity: 0, volume_forecast_basis: "annual", poc_order_status: "not_planned", poc_quantity: 0, technical_evaluation_status: "not_started", technical_support_notes: "", mass_production_status: "not_started", mass_production_quantity_basis: "total", mass_production_total_quantity: 0, mass_production_total_status: "planned", mass_production_releases: [], customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", description: "", salesperson_name: "", salesperson_email: "", manufacturing_status: "not_started", team_member_ids: [],
 };
 
 export function ProjectDialog({ project, trigger, onCreated }: { project?: Project; trigger: ReactElement; onCreated?: (p: Project) => void }) {
+  const { user } = useAuth();
   const [open, setOpen] = useState(false);
   const [f, setF] = useState<ProjectInput>(blankProject);
+  const [contactSearch, setContactSearch] = useState("");
+  const companiesQuery = useQuery({ queryKey: ["companies"], queryFn: () => apiGet<Company[]>("/companies"), enabled: open });
+  const customersQuery = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers"), enabled: open });
+  const companies = companiesQuery.data ?? [];
+  const customers = customersQuery.data ?? [];
+  const selectedCompany = companies.find((company) => company.name.trim().toLocaleLowerCase() === f.customer_company.trim().toLocaleLowerCase());
+  const companyContacts = selectedCompany ? customers.filter((customer) => customer.company_id === selectedCompany.id || (!customer.company_id && customer.company.trim().toLocaleLowerCase() === selectedCompany.name.trim().toLocaleLowerCase())) : [];
+  const formatContact = (customer: Customer) => [customer.contact_name || "Unnamed contact", customer.email].filter(Boolean).join(" · ");
+  const selectedContact = customers.find((customer) => customer.id === f.customer_id);
+  const contactLabel = selectedContact ? formatContact(selectedContact) : [f.contact_name, f.contact_email].filter(Boolean).join(" · ");
+  const applyContact = (customer: Customer) => setF((current) => ({
+    ...current,
+    customer_id: customer.id,
+    division_department: customer.division_department,
+    customer_company: customer.company,
+    contact_name: customer.contact_name,
+    contact_email: customer.email,
+    contact_phone: customer.phone,
+    customer_gstin: customer.gstin,
+    billing_address: customer.billing_address,
+  }));
   const settings = useSettings();
+  const team = useQuery({ queryKey: ["project-team-users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: open && (user.role === "admin" || user.role === "manager") });
   const salespeople = useQuery({ queryKey: ["salespeople"], queryFn: () => apiGet<UserPublic[]>("/auth/salespeople"), enabled: open });
   const selectedSalesperson = salespeople.data?.find((account) => account.name === f.salesperson_name && account.email === f.salesperson_email);
   const m = useCrmMutation((b: ProjectInput) => (project ? apiPut<Project>(`/projects/${project.id}`, b) : apiPost<Project>("/projects", b)), {
@@ -166,7 +253,12 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
   return (
     <FormDialog
       trigger={trigger} title={project ? "Edit project" : "New project"} wide open={open} setOpen={setOpen} testId="project-form"
-      onOpen={() => setF(project ? { ...project, items: project.items ?? [] } : blankProject)} onSubmit={() => m.mutate(f)} pending={m.isPending} submitLabel={project ? "Save project" : "Create project"}
+      onOpen={() => { setF(project ? { ...blankProject, ...project, items: project.items ?? [], mass_production_quantity_basis: (project.mass_production_quantity_basis as string) === "annual" ? "yoy" : project.mass_production_quantity_basis ?? "total", mass_production_total_quantity: project.mass_production_total_quantity ?? 0, mass_production_total_status: project.mass_production_total_status ?? "planned", mass_production_releases: (project.mass_production_releases ?? []).map((release) => ({ ...release, status: release.status ?? "planned" })), team_member_ids: project.team_member_ids ?? (project.owner_id ? [project.owner_id] : []) } : { ...blankProject, team_member_ids: user.role === "manager" ? [user.id] : user.role === "coordinator" ? [user.id] : [] }); setContactSearch(""); }} onSubmit={() => {
+        if (!selectedCompany) { toast.error("Select a company from Company Master."); return; }
+        if (!f.customer_id || !companyContacts.some((customer) => customer.id === f.customer_id)) { toast.error("Select a contact from this company’s Customer Master records."); return; }
+        if (f.mass_production_status !== "not_started" && f.technical_evaluation_status !== "successful") { toast.error("Mark the technical evaluation successful before starting mass production."); return; }
+        m.mutate(f);
+      }} pending={m.isPending} submitLabel={project ? "Save project" : "Create project"}
     >
       <Field label="Project type *">
         <Select value={f.business_type} items={[{ value: "trading", label: "Trading" }, { value: "manufacturing", label: "Manufacturing" }]} onValueChange={(value) => { const businessType = value as ProjectInput["business_type"]; setF({ ...f, business_type: businessType, items: businessType === "trading" ? f.items : [] }); }}>
@@ -176,11 +268,49 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
       </Field>
       <Grid>
         <Field label="Project name *"><Input data-testid="project-name-input" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
-        <Field label="Customer company *"><Input data-testid="project-customer-input" required value={f.customer_company} onChange={(e) => setF({ ...f, customer_company: e.target.value, customer_id: e.target.value === f.customer_company ? f.customer_id : null })} /></Field>
-        <Field label="Contact person"><Input data-testid="project-contact-input" value={f.contact_name} onChange={(e) => setF({ ...f, contact_name: e.target.value })} /></Field>
-        <Field label="Contact email"><Input data-testid="project-email-input" value={f.contact_email} onChange={(e) => setF({ ...f, contact_email: e.target.value })} /></Field>
-        <Field label="Contact phone"><Input data-testid="project-phone-input" value={f.contact_phone} onChange={(e) => setF({ ...f, contact_phone: e.target.value })} /></Field>
-        <Field label="Customer GSTIN"><Input data-testid="project-gstin-input" className="font-mono" value={f.customer_gstin} onChange={(e) => setF({ ...f, customer_gstin: e.target.value })} /></Field>
+        <Field label="Customer company *"><Combobox.Root<string>
+          items={companies.map((company) => company.name)}
+          value={selectedCompany?.name ?? null}
+          inputValue={f.customer_company}
+          onInputValueChange={(name) => {
+            const exact = companies.find((company) => company.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase());
+            setF((current) => ({ ...current, customer_company: name, ...(exact?.id === selectedCompany?.id ? {} : { customer_id: null, division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }) }));
+            setContactSearch("");
+          }}
+          onValueChange={(name) => {
+            if (!name) return;
+            const company = companies.find((item) => item.name === name);
+            if (company) setF((current) => ({ ...current, customer_company: company.name, ...(company.id === selectedCompany?.id ? {} : { customer_id: null, division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }) }));
+            setContactSearch("");
+          }}
+          itemToStringLabel={(name) => name}
+          filter={(name, query) => name.toLocaleLowerCase().includes(query.toLocaleLowerCase())}
+        >
+          <Combobox.Input required autoComplete="off" placeholder={companiesQuery.isLoading ? "Loading companies…" : "Type to search companies..."} data-testid="project-customer-input" className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30" />
+          <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="px-3 py-2 text-xs text-muted-foreground">{companiesQuery.isLoading ? "Loading companies…" : "No matching company. Add it from Customer Master first."}</div></Combobox.Empty><Combobox.List className="max-h-52 overflow-y-auto p-1">{(name: string) => <Combobox.Item key={name} value={name} className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent">{name}</Combobox.Item>}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
+        </Combobox.Root></Field>
+        <Field label="Contact person *"><Combobox.Root<string>
+          items={companyContacts.map((customer) => customer.id)}
+          value={companyContacts.some((customer) => customer.id === f.customer_id) ? f.customer_id ?? null : null}
+          inputValue={companyContacts.some((customer) => customer.id === f.customer_id) ? contactLabel : contactSearch || contactLabel}
+          onInputValueChange={(value) => {
+            const exact = companyContacts.find((customer) => formatContact(customer) === value);
+            if (exact) { applyContact(exact); setContactSearch(""); return; }
+            setContactSearch(value);
+            setF((current) => ({ ...current, customer_id: null, division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }));
+          }}
+          onValueChange={(id) => { const customer = companyContacts.find((item) => item.id === id); if (customer) { applyContact(customer); setContactSearch(""); } }}
+          itemToStringLabel={(id) => { const customer = companyContacts.find((item) => item.id === id); return customer ? formatContact(customer) : ""; }}
+          filter={(id, query) => { const customer = companyContacts.find((item) => item.id === id); return Boolean(customer && `${formatContact(customer)} ${customer.division_department} ${customer.segment}`.toLocaleLowerCase().includes(query.toLocaleLowerCase())); }}
+          disabled={!selectedCompany}
+        >
+          <Combobox.Input required autoComplete="off" placeholder={!selectedCompany ? "Select a company first" : customersQuery.isLoading ? "Loading contacts…" : "Type to search contacts..."} data-testid="project-contact-input" className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-input/30" />
+          <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="px-3 py-2 text-xs text-muted-foreground">{!selectedCompany ? "Select a company first." : companyContacts.length ? "No matching contacts." : "No contacts under this company. Add one in Customer Master."}</div></Combobox.Empty><Combobox.List className="max-h-52 overflow-y-auto p-1">{(id: string) => { const customer = companyContacts.find((item) => item.id === id); return customer ? <Combobox.Item key={id} value={id} className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent"><span className="block">{formatContact(customer)}</span><span className="block text-xs text-muted-foreground">{customer.division_department || customer.segment || customer.customer_number}</span></Combobox.Item> : null; }}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
+        </Combobox.Root></Field>
+        <Field label="Division / Department"><Input data-testid="project-division-department" value={f.division_department} placeholder="Filled from selected contact" readOnly /></Field>
+        <Field label="Contact email"><Input data-testid="project-email-input" type="email" placeholder="Filled from selected contact" value={f.contact_email} readOnly /></Field>
+        <Field label="Contact phone"><Input data-testid="project-phone-input" placeholder="Filled from selected contact" value={f.contact_phone} readOnly /></Field>
+        <Field label="Customer GSTIN"><Input data-testid="project-gstin-input" className="font-mono" placeholder="Filled from selected contact" value={f.customer_gstin} readOnly /></Field>
         <Field label="Salesperson">
           <Select value={selectedSalesperson?.id ?? ""} onValueChange={(id) => {
             const account = salespeople.data?.find((entry) => entry.id === id);
@@ -195,6 +325,56 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
         </Field>
         <Field label="Salesperson email (CC on despatch emails)"><Input data-testid="project-salesperson-email-input" type="email" placeholder="name@company.com" value={f.salesperson_email} onChange={(e) => setF({ ...f, salesperson_email: e.target.value })} /></Field>
       </Grid>
+      <section className="grid gap-4 rounded-xl border border-border p-4" data-testid="project-commercial-lifecycle">
+        <div><h3 className="text-sm font-semibold">Customer volume and project lifecycle</h3><p className="mt-1 text-xs text-muted-foreground">Track the initial forecast, PoC order, technical evaluation, and phased mass-production releases.</p></div>
+        <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+          <Field label="Initial customer volume"><Input type="number" min="0" step="any" value={f.volume_forecast_quantity} onChange={(event) => setF({ ...f, volume_forecast_quantity: Number(event.target.value) || 0 })} data-testid="project-volume-forecast" /></Field>
+          <Field label="Initial volume basis"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.volume_forecast_basis} onChange={(event) => setF({ ...f, volume_forecast_basis: event.target.value as ProjectInput["volume_forecast_basis"] })} data-testid="project-volume-basis"><option value="total">Total project quantity</option><option value="annual">Annual quantity</option><option value="yoy">Year-on-year forecast</option></select></Field>
+          <Field label="PoC order status"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.poc_order_status} onChange={(event) => setF({ ...f, poc_order_status: event.target.value as ProjectInput["poc_order_status"] })} data-testid="project-poc-order-status"><option value="not_planned">Not planned</option><option value="awaiting_order">Awaiting PoC order</option><option value="rfq_released">RFQ Released</option><option value="tender_submitted">Tender Submitted</option><option value="received">PoC order received</option></select></Field>
+          <Field label="PoC quantity"><Input type="number" min="0" step="any" value={f.poc_quantity} onChange={(event) => setF({ ...f, poc_quantity: Number(event.target.value) || 0 })} data-testid="project-poc-quantity" /></Field>
+          <Field label="Technical evaluation"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.technical_evaluation_status} onChange={(event) => setF({ ...f, technical_evaluation_status: event.target.value as ProjectInput["technical_evaluation_status"] })} data-testid="project-technical-evaluation"><option value="not_started">Not started</option><option value="in_progress">In progress</option><option value="successful">Successful</option><option value="unsuccessful">Unsuccessful</option></select></Field>
+          <Field label="Mass production status"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.mass_production_status} onChange={(event) => setF({ ...f, mass_production_status: event.target.value as ProjectInput["mass_production_status"] })} data-testid="project-mass-production-status"><option value="not_started">Not started</option><option value="ongoing">On-Going in Mass Production</option><option value="completed">Completed</option></select></Field>
+          <Field label="Mass production quantity basis"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.mass_production_quantity_basis} onChange={(event) => setF({ ...f, mass_production_quantity_basis: event.target.value as ProjectInput["mass_production_quantity_basis"] })} data-testid="project-mass-production-basis"><option value="total">Total quantity</option><option value="yoy">Year-on-year</option><option value="mom">Month-on-month</option><option value="qoq">Quarter-on-quarter</option></select></Field>
+        </div>
+        <Field label="Technical evaluation / support notes"><Textarea rows={2} value={f.technical_support_notes} onChange={(event) => setF({ ...f, technical_support_notes: event.target.value })} placeholder="Evaluation results, customer support required, samples, issues, next action..." data-testid="project-technical-support-notes" /></Field>
+        {f.mass_production_quantity_basis === "total" ? <div className="grid gap-3 rounded-lg border border-border p-3 sm:grid-cols-2" data-testid="project-total-production-plan">
+          <Field label="Total mass-production quantity"><Input type="number" min="0" step="any" value={f.mass_production_total_quantity} onChange={(event) => setF({ ...f, mass_production_total_quantity: Number(event.target.value) || 0 })} data-testid="project-mass-production-total-quantity" /></Field>
+          <Field label="Total quantity status"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.mass_production_total_status} onChange={(event) => setF({ ...f, mass_production_total_status: event.target.value as ProjectInput["mass_production_total_status"] })} data-testid="project-mass-production-total-status"><option value="planned">Planned</option><option value="rfq_released">RFQ Released</option><option value="tender_submitted">Tender Submitted</option><option value="order_received">Order Received</option><option value="in_production">In Production</option><option value="completed">Completed</option><option value="on_hold">On hold</option></select></Field>
+        </div> : <div className="grid gap-2 rounded-lg border border-border p-3" data-testid="project-production-releases"><div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="text-xs font-semibold">{f.mass_production_quantity_basis === "yoy" ? "Year-on-year" : f.mass_production_quantity_basis === "mom" ? "Month-on-month" : "Quarter-on-quarter"} releases</h4><p className="text-[11px] text-muted-foreground">Choose the first period to generate the next 15 periods automatically. Enter each release quantity, status, and notes.</p></div><Button type="button" size="xs" variant="outline" onClick={() => setF((current) => ({ ...current, mass_production_releases: [...(current.mass_production_releases ?? []), { period: "", quantity: 0, status: "planned", notes: "" }] }))} data-testid="project-add-release"><Plus className="size-3"/> Add release</Button></div>
+          {(f.mass_production_releases ?? []).map((release, index) => <div key={index} className="grid items-end gap-2 border-t border-border pt-2 sm:grid-cols-[1.6fr_1fr_1.4fr_1.5fr_auto]"><ReleasePeriodFields basis={f.mass_production_quantity_basis as "yoy" | "mom" | "qoq"} fiscalYearStartMonth={settings.data?.fiscal_year_start_month ?? 4} fiscalYearDropdownYears={settings.data?.fiscal_year_dropdown_years ?? 20} value={release.period} onChange={(period) => setF((current) => {
+            const releases = [...current.mass_production_releases];
+            releases[index] = { ...releases[index], period };
+            if (index === 0 && period) {
+              const cadence = current.mass_production_quantity_basis as "yoy" | "mom" | "qoq";
+              for (let offset = 1; offset <= 15; offset++) {
+                const nextPeriod = nextProductionPeriod(cadence, period, offset);
+                if (!nextPeriod) break;
+                const rowIndex = index + offset;
+                releases[rowIndex] = { ...(releases[rowIndex] ?? { period: "", quantity: 0, status: "planned" as const, notes: "" }), period: nextPeriod };
+              }
+            }
+            return { ...current, mass_production_releases: releases };
+          })} /><Field label="Release quantity"><Input type="number" min="0" step="any" value={release.quantity} onChange={(event) => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.map((row, rowIndex) => rowIndex === index ? { ...row, quantity: Number(event.target.value) || 0 } : row) }))} /></Field><Field label="Status"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={release.status} onChange={(event) => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.map((row, rowIndex) => rowIndex === index ? { ...row, status: event.target.value as typeof row.status } : row) }))}><option value="planned">Planned</option><option value="rfq_released">RFQ Released</option><option value="tender_submitted">Tender Submitted</option><option value="order_received">Order Received</option><option value="in_production">In Production</option><option value="completed">Completed</option><option value="on_hold">On hold</option></select></Field><Field label="Notes"><Input value={release.notes} onChange={(event) => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.map((row, rowIndex) => rowIndex === index ? { ...row, notes: event.target.value } : row) }))} placeholder="Optional" /></Field><Button type="button" size="icon-sm" variant="ghost" aria-label="Remove release" onClick={() => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.filter((_, rowIndex) => rowIndex !== index) }))}><Trash2 className="size-4"/></Button></div>)}
+          {!(f.mass_production_releases ?? []).length && <p className="text-xs text-muted-foreground">No production releases entered.</p>}
+        </div>}
+      </section>
+      {(user.role === "admin" || user.role === "manager") && <Field label="Project team members">
+        <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2" data-testid="project-team-picker">
+          {[
+            ...(user.role === "manager" ? [{ id: user.id, name: user.name, role: "manager" as const, is_active: true }] : []),
+            ...(team.data ?? []).filter((account) => account.is_active && (account.role === "manager" || account.role === "coordinator")),
+          ].filter((account, index, all) => all.findIndex((candidate) => candidate.id === account.id) === index).map((account) => {
+            const selected = f.team_member_ids.includes(account.id);
+            return <label key={account.id} className="flex min-w-0 items-center gap-2 text-xs">
+              <Checkbox checked={selected} onCheckedChange={(checked) => setF((current) => ({ ...current, team_member_ids: checked ? [...new Set([...current.team_member_ids, account.id])] : current.team_member_ids.filter((id) => id !== account.id) }))} />
+              <span className="truncate">{account.name} <span className="text-muted-foreground">· {account.role === "manager" ? "Sales / Product Manager" : account.role === "coordinator" ? "Sales Co-Ordinator" : "Staff"}</span></span>
+            </label>;
+          })}
+          {(team.isLoading || (team.data ?? []).filter((account) => account.is_active && (account.role === "manager" || account.role === "coordinator")).length === 0) && user.role === "admin" && <p className="text-xs text-muted-foreground">{team.isLoading ? "Loading team members…" : "No active team members available."}</p>}
+          {user.role === "manager" && (team.data ?? []).filter((account) => account.is_active && account.role === "coordinator").length === 0 && <p className="text-xs text-muted-foreground">No active coordinators are assigned to your workspace yet.</p>}
+        </div>
+        <p className="text-xs text-muted-foreground">Project tasks can be assigned only to these members. Assigned tasks appear in their Reminders and notification panel.</p>
+      </Field>}
       <Field label="Billing address"><Textarea data-testid="project-address-input" value={f.billing_address} onChange={(e) => setF({ ...f, billing_address: e.target.value })} /></Field>
       <Field label="Description"><Textarea data-testid="project-description-input" value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} /></Field>
       {f.business_type === "trading" && <div className="grid min-w-0 gap-2">

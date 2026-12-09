@@ -1,6 +1,7 @@
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 import re
+from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
@@ -421,7 +422,11 @@ async def update_quote(id: str, body: QuoteInput):
     if body.customer is None:
         update.pop("customer", None)
     if project:
-        customer_company, project_name = project["customer_company"], project["name"]
+        # Quote customer details are a document snapshot. Keep them editable even
+        # when the quote is linked to a project; selecting a project only sets
+        # the default customer snapshot and the linked project name.
+        customer_company = body.customer.customer_company if body.customer else project["customer_company"]
+        project_name = project["name"]
     elif body.customer:
         customer_company, project_name = body.customer.customer_company, body.customer.project_name
     else:
@@ -435,13 +440,35 @@ async def update_quote(id: str, body: QuoteInput):
         body.customer_id or inherited_customer_id,
     )
     update["customer_id"] = body.customer_id
-    await db.quotes.update_one({"id": id}, {"$set": {
+    priced_items = [item.model_dump() for item in body.items]
+    current_items = current.get("items", [])
+    pricing_fields = ("usd_rate", "eur_rate", "freight_percent", "duty_percent", "clearing_percent")
+    prices_changed = priced_items != current_items or any(
+        float(getattr(body, field, 0) or 0) != float(current.get(field, 0) or 0)
+        for field in pricing_fields
+    )
+    now = datetime.now(timezone.utc)
+    set_values = {
         **update,
         "customer_company": customer_company,
         "project_name": project_name,
         "totals": compute_totals(body.items).model_dump(),
-        "updated_at": datetime.now(timezone.utc),
-    }})
+        "updated_at": now,
+    }
+    update_ops: dict[str, Any] = {"$set": set_values}
+    if prices_changed:
+        next_revision = int(current.get("revision", 1)) + 1
+        snapshot = QuoteRevision(
+            revision=current.get("revision", 1), items=current_items, totals=current["totals"],
+            usd_rate=current.get("usd_rate", 0), eur_rate=current.get("eur_rate", 0),
+            freight_percent=current.get("freight_percent", 0), duty_percent=current.get("duty_percent", 0),
+            clearing_percent=current.get("clearing_percent", 0),
+            note=f"Price snapshot before Rev {next_revision}", created_at=current.get("updated_at", now),
+        )
+        set_values["revision"] = next_revision
+        event = HistoryEvent(status=current.get("status", "draft"), note=f"Pricing updated · saved as Rev {next_revision}", at=now)
+        update_ops["$push"] = {"revisions": snapshot.model_dump(), "history": event.model_dump()}
+    await db.quotes.update_one({"id": id}, update_ops)
     updated = await get_or_404("quotes", id)
     await audit_updated("quotes", current, updated)
     return Quote(**updated)
@@ -543,7 +570,7 @@ async def revise_quote(id: str, body: QuoteRevise):
     """Snapshot the current revision into history and make the new items Rev N+1."""
     doc = await get_or_404("quotes", id, "Quote")
     body.items = _priced(body.items, body)
-    snapshot = QuoteRevision(revision=doc["revision"], items=doc["items"], totals=doc["totals"], usd_rate=doc.get("usd_rate", 0), eur_rate=doc.get("eur_rate", 0), note="", created_at=doc["updated_at"])
+    snapshot = QuoteRevision(revision=doc["revision"], items=doc["items"], totals=doc["totals"], usd_rate=doc.get("usd_rate", 0), eur_rate=doc.get("eur_rate", 0), freight_percent=doc.get("freight_percent", 0), duty_percent=doc.get("duty_percent", 0), clearing_percent=doc.get("clearing_percent", 0), note="", created_at=doc["updated_at"])
     new_rev = doc["revision"] + 1
     ev = HistoryEvent(status=doc["status"], note=f"Revised to Rev {new_rev}" + (f": {body.note}" if body.note else ""))
     update = {

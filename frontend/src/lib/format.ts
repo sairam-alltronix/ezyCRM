@@ -125,7 +125,18 @@ export const STATUS: Record<string, { label: string; tone: Tone }> = {
   lost: { label: "Lost", tone: "danger" },
   converted: { label: "Converted", tone: "success" },
   in_discussion: { label: "In-Discussion", tone: "accent" },
+  rfq_released: { label: "RFQ Released", tone: "info" },
+  tender_submitted: { label: "Tender Submitted", tone: "accent" },
   active: { label: "Active", tone: "info" },
+  mass_production: { label: "On-Going in Mass Production", tone: "accent" },
+  not_planned: { label: "Not planned", tone: "neutral" },
+  awaiting_order: { label: "Awaiting order", tone: "warning" },
+  not_started: { label: "Not started", tone: "neutral" },
+  successful: { label: "Successful", tone: "success" },
+  unsuccessful: { label: "Unsuccessful", tone: "danger" },
+  in_progress: { label: "In progress", tone: "warning" },
+  planned: { label: "Planned", tone: "neutral" },
+  order_received: { label: "Order Received", tone: "success" },
   on_hold: { label: "On hold", tone: "warning" },
   completed: { label: "Completed", tone: "success" },
   cancelled: { label: "Cancelled", tone: "danger" },
@@ -157,7 +168,7 @@ export const STATUS: Record<string, { label: string; tone: Tone }> = {
 export const statusLabel = (s: string) => STATUS[s]?.label ?? s;
 
 export const LEAD_STATUSES = ["new", "contacted", "qualified", "quoted", "lost", "converted"];
-export const PROJECT_STATUSES = ["in_discussion", "active", "on_hold", "completed", "cancelled"];
+export const PROJECT_STATUSES = ["in_discussion", "rfq_released", "tender_submitted", "active", "mass_production", "on_hold", "completed", "cancelled"];
 // Mirrors backend LOST_REASONS
 export const LOST_REASONS = [
   "Price too high",

@@ -159,7 +159,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
 
   return (
     <div className="w-full min-w-0 rounded-lg border border-border" data-testid={testId}>
-      <div className="max-w-full min-w-0 overflow-x-auto">
+      <div className="max-w-full min-w-0 overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" role="region" aria-label="Quote line items. Scroll horizontally to view all fields." tabIndex={0}>
         <table className="w-full min-w-[1360px] text-sm">
           <thead>
             <tr className="border-b border-border text-left text-[11px] uppercase tracking-[0.12em] text-muted-foreground">

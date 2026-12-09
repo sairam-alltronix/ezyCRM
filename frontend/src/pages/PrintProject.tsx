@@ -44,11 +44,16 @@ export default function PrintProject() {
   const d = q.isError ? undefined : q.data;
   const p = d?.project;
   const managerName = team.data?.find((account) => account.id === p?.owner_id && account.role === "manager")?.name ?? "Unassigned";
+  const projectTeam = p?.team_members ?? [];
+  const teamLabel = projectTeam.length ? projectTeam.map((member) => member.name).join(", ") : "No team assigned";
   const exportReport = async () => {
     if (!p || !d) return;
     const sheets = [
-      { name: "Project", headers: ["Project ID", "Customer", "Opportunity", "Type", "Status", "Current stage", ...(user.role === "admin" ? ["Sales / Product Manager"] : []), "Contact", "Phone", "Email", "GSTIN"], rows: [[p.number, p.customer_company, p.name, p.business_type, statusLabel(p.status), p.current_stage, ...(user.role === "admin" ? [managerName] : []), p.contact_name, p.contact_phone, p.contact_email, p.customer_gstin]] },
+      { name: "Project", headers: ["Project ID", "Customer", "Division / Department", "Opportunity", "Type", "Status", "Current stage", "Project team", ...(user.role === "admin" ? ["Sales / Product Manager"] : []), "Contact", "Phone", "Email", "GSTIN"], rows: [[p.number, p.customer_company, p.division_department, p.name, p.business_type, statusLabel(p.status), p.current_stage, teamLabel, ...(user.role === "admin" ? [managerName] : []), p.contact_name, p.contact_phone, p.contact_email, p.customer_gstin]] },
+      { name: "Project team", headers: ["Member", "Role"], rows: projectTeam.map((member) => [member.name, member.role === "manager" ? "Sales / Product Manager" : "Sales Co-Ordinator"]) },
       { name: "Execution", headers: ["Stage", "Status", "Detail"], rows: p.steps.map((step) => [step.label, step.state === "done" ? "Done" : step.state === "active" ? "In progress" : "Pending", step.detail]) },
+      { name: "PoC and production plan", headers: ["Initial forecast quantity", "Forecast basis", "PoC order status", "PoC quantity", "Technical evaluation", "Technical support notes", "Mass production status", "Mass production basis", "Total quantity", "Total quantity status"], rows: [[p.volume_forecast_quantity, p.volume_forecast_basis, statusLabel(p.poc_order_status), p.poc_quantity, p.technical_evaluation_status, p.technical_support_notes, p.mass_production_status, p.mass_production_quantity_basis, p.mass_production_quantity_basis === "total" ? p.mass_production_total_quantity : "", p.mass_production_quantity_basis === "total" ? statusLabel(p.mass_production_total_status) : ""]] },
+      { name: "Staggered production releases", headers: ["Year / period", "Quantity", "Status", "Notes"], rows: p.mass_production_quantity_basis === "total" ? [] : (p.mass_production_releases ?? []).map((release) => [release.period, release.quantity, release.status, release.notes]) },
       { name: "Trading items", headers: ["Product / description", "Brand", "Model No", "Part No", "Quantity", "Unit", "Lead time", "BOM components"], rows: p.items.map((item) => [item.product, item.brand, item.model_no, item.part_number, item.qty, item.unit, item.lead_time, item.bom_components?.length ?? 0]) },
       { name: "Quotations", headers: ["Quote", "Subject", "Status", "Value excl. GST (INR)", "Total incl. GST (INR)"], rows: d.quotes.map((quote) => [`${quote.number} R${quote.revision}`, quote.subject, statusLabel(quote.status), quote.totals.subtotal, quote.totals.total]) },
       { name: "Customer orders", headers: ["Document type", "Document no.", "Date", "Customer PO", "Order value", "Advance received", "Status"], rows: d.pis.map((pi) => [(pi.document_type ?? "pi") === "oa" ? "Sales Order / OA" : "PI", (pi.document_type ?? "pi") === "oa" ? pi.oa_number : pi.number, (pi.document_type ?? "pi") === "oa" ? pi.oa_date : pi.pi_date, pi.customer_po_number, pi.oa_amount || pi.amount, (pi.document_type ?? "pi") === "oa" ? "—" : pi.amount_received, statusLabel(pi.status)]) },
@@ -86,14 +91,25 @@ export default function PrintProject() {
             <Section title="Project">
               <div className="grid grid-cols-2 gap-x-8 gap-y-1">
                 <div><span className="text-slate-500">Customer: </span><strong data-testid="print-project-customer">{p.customer_company}</strong></div>
+                <div><span className="text-slate-500">Division / Department: </span>{p.division_department || "—"}</div>
                 <div><span className="text-slate-500">Status: </span><strong data-testid="print-project-status">{statusLabel(p.status)}</strong></div>
                 <div><span className="text-slate-500">Project: </span>{p.name}</div>
                 <div><span className="text-slate-500">Next step: </span>{p.current_stage}</div>
                 {user.role === "admin" && <div data-testid="print-project-manager"><span className="text-slate-500">Sales / Product Manager: </span><strong>{managerName}</strong></div>}
+                <div data-testid="print-project-team"><span className="text-slate-500">Project team: </span><strong>{teamLabel}</strong></div>
                 <div><span className="text-slate-500">Contact: </span>{[p.contact_name, p.contact_phone, p.contact_email].filter(Boolean).join(" · ") || "—"}</div>
                 <div><span className="text-slate-500">GSTIN: </span><span className="font-mono">{p.customer_gstin || "—"}</span></div>
               </div>
             </Section>
+            <Section title="Customer volume, PoC and production plan">
+              <Grid testId="print-project-lifecycle" head={["Initial forecast", "PoC order", "PoC quantity", "Technical evaluation", "Mass production", "Basis"]} rows={[[`${p.volume_forecast_quantity || "—"} · ${p.volume_forecast_basis}`, statusLabel(p.poc_order_status), p.poc_quantity || "—", statusLabel(p.technical_evaluation_status), statusLabel(p.mass_production_status), ({ total: "Total quantity", yoy: "Year-on-year", mom: "Month-on-month", qoq: "Quarter-on-quarter" } as const)[p.mass_production_quantity_basis]]]} />
+              {p.mass_production_quantity_basis === "total" && <Grid testId="print-project-total-production" head={["Total quantity", "Status"]} rows={[[p.mass_production_total_quantity, statusLabel(p.mass_production_total_status)]]} />}
+              {p.technical_support_notes && <div className="border-x border-b border-slate-400 px-3 py-2"><strong>Technical evaluation / support notes: </strong><span className="whitespace-pre-line">{p.technical_support_notes}</span></div>}
+              {p.mass_production_quantity_basis !== "total" && <Grid testId="print-project-production-releases" head={["Period", "Release quantity", "Status", "Notes"]} rows={(p.mass_production_releases ?? []).map((release) => [release.period, release.quantity, statusLabel(release.status), release.notes])} />}
+            </Section>
+            {projectTeam.length > 0 && <Section title="Project team members">
+              <Grid testId="print-project-team-members" head={["Member", "Role"]} rows={projectTeam.map((member) => [member.name, member.role === "manager" ? "Sales / Product Manager" : "Sales Co-Ordinator"])} />
+            </Section>}
             <Section title="Execution status">
               <Grid testId="print-project-steps" head={["Stage", "Status", "Detail"]}
                 rows={p.steps.map((st) => [st.label, st.state === "done" ? "Done" : st.state === "active" ? "In progress" : "Pending", st.detail])} />

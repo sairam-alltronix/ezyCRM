@@ -1,0 +1,49 @@
+import { Link, useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
+import { Printer } from "lucide-react";
+import { Button } from "@/components/ui/button";
+import { Letterhead } from "@/components/Letterhead";
+import { apiGet } from "@/lib/api";
+import { fmtDate, fmtDateTime, inr, statusLabel, usd } from "@/lib/format";
+import type { Company, Customer, OperationalSettings, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder } from "@/lib/types";
+
+function ReportTable({ title, headings, rows }: { title: string; headings: string[]; rows: (string | number)[][] }) {
+  return <section className="border-b border-slate-500 p-4 last:border-0"><div className="mb-2 flex justify-between"><h2 className="text-[11px] font-bold uppercase tracking-[0.15em] text-slate-600">{title}</h2><span>{rows.length}</span></div>{rows.length ? <div className="overflow-x-auto"><table className="w-full border-collapse text-left"><thead><tr>{headings.map((heading) => <th key={heading} className="border border-slate-400 bg-slate-100 px-2 py-1 text-[10px] font-semibold uppercase text-slate-700">{heading}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={index}>{row.map((value, cell) => <td key={cell} className="border border-slate-400 px-2 py-1 align-top">{value || "—"}</td>)}</tr>)}</tbody></table></div> : <p className="text-slate-500">None recorded.</p>}</section>;
+}
+
+export default function PrintCompanyReport() {
+  const { id = "" } = useParams();
+  const companyQ = useQuery({ queryKey: ["companies"], queryFn: () => apiGet<Company[]>("/companies") });
+  const customersQ = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers") });
+  const projectsQ = useQuery({ queryKey: ["projects"], queryFn: () => apiGet<ProjectSummary[]>("/projects") });
+  const quotesQ = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes") });
+  const pisQ = useQuery({ queryKey: ["pis"], queryFn: () => apiGet<ProformaInvoice[]>("/proforma-invoices") });
+  const posQ = useQuery({ queryKey: ["pos"], queryFn: () => apiGet<PurchaseOrder[]>("/purchase-orders") });
+  const settingsQ = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
+  const company = companyQ.data?.find((entry) => entry.id === id);
+  const contacts = (customersQ.data ?? []).filter((entry) => entry.company_id === id || (!entry.company_id && entry.company.trim().toLowerCase() === company?.name.trim().toLowerCase()));
+  const contactIds = new Set(contacts.map((entry) => entry.id));
+  const projects = (projectsQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || entry.customer_company.trim().toLowerCase() === company?.name.trim().toLowerCase());
+  const projectIds = new Set(projects.map((entry) => entry.id));
+  const quotes = (quotesQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id ?? ""));
+  const pis = (pisQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id));
+  const pos = (posQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id));
+  const loading = [companyQ, customersQ, projectsQ, quotesQ, pisQ, posQ, settingsQ].some((query) => query.isLoading);
+  const departments = [...new Set(contacts.map((contact) => contact.division_department.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  return <div className="min-h-screen bg-slate-200 py-8 text-slate-900 print:bg-white print:py-0">
+    <div className="no-print mx-auto mb-4 flex max-w-[1100px] items-center justify-between px-2"><Link to={`/companies/${id}`} className="text-sm text-slate-600 hover:underline">Back to company</Link><Button onClick={() => window.print()} disabled={!company || loading} data-testid="company-print-button"><Printer className="size-4"/> Print / Save PDF</Button></div>
+    <main className="print-sheet mx-auto max-w-[1100px] bg-white p-4 text-[11px] shadow-xl sm:p-8" data-testid="company-report-sheet">
+      {!company ? <div className="py-24 text-center text-sm text-slate-500">{companyQ.isLoading ? "Loading company report…" : "Company not found or unavailable."}</div> : <div className="border border-slate-500">
+        <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } }"}</style>
+        <Letterhead s={settingsQ.data} title="Company Report" showCompanyName={false} right={<div className="mt-2 text-[10px] text-slate-600"><div>{fmtDate(new Date().toISOString().slice(0, 10))}</div><div>{projects.length} projects · {contacts.length} contacts</div></div>}/>
+        <section className="grid grid-cols-2 gap-3 border-b border-slate-500 p-4 sm:grid-cols-4">{[["Company", company.name], ["Departments", departments.join(", ") || "—"], ["Contact records", contacts.length], ["Projects", projects.length], ["Quotes", quotes.length], ["Customer orders", pis.length], ["OEM purchase orders", pos.length]].map(([label, value]) => <div key={label}><div className="text-[9px] uppercase text-slate-500">{label}</div><strong>{value}</strong></div>)}</section>
+        <ReportTable title="Contacts and departments" headings={["Customer ID", "Contact", "Department", "Segment", "Email", "Phone", "GSTIN", "Billing address"]} rows={contacts.map((contact) => [contact.customer_number, contact.contact_name, contact.division_department, contact.segment, contact.email, contact.phone, contact.gstin, contact.billing_address])}/>
+        <ReportTable title="Projects" headings={["Project ID", "Opportunity", "Department", "Contact", "Type", "Status", "Current stage", "Updated"]} rows={projects.map((project) => [project.number, project.name, project.division_department, project.contact_name, project.business_type === "manufacturing" ? "Manufacturing" : "Trading", statusLabel(project.status), project.current_stage, fmtDateTime([...project.history].sort((a, b) => a.at.localeCompare(b.at)).at(-1)?.at || project.created_at)])}/>
+        <ReportTable title="Quotes" headings={["Quotation No.", "Opportunity", "Revision", "Status", "Total (INR)", "Valid until"]} rows={quotes.map((quote) => [quote.number, quote.subject || quote.project_name, `Rev ${quote.revision}`, statusLabel(quote.status), inr(quote.totals.total), fmtDate(quote.valid_until)])}/>
+        <ReportTable title="Customer PI / Sales Orders" headings={["Document type", "Document No.", "Project", "Customer PO", "Order value (INR)", "Status"]} rows={pis.map((pi) => [(pi.document_type ?? "pi") === "oa" ? "Sales Order / OA" : "PI", (pi.document_type ?? "pi") === "oa" ? pi.oa_number : pi.number, pi.project_name, pi.customer_po_number, inr(pi.oa_amount || pi.amount), statusLabel(pi.status)])}/>
+        <ReportTable title="OEM Purchase Orders" headings={["PO No.", "Project", "OEM / Supplier", "Amount (USD)", "Expected date", "Status"]} rows={pos.map((po) => [po.number, po.project_name, po.oem_name, usd(po.amount), fmtDate(po.expected_date), statusLabel(po.status)])}/>
+        <div className="p-3 text-[9px] text-slate-500">{company.name} · Company report · {contacts.length} contacts · {projects.length} projects</div>
+      </div>}
+    </main>
+  </div>;
+}

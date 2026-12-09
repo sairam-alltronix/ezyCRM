@@ -55,7 +55,7 @@ INDEXES["customers"] = [
 INDEXES["companies"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
     IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
-    IndexModel([("owner_id", ASCENDING), ("name_key", ASCENDING)], name="company_name_unique", unique=True),
+    IndexModel([("name_key", ASCENDING)], name="company_name_unique", unique=True),
 ]
 INDEXES["products"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
@@ -137,10 +137,22 @@ async def ensure_indexes() -> None:
                 name = model.document["name"]
                 existing = await db[collection].index_information()
                 if name in existing:
-                    old_key = list(existing[name].get("key", []))
+                    old_index = existing[name]
+                    old_key = list(old_index.get("key", []))
                     new_key = list(model.document["key"].items())
-                    if old_key != new_key:
-                        # Owner-scoped uniqueness replaces the former global catalog/customer index.
+                    # `create_indexes` does not update an existing index when its key
+                    # matches but its options changed. Compare uniqueness and partial
+                    # filters too, so stale indexes (including the legacy unconditional
+                    # reminder automation_key index) are replaced on startup.
+                    option_names = ("unique", "sparse", "expireAfterSeconds", "partialFilterExpression")
+                    options_match = all(
+                        (bool(old_index.get(option)) == bool(model.document.get(option)))
+                        if option in ("unique", "sparse")
+                        else old_index.get(option) == model.document.get(option)
+                        for option in option_names
+                    )
+                    if old_key != new_key or not options_match:
+                        logger.info("ensure_indexes(%s.%s): rebuilding index to match configured key/options", collection, name)
                         await db[collection].drop_index(name)
                 await db[collection].create_indexes([model])
             except Exception as exc:  # never block boot on an index; the log line names what to fix

@@ -1,7 +1,8 @@
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
 from lib.crud import add_note, audit_created, audit_updated, delete_or_404, get_or_404, list_docs, next_number, resolve_customer_id, set_status, stamp_owner, scoped_query
+from lib.auth import current_user
 from lib.dates import today_iso
 from lib.db import db
 from lib.pipeline import summarize_projects
@@ -12,6 +13,54 @@ from models.crm import (
 from routers.reminders import to_out
 
 router = APIRouter(tags=["projects"])
+
+
+async def _project_team_member_ids(member_ids: list[str], user: dict, owner_id: str | None) -> list[str]:
+    ids = list(dict.fromkeys(member_ids))
+    if owner_id:
+        owner = await db.users.find_one({"id": owner_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
+        if owner:
+            ids = list(dict.fromkeys([*ids, owner_id]))
+    if user.get("role") == "coordinator":
+        ids = list(dict.fromkeys([*ids, user["id"], user.get("manager_id")]))
+        ids = [member_id for member_id in ids if member_id]
+        allowed = {user["id"], user.get("manager_id")}
+        if any(member_id not in allowed for member_id in ids):
+            raise HTTPException(status_code=403, detail="Coordinators can only add themselves and their manager to a project team")
+    active = await db.users.find({"id": {"$in": ids}, "is_active": True}, {"_id": 0, "id": 1, "role": 1, "manager_id": 1}).to_list(1000)
+    if len(active) != len(ids):
+        raise HTTPException(status_code=422, detail="Project teams can include active CRM users only")
+    if user.get("role") == "manager":
+        ids = list(dict.fromkeys([*ids, user["id"]]))
+        allowed = {user["id"]}
+        coordinators = await db.users.find({"manager_id": user["id"], "role": "coordinator", "is_active": True}, {"_id": 0, "id": 1}).to_list(1000)
+        allowed.update(account["id"] for account in coordinators)
+        if any(member_id not in allowed for member_id in ids):
+            raise HTTPException(status_code=403, detail="A manager can add only themselves and their coordinators to a project team")
+    elif user.get("role") == "admin":
+        if any(account.get("role") not in {"manager", "coordinator"} for account in active):
+            raise HTTPException(status_code=422, detail="Project teams can include Sales / Product Managers and Sales Co-Ordinators only")
+        owner_is_manager = any(account.get("id") == owner_id and account.get("role") == "manager" for account in active)
+        if owner_is_manager and any(
+            (account.get("role") == "manager" and account.get("id") != owner_id)
+            or (account.get("role") == "coordinator" and account.get("manager_id") != owner_id)
+            for account in active
+        ):
+            raise HTTPException(status_code=422, detail="All project team members must belong to the project manager's workspace")
+    return ids
+
+
+async def _project_workspace_owner(member_ids: list[str], existing_owner_id: str | None) -> str | None:
+    if existing_owner_id:
+        return existing_owner_id
+    if not member_ids:
+        return None
+    members = await db.users.find({"id": {"$in": member_ids}}, {"_id": 0, "id": 1, "role": 1, "manager_id": 1}).to_list(1000)
+    managers = {member["id"] for member in members if member.get("role") == "manager"}
+    managers.update(member["manager_id"] for member in members if member.get("role") == "coordinator" and member.get("manager_id"))
+    if len(managers) > 1:
+        raise HTTPException(status_code=422, detail="A project team must belong to one Sales / Product Manager workspace")
+    return next(iter(managers), None)
 
 
 class ProjectDetail(BaseModel):
@@ -25,14 +74,31 @@ class ProjectDetail(BaseModel):
 
 @router.get("/projects", response_model=list[ProjectSummary])
 async def list_projects():
-    return await summarize_projects(await list_docs("projects"))
+    projects = await list_docs("projects")
+    customer_ids = {project.get("customer_id") for project in projects if project.get("customer_id") and not project.get("division_department")}
+    if customer_ids:
+        contacts = await db.customers.find(scoped_query({"id": {"$in": list(customer_ids)}}), {"_id": 0, "id": 1, "division_department": 1}).to_list(10000)
+        departments = {contact["id"]: contact.get("division_department", "") for contact in contacts}
+        for project in projects:
+            project.setdefault("division_department", departments.get(project.get("customer_id"), ""))
+            if not project.get("division_department"):
+                project["division_department"] = departments.get(project.get("customer_id"), "")
+    return await summarize_projects(projects)
 
 
 @router.post("/projects", response_model=Project)
-async def create_project(body: ProjectInput):
+async def create_project(body: ProjectInput, user: dict = Depends(current_user)):
+    if body.mass_production_status != "not_started" and body.technical_evaluation_status != "successful":
+        raise HTTPException(status_code=422, detail="Mark the technical evaluation successful before starting mass production")
     p = Project(**body.model_dump(), number=await next_number("PRJ"), history=[HistoryEvent(status="active", note="Project created")])
     stored = stamp_owner(p.model_dump())
+    stored["team_member_ids"] = await _project_team_member_ids(body.team_member_ids, user, stored.get("owner_id"))
+    if user.get("role") == "admin":
+        stored["owner_id"] = await _project_workspace_owner(stored["team_member_ids"], stored.get("owner_id"))
     stored["customer_id"] = await resolve_customer_id(p.customer_company, stored.get("owner_id"), body.customer_id)
+    if stored["customer_id"]:
+        contact = await db.customers.find_one(scoped_query({"id": stored["customer_id"]}), {"_id": 0, "division_department": 1})
+        stored["division_department"] = (contact or {}).get("division_department", "")
     await db.projects.insert_one(stored)
     await audit_created("projects", stored)
     return Project(**stored)
@@ -41,6 +107,9 @@ async def create_project(body: ProjectInput):
 @router.get("/projects/{id}", response_model=ProjectDetail)
 async def get_project(id: str):
     p = await get_or_404("projects", id, "Project")
+    if not p.get("division_department") and p.get("customer_id"):
+        contact = await db.customers.find_one(scoped_query({"id": p["customer_id"]}), {"_id": 0, "division_department": 1})
+        p["division_department"] = (contact or {}).get("division_department", "")
     q = {"project_id": id}
     entity_ids = [id]
     quotes = await list_docs("quotes", q)
@@ -62,10 +131,25 @@ async def get_project(id: str):
 
 
 @router.put("/projects/{id}", response_model=Project)
-async def update_project(id: str, body: ProjectInput):
+async def update_project(id: str, body: ProjectInput, user: dict = Depends(current_user)):
     before = await get_or_404("projects", id, "Project")
+    if body.mass_production_status != "not_started" and body.technical_evaluation_status != "successful":
+        raise HTTPException(status_code=422, detail="Mark the technical evaluation successful before starting mass production")
     updates = body.model_dump()
+    if user.get("role") == "coordinator":
+        if set(body.team_member_ids) != set(before.get("team_member_ids", [])):
+            raise HTTPException(status_code=403, detail="Only a director or manager can change the project team")
+        updates["team_member_ids"] = before.get("team_member_ids", [])
+    else:
+        updates["team_member_ids"] = await _project_team_member_ids(body.team_member_ids, user, before.get("owner_id"))
+        if user.get("role") == "admin":
+            updates["owner_id"] = await _project_workspace_owner(updates["team_member_ids"], before.get("owner_id"))
     updates["customer_id"] = await resolve_customer_id(body.customer_company, before.get("owner_id"), body.customer_id)
+    if updates.get("mass_production_status") == "ongoing":
+        updates["status"] = "mass_production"
+    if updates["customer_id"]:
+        contact = await db.customers.find_one(scoped_query({"id": updates["customer_id"]}), {"_id": 0, "division_department": 1})
+        updates["division_department"] = (contact or {}).get("division_department", "")
     await db.projects.update_one({"id": id}, {"$set": updates})
     # keep denormalised names fresh on child records
     for coll in ("quotes", "proforma_invoices", "purchase_orders", "deliveries"):
@@ -81,13 +165,20 @@ async def update_project(id: str, body: ProjectInput):
 
 @router.patch("/projects/{id}/status", response_model=Project)
 async def update_project_status(id: str, body: StatusUpdate):
+    current = await get_or_404("projects", id, "Project") if body.status == "mass_production" else None
+    if current and current.get("technical_evaluation_status") != "successful":
+        raise HTTPException(status_code=422, detail="Mark the technical evaluation successful before starting mass production")
     if body.status == "cancelled":
         if body.reason not in LOST_REASONS:
             raise HTTPException(status_code=422, detail="Pick a reason for cancelling this project")
         remarks = (body.remarks or body.note).strip()
         note = f"Project cancelled: {body.reason}" + (f" · {remarks}" if remarks else "")
         return Project(**await set_status("projects", id, body.status, note, PROJECT_STATUSES, {"lost_reason": body.reason, "lost_remarks": remarks}))
-    return Project(**await set_status("projects", id, body.status, body.note, PROJECT_STATUSES, {"lost_reason": "", "lost_remarks": ""}))
+    updated = await set_status("projects", id, body.status, body.note, PROJECT_STATUSES, {"lost_reason": "", "lost_remarks": ""})
+    if body.status == "mass_production":
+        await db.projects.update_one({"id": id}, {"$set": {"mass_production_status": "ongoing"}})
+        updated = await get_or_404("projects", id, "Project")
+    return Project(**updated)
 
 
 @router.patch("/projects/{id}/progress", response_model=Project)

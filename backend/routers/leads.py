@@ -72,12 +72,11 @@ async def convert_lead_to_customer(id: str):
 
     name = lead["company"].strip()
     name_key = " ".join(name.casefold().split())
-    company_owner_id = customer.get("owner_id", owner_id) if customer else owner_id
-    company_query = {"owner_id": company_owner_id, "name_key": name_key}
+    company_query = {"name_key": name_key}
     company = await db.companies.find_one(company_query, {"_id": 0})
     if not company:
         parent = Company(name=name)
-        parent_doc = {**parent.model_dump(), "name_key": name_key, **({"owner_id": company_owner_id} if company_owner_id else {})}
+        parent_doc = {**parent.model_dump(), "name_key": name_key, **({"owner_id": owner_id} if owner_id else {})}
         try:
             await db.companies.insert_one(parent_doc)
         except DuplicateKeyError:
