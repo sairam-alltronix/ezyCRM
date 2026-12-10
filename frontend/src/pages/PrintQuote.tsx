@@ -12,6 +12,11 @@ import { QuotePriceHistoryDialog } from "@/components/QuotePriceHistoryDialog";
 
 const num = new Intl.NumberFormat("en-IN", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 const n2 = (v: number) => num.format(v || 0);
+const leadTimeInWeeks = (value?: string | null) => {
+  const leadTime = value?.trim();
+  if (!leadTime) return "—";
+  return /^[\d\s.,–—-]+$/.test(leadTime) ? `${leadTime} weeks` : leadTime;
+};
 
 const Cell = ({ children, className = "" }: { children?: ReactNode; className?: string }) => (
   <td className={`border border-slate-400 px-2 py-1.5 align-top ${className}`}>{children}</td>
@@ -162,13 +167,13 @@ export default function PrintQuote() {
                   <thead><tr><Head>S.No</Head><Head className="text-left">Model No</Head><Head className="text-left">Part No</Head><Head>HSN Code</Head><Head className="text-left">Product / description</Head><Head className="text-left">Lead time</Head><Head className="text-right">Qty</Head><Head>UOM</Head><Head className="text-right">Quote rate (INR)</Head><Head>GST</Head><Head className="text-right">Quoted line subtotal (INR)</Head><Head>Cost currency</Head><Head className="text-right">Cost / unit</Head><Head className="text-right">Extended cost</Head></tr></thead>
                   <tbody>{quote.items.map((item, index) => <>
                     <tr key={`item-${index}`} className="internal-break">
-                      <Cell className="text-center">{index + 1}</Cell><Cell className="font-mono">{item.model_no || "—"}</Cell><Cell className="font-mono">{item.part_number || "—"}</Cell><Cell className="font-mono">{item.hsn || "—"}</Cell><Cell>{item.brand && <><strong>{item.brand}</strong><br /></>}{item.product}</Cell><Cell>{item.lead_time || "—"}</Cell><Cell className="text-right">{item.qty}</Cell><Cell className="text-center">{item.unit || "Nos"}</Cell><Cell className="text-right font-mono">{n2(item.unit_price)}</Cell><Cell className="text-center">{item.tax_percent}%</Cell><Cell className="text-right font-mono">{n2(item.qty * item.unit_price)}</Cell><Cell className="text-center font-mono">{item.cost_currency}</Cell><Cell className="text-right font-mono">{currencyAmount(item.cost_price, item.cost_currency)}</Cell><Cell className="text-right font-mono">{currencyAmount(item.cost_price * item.qty, item.cost_currency)}</Cell>
+                      <Cell className="text-center">{index + 1}</Cell><Cell className="font-mono">{item.model_no || "—"}</Cell><Cell className="font-mono">{item.part_number || "—"}</Cell><Cell className="font-mono">{item.hsn || "—"}</Cell><Cell>{item.brand && <><strong>{item.brand}</strong><br /></>}{item.product}</Cell><Cell>{leadTimeInWeeks(item.lead_time)}</Cell><Cell className="text-right">{item.qty}</Cell><Cell className="text-center">{item.unit || "Nos"}</Cell><Cell className="text-right font-mono">{n2(item.unit_price)}</Cell><Cell className="text-center">{item.tax_percent}%</Cell><Cell className="text-right font-mono">{n2(item.qty * item.unit_price)}</Cell><Cell className="text-center font-mono">{item.cost_currency}</Cell><Cell className="text-right font-mono">{currencyAmount(item.cost_price, item.cost_currency)}</Cell><Cell className="text-right font-mono">{currencyAmount(item.cost_price * item.qty, item.cost_currency)}</Cell>
                     </tr>
                     {!!item.bom_components?.length && <tr key={`bom-${index}`}><td colSpan={14} className="border border-slate-400 bg-slate-50 px-3 py-2">
                       <div className="mb-1 font-semibold uppercase tracking-wide text-slate-600">BOM component breakdown · {item.model_no} / {item.part_number} · {item.qty} {item.unit}</div>
                       <table className="w-full border-collapse text-[9px]"><thead><tr><Head className="text-left">Component model / PN</Head><Head className="text-left">Brand and description</Head><Head className="text-left">Lead time</Head><Head className="text-right">Qty per BOM</Head><Head className="text-right">Total required</Head><Head>Currency</Head><Head className="text-right">Component cost / unit</Head><Head className="text-right">Extended component cost</Head></tr></thead><tbody>{item.bom_components.map((component, componentIndex) => {
                         const required = component.qty * item.qty;
-                        return <tr key={componentIndex}><Cell>{component.model_no || "—"} / {component.part_number || "—"}</Cell><Cell>{component.brand ? `${component.brand} · ` : ""}{component.product}</Cell><Cell>{component.lead_time || "—"}</Cell><Cell className="text-right">{component.qty} {component.unit}</Cell><Cell className="text-right">{required} {component.unit}</Cell><Cell className="text-center font-mono">{component.cost_currency}</Cell><Cell className="text-right font-mono">{currencyAmount(component.cost_price, component.cost_currency)}</Cell><Cell className="text-right font-mono">{currencyAmount(component.cost_price * required, component.cost_currency)}</Cell></tr>;
+                        return <tr key={componentIndex}><Cell>{component.model_no || "—"} / {component.part_number || "—"}</Cell><Cell>{component.brand ? `${component.brand} · ` : ""}{component.product}</Cell><Cell>{leadTimeInWeeks(component.lead_time)}</Cell><Cell className="text-right">{component.qty} {component.unit}</Cell><Cell className="text-right">{required} {component.unit}</Cell><Cell className="text-center font-mono">{component.cost_currency}</Cell><Cell className="text-right font-mono">{currencyAmount(component.cost_price, component.cost_currency)}</Cell><Cell className="text-right font-mono">{currencyAmount(component.cost_price * required, component.cost_currency)}</Cell></tr>;
                       })}</tbody></table>
                     </td></tr>}
                   </>)}
@@ -241,7 +246,7 @@ export default function PrintQuote() {
                     <Cell className="font-mono">{i.model_no}</Cell>
                     <Cell className="font-mono">{i.part_number}</Cell>
                     <Cell>{i.brand ? <><span className="font-semibold">{i.brand}</span><br />{i.product}</> : i.product}</Cell>
-                    <Cell>{i.lead_time || "—"}</Cell>
+                    <Cell>{leadTimeInWeeks(i.lead_time)}</Cell>
                     <Cell className="text-right">{i.qty} {i.unit}</Cell>
                     {showLinePrices && <>
                       <Cell className="text-right font-mono">{n2(i.unit_price)}</Cell>

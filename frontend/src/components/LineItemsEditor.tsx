@@ -148,7 +148,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
     setSelectedRows(new Set());
     setBomOpen(false);
   };
-  const low = (it: LineItem) => minMargin > 0 && (it.margin_percent || 0) < minMargin;
+  const low = (it: LineItem) => minMargin > 0 && !!(it.part_number?.trim() || it.product?.trim()) && (it.margin_percent || 0) < minMargin;
   const num = (v: string) => (v === "" ? 0 : Number(v));
   const t = lineTotals(items);
   const cost = items.reduce((a, i) => a + costInr(i, usdRate, landedFactor, eurRate) * (i.qty || 0), 0);
@@ -164,17 +164,15 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
           <thead>
             <tr className="border-b border-border text-left text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
               <th className={cn(th, "w-12")}>BOM</th>
-              <th className={cn(th, "w-28")}>Model No</th>
-              <th className={cn(th, "w-28")}>Part No</th>
-              <th className={th}>Product / description</th>
-              <th className={cn(th, "w-36")}>Brand</th>
-              <th className={cn(th, "w-36")}>Lead time</th>
+              <th className={cn(th, "w-40 min-w-40")}>Part No</th>
+              <th className={cn(th, "w-80 min-w-80")}>Product / description</th>
+              <th className={cn(th, "w-28 min-w-28 max-w-28")}>Lead time (weeks)</th>
               <th className={cn(th, "w-24 min-w-24")}>Qty</th>
               <th className={cn(th, "w-16")}>Unit</th>
-              <th className={cn(th, "w-44 min-w-44 bg-white/[0.02]")}>Cost / unit</th>
-              <th className={cn(th, "w-24 whitespace-nowrap bg-white/[0.02]")}>Margin %</th>
+              <th className={cn(th, "w-52 min-w-52 max-w-52 bg-white/[0.02]")}>Cost / unit</th>
+              <th className={cn(th, "w-24 min-w-24 max-w-24 whitespace-nowrap bg-white/[0.02]")}>Margin %</th>
               <th className={cn(th, "w-28 text-right")}>Sell rate ₹</th>
-              <th className={cn(th, "w-20 whitespace-nowrap")}>GST %</th>
+              <th className={cn(th, "w-20 min-w-20 max-w-20 whitespace-nowrap")}>GST %</th>
               <th className={cn(th, "w-32 text-right")}>Amount ₹</th>
               <th className="w-10" />
             </tr>
@@ -190,10 +188,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                       return next;
                     })} />
                 </td>
-                <td className="px-2 py-1.5">
-                  <Input data-testid={`${testId}-model-${i}`} value={it.model_no ?? ""} className="font-mono text-xs" onChange={(e) => set(i, { model_no: e.target.value, product_id: null })} />
-                </td>
-                <td className="px-2 py-1.5">
+                <td className="w-40 min-w-40 px-2 py-1.5">
                   <Combobox.Root<Product>
                     items={products}
                     value={products.find((product) => product.part_no.trim().toLowerCase() === it.part_number.trim().toLowerCase()) ?? null}
@@ -229,8 +224,17 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                       </Combobox.Positioner>
                     </Combobox.Portal>
                   </Combobox.Root>
+                  <details className="mt-1 text-[10px]">
+                    <summary className="w-fit cursor-pointer select-none text-sky-500 hover:text-sky-400">View details</summary>
+                    <dl className="mt-1 grid gap-0.5 text-muted-foreground">
+                      <div><dt className="inline font-medium text-foreground/70">Brand: </dt><dd className="inline" data-testid={`${testId}-brand-${i}`}>{it.brand || "—"}</dd></div>
+                      <div><dt className="inline font-medium text-foreground/70">Model No: </dt><dd className="inline font-mono" data-testid={`${testId}-model-${i}`}>{it.model_no || "—"}</dd></div>
+                      {it.product_id && <div className="mt-0.5 flex items-center gap-1 text-emerald-500"><Check className="size-3" /> In product master</div>}
+                    </dl>
+                  </details>
+                  {!it.product_id && (products.find((p) => p.part_no.trim().toLowerCase() === it.part_number.trim().toLowerCase()) ? <button type="button" className="mt-1 inline-flex items-center gap-1 text-[10px] text-sky-500 hover:text-sky-400" data-testid={`${testId}-use-catalog-${i}`} onClick={() => { const product = products.find((p) => p.part_no.trim().toLowerCase() === it.part_number.trim().toLowerCase()); if (product) applyProduct(i, product); }}>Use catalog details</button> : it.brand?.trim() && it.model_no && it.part_number && it.product && !productsQuery.isLoading && <button type="button" className="mt-1 inline-flex items-center gap-1 text-[10px] text-sky-500 hover:text-sky-400" data-testid={`${testId}-save-product-${i}`} disabled={saveCatalogProduct.isPending} onClick={() => saveCatalogProduct.mutate({ index: i, item: it })}><PackagePlus className="size-3" /> Save to master</button>)}
                 </td>
-                <td className="px-2 py-1.5">
+                <td className="w-80 min-w-80 px-2 py-1.5">
                   <Input data-testid={`${testId}-product-${i}`} value={it.product} placeholder="Product / description" onChange={(e) => set(i, { product: e.target.value, product_id: null })} />
                   {!!it.bom_components?.length && <details className="mt-1 text-[10px] text-muted-foreground">
                     <summary className="cursor-pointer">BOM · {it.bom_components.length} components</summary>
@@ -240,39 +244,8 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                   </details>}
                   {!!it.bom_components?.length && <button type="button" className="mt-1 inline-flex items-center gap-1 text-[10px] text-sky-500 hover:text-sky-400" data-testid={`${testId}-edit-bom-${i}`} onClick={() => editBomLine(i)}><Pencil className="size-3" /> Edit BOM</button>}
                 </td>
-                <td className="px-2 py-1.5">
-                  <Combobox.Root<string>
-                    items={brands.map((brand) => brand.name)}
-                    value={brands.find((brand) => brand.name.toLowerCase() === (it.brand ?? "").toLowerCase())?.name ?? null}
-                    inputValue={it.brand ?? ""}
-                    onInputValueChange={(value) => set(i, { brand: value, product_id: null })}
-                    onValueChange={(value) => { if (value) set(i, { brand: value, product_id: null }); }}
-                  >
-                    <Combobox.Input data-testid={`${testId}-brand-${i}`} placeholder="Search or enter brand" autoComplete="off" className="h-8 w-full min-w-0 rounded-lg border border-input bg-transparent px-2.5 py-1 text-xs outline-none transition-colors placeholder:text-muted-foreground focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30" />
-                    <Combobox.Portal>
-                      <Combobox.Positioner className="z-50 outline-none" sideOffset={4}>
-                        <Combobox.Popup data-testid={`${testId}-brand-picker-${i}`} className="w-[var(--anchor-width)] min-w-40 max-w-[var(--available-width)] overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl">
-                          <div className="border-b border-border px-3 py-2 text-[11px] font-medium text-muted-foreground">Search brands</div>
-                          <Combobox.Empty><div className="px-3 py-3 text-xs text-muted-foreground">No brand match. Your custom brand will be kept.</div></Combobox.Empty>
-                          <Combobox.List className="max-h-48 overflow-y-auto p-1">
-                            {(brand: string) => <Combobox.Item key={brand} value={brand} data-testid={`${testId}-brand-option-${i}-${brand}`} className="flex cursor-pointer items-center justify-between rounded-md px-2.5 py-2 text-left text-xs outline-none data-highlighted:bg-accent">{brand}<Combobox.ItemIndicator><Check className="size-3.5 text-primary" /></Combobox.ItemIndicator></Combobox.Item>}
-                          </Combobox.List>
-                        </Combobox.Popup>
-                      </Combobox.Positioner>
-                    </Combobox.Portal>
-                  </Combobox.Root>
-                  {it.product_id ? <div className="mt-1 flex items-center gap-1 text-[10px] text-emerald-500"><Check className="size-3" /> In product master</div> : products.find((p) => p.part_no.trim().toLowerCase() === it.part_number.trim().toLowerCase()) ? (
-                    <button type="button" className="mt-1 inline-flex items-center gap-1 text-[10px] text-sky-500 hover:text-sky-400" data-testid={`${testId}-use-catalog-${i}`} onClick={() => {
-                      const product = products.find((p) => p.part_no.trim().toLowerCase() === it.part_number.trim().toLowerCase());
-                      if (product) applyProduct(i, product);
-                    }}>Use catalog details</button>
-                  ) : it.brand?.trim() && it.model_no && it.part_number && it.product && !productsQuery.isLoading && (
-                    <button type="button" className="mt-1 inline-flex items-center gap-1 text-[10px] text-sky-500 hover:text-sky-400" data-testid={`${testId}-save-product-${i}`} disabled={saveCatalogProduct.isPending}
-                      onClick={() => saveCatalogProduct.mutate({ index: i, item: it })}><PackagePlus className="size-3" /> Save to master</button>
-                  )}
-                </td>
-                <td className="px-2 py-1.5">
-                  <Input data-testid={`${testId}-lead-time-${i}`} value={it.lead_time ?? ""} placeholder="e.g. 4-6 weeks" onChange={(e) => set(i, { lead_time: e.target.value })} />
+                <td className="w-28 min-w-28 max-w-28 px-2 py-1.5">
+                  <Input data-testid={`${testId}-lead-time-${i}`} value={it.lead_time ?? ""} className="w-20 min-w-20 max-w-20 tabular" placeholder="e.g. 4-6" onChange={(e) => set(i, { lead_time: e.target.value })} />
                 </td>
                 <td className="px-2 py-1.5">
                   <Input data-testid={`${testId}-qty-${i}`} type="number" min={0} value={it.qty} className="min-w-16 tabular" onChange={(e) => set(i, { qty: num(e.target.value) })} />
@@ -280,7 +253,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                 <td className="px-2 py-1.5">
                   <Select value={unitOptions.includes(it.unit) ? it.unit : unitOptions[0]} onValueChange={(unit) => set(i, { unit })}><SelectTrigger className="h-8 min-w-16 text-xs" data-testid={`${testId}-unit-${i}`}><SelectValue /></SelectTrigger><SelectContent>{unitOptions.map((unit) => <SelectItem key={unit} value={unit}>{unit}</SelectItem>)}</SelectContent></Select>
                 </td>
-                <td className="bg-white/[0.02] px-2 py-1.5">
+                <td className="w-52 min-w-52 max-w-52 bg-white/[0.02] px-2 py-1.5">
                   <div className="flex items-center gap-1">
                     <button
                       type="button"
@@ -295,7 +268,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                     >
                       {it.cost_currency}
                     </button>
-                  <Input data-testid={`${testId}-cost-${i}`} type="number" min={0} step="0.01" value={it.cost_price} className="w-24 min-w-24 shrink-0 tabular" disabled={!!it.bom_components?.length} title={it.bom_components?.length ? "Calculated from BOM components" : undefined} onChange={(e) => set(i, { cost_price: num(e.target.value), product_id: null })} />
+                  <Input data-testid={`${testId}-cost-${i}`} type="number" min={0} step="0.01" value={it.cost_price} className="w-32 min-w-32 max-w-32 shrink-0 tabular" disabled={!!it.bom_components?.length} title={it.bom_components?.length ? "Calculated from BOM components" : undefined} onChange={(e) => set(i, { cost_price: num(e.target.value), product_id: null })} />
                   </div>
                   {(it.cost_currency === "USD" || it.cost_currency === "EUR") && (
                     <div className="mt-0.5 font-mono text-[10px] text-muted-foreground" data-testid={`${testId}-cost-inr-${i}`}>
@@ -303,13 +276,13 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                     </div>
                   )}
                 </td>
-                <td className="bg-white/[0.02] px-2 py-1.5">
-                  <Input data-testid={`${testId}-margin-${i}`} type="number" min={0} step="0.1" value={it.margin_percent} className={cn("tabular", low(it) && "border-red-400/60 text-red-300")} onChange={(e) => set(i, { margin_percent: num(e.target.value) })} />
+                <td className="w-24 min-w-24 max-w-24 bg-white/[0.02] px-2 py-1.5">
+                  <Input data-testid={`${testId}-margin-${i}`} type="number" min={0} step="0.1" value={it.margin_percent} className={cn("w-20 min-w-20 max-w-20 tabular", low(it) && "border-red-400/60 text-red-300")} onChange={(e) => set(i, { margin_percent: num(e.target.value) })} />
                   {low(it) && <div className="mt-0.5 text-[10px] text-red-300" data-testid={`${testId}-low-margin-${i}`}>below {minMargin}%</div>}
                 </td>
                 <td className="px-2 py-1.5 text-right font-mono text-xs text-inr tabular" data-testid={`${testId}-sell-${i}`}>{inr(it.unit_price)}</td>
-                <td className="px-2 py-1.5">
-                  <Input data-testid={`${testId}-tax-${i}`} type="number" min={0} max={100} value={it.tax_percent} className="tabular" onChange={(e) => set(i, { tax_percent: num(e.target.value) })} />
+                <td className="w-20 min-w-20 max-w-20 px-2 py-1.5">
+                  <Input data-testid={`${testId}-tax-${i}`} type="number" min={0} max={100} value={it.tax_percent} className="w-16 min-w-16 max-w-16 tabular" onChange={(e) => set(i, { tax_percent: num(e.target.value) })} />
                 </td>
                 <td className="px-2 py-1.5 text-right font-mono text-xs tabular">{inr(it.qty * it.unit_price)}</td>
                 <td className="px-1 py-1.5">

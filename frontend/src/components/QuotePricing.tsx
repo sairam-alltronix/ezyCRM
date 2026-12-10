@@ -48,14 +48,14 @@ export function PricingFields({ value, onChange, testId }: { value: Pricing; onC
 }
 
 export function MarginWarning({ items, min, testId }: { items: LineItem[]; min: number; testId: string }) {
-  const low = items.filter((i) => min > 0 && (i.margin_percent || 0) < min);
+  const low = items.filter((i) => min > 0 && (i.part_number?.trim() || i.product?.trim()) && (i.margin_percent || 0) < min);
   if (!low.length) return null;
   return (
     <div className="flex items-start gap-2 rounded-lg border border-red-400/30 bg-red-500/10 px-3 py-2 text-sm text-red-200" data-testid={testId}>
       <AlertTriangle className="mt-0.5 size-4 shrink-0 text-red-300" />
       <span>
         {low.length} line{low.length > 1 ? "s are" : " is"} below the minimum margin of {min}%:{" "}
-        <span className="font-medium">{low.map((i) => `${i.product || "Unnamed"} (${i.margin_percent || 0}%)`).join(", ")}</span>
+        <span className="font-medium">{low.map((i) => `${i.product?.trim() || i.part_number?.trim() || "Unnamed"} (${i.margin_percent || 0}%)`).join(", ")}</span>
       </span>
     </div>
   );
