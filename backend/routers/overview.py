@@ -98,7 +98,7 @@ async def put_settings(body: CompanySettings, user: dict = Depends(current_user)
     before = await load_settings()
     if user.get("role") == "admin":
         payload = body.model_dump(exclude={"task_automation_rules"})
-        payload["task_automation_rules"] = before.task_automation_rules
+        payload["task_automation_rules"] = [rule.model_dump() for rule in before.task_automation_rules]
     else:
         # Shared company and quotation preferences are editable from the common
         # Settings page. Team-wide automation, mail routing and other users'
