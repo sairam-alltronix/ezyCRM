@@ -169,7 +169,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
               <th className={th}>Product / description</th>
               <th className={cn(th, "w-36")}>Brand</th>
               <th className={cn(th, "w-36")}>Lead time</th>
-              <th className={cn(th, "w-16")}>Qty</th>
+              <th className={cn(th, "w-24 min-w-24")}>Qty</th>
               <th className={cn(th, "w-16")}>Unit</th>
               <th className={cn(th, "w-40 bg-white/[0.02]")}>Cost / unit</th>
               <th className={cn(th, "w-24 whitespace-nowrap bg-white/[0.02]")}>Margin %</th>
@@ -275,7 +275,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                   <Input data-testid={`${testId}-lead-time-${i}`} value={it.lead_time ?? ""} placeholder="e.g. 4-6 weeks" onChange={(e) => set(i, { lead_time: e.target.value })} />
                 </td>
                 <td className="px-2 py-1.5">
-                  <Input data-testid={`${testId}-qty-${i}`} type="number" min={0} value={it.qty} className="tabular" onChange={(e) => set(i, { qty: num(e.target.value) })} />
+                  <Input data-testid={`${testId}-qty-${i}`} type="number" min={0} value={it.qty} className="min-w-16 tabular" onChange={(e) => set(i, { qty: num(e.target.value) })} />
                 </td>
                 <td className="px-2 py-1.5">
                   <Select value={unitOptions.includes(it.unit) ? it.unit : unitOptions[0]} onValueChange={(unit) => set(i, { unit })}><SelectTrigger className="h-8 min-w-16 text-xs" data-testid={`${testId}-unit-${i}`}><SelectValue /></SelectTrigger><SelectContent>{unitOptions.map((unit) => <SelectItem key={unit} value={unit}>{unit}</SelectItem>)}</SelectContent></Select>
