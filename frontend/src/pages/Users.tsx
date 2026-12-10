@@ -29,6 +29,10 @@ function roleLabel(role: UserRole, managerType: "sales" | "product" = "sales") {
   return ROLE_OPTIONS.find((option) => option.value === role)?.label ?? role;
 }
 
+function managerOptionLabel(manager: UserPublic) {
+  return `${manager.name} · ${roleLabel(manager.role, manager.manager_type ?? "sales")}`;
+}
+
 function makeTemporaryPassword() {
   const alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$%";
   const random = new Uint32Array(20);
@@ -78,8 +82,8 @@ function UserRow({ user, currentUserId, currentUserName, isDirector, managers, m
         <SelectContent><SelectItem value="sales_manager">Sales Manager</SelectItem><SelectItem value="product_manager">Product Manager</SelectItem><SelectItem value="coordinator">Sales Co-Ordinator</SelectItem><SelectItem value="staff">Staff</SelectItem>{user.role === "admin" && <SelectItem value="admin">Director</SelectItem>}</SelectContent>
       </Select> : <div className="h-8 pt-1 text-sm">{roleLabel(user.role, user.manager_type ?? "sales")}</div>}</Field>
       <Field label="Reports to">{role === "coordinator" ? isDirector ? <Select value={managerId} onValueChange={setManagerId}>
-        <SelectTrigger className="w-full" aria-label={`Manager for ${user.email}`}><SelectValue>{(value: string | null) => managers.find((manager) => manager.id === value)?.name ?? "Select manager"}</SelectValue></SelectTrigger>
-        <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent>
+        <SelectTrigger className="w-full" aria-label={`Manager for ${user.email}`}><SelectValue>{(value: string | null) => { const manager = managers.find((option) => option.id === value); return manager ? managerOptionLabel(manager) : "Select manager"; }}</SelectValue></SelectTrigger>
+        <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{managerOptionLabel(manager)}</SelectItem>)}</SelectContent>
       </Select> : <div className="h-8 truncate pt-1 text-sm">{managers.find((manager) => manager.id === user.manager_id)?.name ?? (user.manager_id === currentUserId ? currentUserName : "Manager not assigned")}</div>
         : <div className="h-8 pt-1 text-sm text-muted-foreground">{role === "manager" ? "Director" : "—"}</div>}</Field>
       <div className="flex flex-wrap items-center gap-2">
@@ -114,7 +118,7 @@ export default function Users() {
   const users = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users") });
   const audit = useQuery({ queryKey: ["audit-logs"], queryFn: () => apiGet<AuditLogEntry[]>("/audit-logs?limit=200") });
   const signupRequests = useQuery({ queryKey: ["signup-requests"], queryFn: () => apiGet<SignupRequest[]>("/auth/signup-requests"), enabled: isDirector });
-  const managers = (users.data ?? []).filter((account) => account.role === "manager" && (account.manager_type ?? "sales") === "sales");
+  const managers = (users.data ?? []).filter((account) => account.role === "manager");
   const managerOptions = managers.filter((manager) => manager.is_active);
   const [approvalRoles, setApprovalRoles] = useState<Record<string, "manager" | "coordinator" | "staff">>({});
   const [approvalManagers, setApprovalManagers] = useState<Record<string, string>>({});
@@ -167,13 +171,13 @@ export default function Users() {
           </Select> : <div className="h-8 pt-1 text-sm">Sales Co-Ordinator</div>}</Field>
           {!isDirector && <Field label="Reports to"><div className="h-8 truncate pt-1 text-sm">{currentUser.name} (you)</div></Field>}
           {form.role === "coordinator" && isDirector && <Field label="Reports to"><Select value={form.manager_id || ""} onValueChange={(value) => setForm({ ...form, manager_id: value })}>
-            <SelectTrigger className="w-full" aria-label="Assign coordinator to manager"><SelectValue>{(value: string | null) => managers.find((manager) => manager.id === value)?.name ?? "Select manager"}</SelectValue></SelectTrigger>
-            <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent>
+            <SelectTrigger className="w-full" aria-label="Assign coordinator to manager"><SelectValue>{(value: string | null) => { const manager = managers.find((option) => option.id === value); return manager ? managerOptionLabel(manager) : "Select manager"; }}</SelectValue></SelectTrigger>
+            <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{managerOptionLabel(manager)}</SelectItem>)}</SelectContent>
           </Select></Field>}
           <Field label="Temporary password (optional)" className="min-w-0"><div className="flex min-w-0 gap-2"><Input className="min-w-0 flex-1" type="text" autoComplete="new-password" minLength={12} maxLength={72} value={form.temporary_password ?? ""} onChange={(event) => setForm({ ...form, temporary_password: event.target.value })} placeholder="Leave blank to email setup link"/><Button className="shrink-0" type="button" variant="outline" size="icon" aria-label="Generate temporary password" title="Generate temporary password" onClick={() => setForm({ ...form, temporary_password: makeTemporaryPassword() })}><WandSparkles className="size-4"/></Button></div></Field>
           <div className="flex justify-end md:col-span-2 xl:col-span-4"><Button type="submit" disabled={create.isPending || (form.role === "coordinator" && isDirector && !form.manager_id)} className="whitespace-nowrap"><UserRoundCog className="size-4" />Create account</Button></div>
         </form>
-        {isDirector && form.role === "coordinator" && managerOptions.length === 0 && <p className="mt-2 text-xs text-muted-foreground">Create an active Sales Manager before adding a coordinator.</p>}
+        {isDirector && form.role === "coordinator" && managerOptions.length === 0 && <p className="mt-2 text-xs text-muted-foreground">Create an active Sales Manager or Product Manager before adding a coordinator.</p>}
         <p className="mt-3 text-xs text-muted-foreground">Leave the temporary password blank to email a one-time setup link. If email is unavailable, enter or generate a password; share it securely. They must replace it on first sign-in. Coordinators work only with their assigned manager’s workspace and cannot access Settings.</p>
       </Panel>
       {createdCredentials && <Panel className="mb-6 border-amber-500/40 bg-amber-500/5 p-5" testId="temporary-credentials-panel">
@@ -192,8 +196,8 @@ export default function Users() {
               <SelectContent>{ROLE_OPTIONS.filter((option) => option.value !== "admin").map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
             </Select></Field>
             {role === "coordinator" ? <Field label="Reports to"><Select value={managerId} onValueChange={(value) => setApprovalManagers((current) => ({ ...current, [request.id]: value }))}>
-              <SelectTrigger className="w-full"><SelectValue>{(value: string | null) => managerOptions.find((manager) => manager.id === value)?.name ?? "Select manager"}</SelectValue></SelectTrigger>
-              <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent>
+              <SelectTrigger className="w-full"><SelectValue>{(value: string | null) => { const manager = managerOptions.find((option) => option.id === value); return manager ? managerOptionLabel(manager) : "Select manager"; }}</SelectValue></SelectTrigger>
+              <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{managerOptionLabel(manager)}</SelectItem>)}</SelectContent>
             </Select></Field> : <div className="hidden md:block" />}
             <div className="flex gap-2"><Button size="sm" disabled={approveSignup.isPending || (role === "coordinator" && !managerId)} onClick={() => approveSignup.mutate({ requestId: request.id, role, manager_id: role === "coordinator" ? managerId : undefined })}>Approve &amp; email</Button><Button size="sm" variant="outline" disabled={rejectSignup.isPending} onClick={() => rejectSignup.mutate(request.id)}>Reject</Button></div>
           </div>;

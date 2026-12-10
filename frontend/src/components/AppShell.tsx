@@ -67,7 +67,7 @@ export default function AppShell() {
   const userMenuRef = useRef<HTMLDivElement>(null);
   const nav = [
     ...NAV,
-    ...(user.role === "admin" || (user.role === "manager" && (user.manager_type ?? "sales") === "sales") ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
+    ...(user.role === "admin" || user.role === "manager" ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
   ];
   const activePage = nav.find((item) => item.path === "/" ? pathname === "/" : pathname === item.path || pathname.startsWith(`${item.path}/`));
   useEffect(() => { try { window.localStorage.setItem("ezycrm-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the layout usable when storage is unavailable. */ } }, [sidebarCollapsed]);

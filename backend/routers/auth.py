@@ -401,12 +401,10 @@ async def change_password(body: PasswordChange, request: Request, response: Resp
 async def list_users(user: dict = Depends(current_user)):
     if user["role"] == "admin":
         query = {}
-    elif user["role"] == "manager" and user.get("manager_type", "sales") == "sales":
-        query = {"manager_id": user["id"], "role": "coordinator"}
     elif user["role"] == "manager":
-        query = {"id": user["id"]}
+        query = {"manager_id": user["id"], "role": "coordinator"}
     else:
-        raise HTTPException(status_code=403, detail="Only directors and Sales Managers can manage team access")
+        raise HTTPException(status_code=403, detail="Only directors and Sales or Product Managers can manage team access")
     docs = await db.users.find(query, {"_id": 0}).sort("created_at", 1).to_list(1000)
     if user["role"] == "admin" and docs:
         account_ids = [doc["id"] for doc in docs]
@@ -449,9 +447,9 @@ async def approve_signup_request(request_id: str, body: SignupApproval, actor: d
     manager_id = None
     if body.role == "coordinator":
         manager_id = body.manager_id
-        manager = await db.users.find_one({"id": manager_id, "role": "manager", "manager_type": {"$in": ["sales", None]}, "is_active": True}, {"_id": 0, "id": 1}) if manager_id else None
+        manager = await db.users.find_one({"id": manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1}) if manager_id else None
         if not manager:
-            raise HTTPException(status_code=422, detail="Select an active Sales Manager for this coordinator")
+            raise HTTPException(status_code=422, detail="Select an active Sales or Product Manager for this coordinator")
     elif body.manager_id:
         raise HTTPException(status_code=422, detail="Only coordinators can be assigned to a manager")
     user = _new_user(name=signup["name"], email=signup["email"], password=secrets.token_urlsafe(32), role=body.role, manager_id=manager_id)
@@ -482,7 +480,7 @@ async def list_salespeople(user: dict = Depends(current_user)):
     """Return only active accounts this user may assign as a project salesperson."""
     if user["role"] == "admin":
         query = {"is_active": True}
-    elif user["role"] == "manager" and user.get("manager_type", "sales") == "sales":
+    elif user["role"] == "manager":
         query = {
             "is_active": True,
             "$or": [
@@ -517,11 +515,11 @@ async def create_user(body: UserCreate, creator: dict = Depends(current_user)):
     if creator["role"] == "admin" and body.role == "coordinator":
         manager = await db.users.find_one({"id": body.manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
         if not manager:
-            raise HTTPException(status_code=422, detail="Select an active Sales Manager for this coordinator")
+            raise HTTPException(status_code=422, detail="Select an active Sales or Product Manager for this coordinator")
         manager_id = body.manager_id
     elif creator["role"] == "admin" and body.role in {"admin", "manager", "staff"}:
         manager_id = None
-    elif creator["role"] == "manager" and creator.get("manager_type", "sales") == "sales" and body.role == "coordinator":
+    elif creator["role"] == "manager" and body.role == "coordinator":
         manager_id = creator["id"]
     else:
         raise HTTPException(status_code=403, detail="Directors create Sales/Product Managers; managers create coordinators")
@@ -589,14 +587,14 @@ async def update_user(user_id: str, body: UserUpdate, actor: dict = Depends(curr
         manager_id = updates.get("manager_id", target.get("manager_id"))
         if not manager_id:
             raise HTTPException(status_code=422, detail="Assign a Sales Manager to this coordinator")
-        manager = await db.users.find_one({"id": manager_id, "role": "manager", "manager_type": {"$in": ["sales", None]}, "is_active": True}, {"_id": 0, "id": 1})
+        manager = await db.users.find_one({"id": manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
         if not manager:
-            raise HTTPException(status_code=422, detail="Select an active Sales Manager")
+            raise HTTPException(status_code=422, detail="Select an active Sales or Product Manager")
         updates["manager_id"] = manager_id
     else:
-        if target.get("role") == "manager" and target.get("manager_type", "sales") == "sales":
+        if target.get("role") == "manager":
             reports = await db.users.count_documents({"role": "coordinator", "manager_id": target["id"]})
-            if reports and (next_role != "manager" or next_manager_type != "sales"):
+            if reports and next_role != "manager":
                 raise HTTPException(status_code=409, detail="Reassign this manager's coordinators before changing their role")
         if "role" in updates:
             updates["manager_id"] = None

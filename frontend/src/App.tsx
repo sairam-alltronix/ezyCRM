@@ -39,7 +39,7 @@ import { useAuth } from "@/lib/auth";
 
 function TeamRoute({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  return user.role === "admin" || (user.role === "manager" && (user.manager_type ?? "sales") === "sales") ? <>{children}</> : <Navigate to="/" replace />;
+  return user.role === "admin" || user.role === "manager" ? <>{children}</> : <Navigate to="/" replace />;
 }
 
 // One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
