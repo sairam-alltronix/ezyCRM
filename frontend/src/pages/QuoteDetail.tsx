@@ -51,6 +51,24 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
   useEffect(() => {
     setF((cur) => ({ ...cur, follow_up_date: quote.follow_up_date }));
   }, [quote.follow_up_date]);
+  useEffect(() => {
+    const linkedCustomer = customers.data?.find((item) => item.id === quote.customer_id);
+    if (!linkedCustomer?.segment) return;
+    setF((current) => current.customer?.segment ? current : {
+      ...current,
+      customer: {
+        project_name: current.customer?.project_name ?? quote.project_name,
+        customer_company: current.customer?.customer_company ?? quote.customer_company,
+        branch_location: current.customer?.branch_location ?? "",
+        contact_name: current.customer?.contact_name ?? "",
+        contact_email: current.customer?.contact_email ?? "",
+        contact_phone: current.customer?.contact_phone ?? "",
+        billing_address: current.customer?.billing_address ?? "",
+        customer_gstin: current.customer?.customer_gstin ?? "",
+        segment: linkedCustomer.segment ?? "",
+      },
+    });
+  }, [customers.data, quote.customer_company, quote.customer_id, quote.project_name]);
   const [openRev, setOpenRev] = useState<number | null>(null);
   const save = useCrmMutation((b: QuoteInput) => apiPut<Quote>(`/quotes/${quote.id}`, b), {
     onSuccess: (updated) => toast.success(updated.revision > quote.revision ? `Price changes saved as Rev ${updated.revision}` : "Quote saved"),
@@ -141,7 +159,10 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           <section className="grid gap-4 rounded-xl border border-border p-4" data-testid="quote-edit-customer-project">
             <div><h2 className="text-sm font-semibold">Customer and project information</h2><p className="mt-1 text-xs text-muted-foreground">Update the project link and the customer details saved on this quotation, then use Save changes below.</p></div>
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label="Linked project (optional)"><ProjectSelect testId="quote-edit-project-select" value={f.project_id ?? ""} onChange={(projectId, project) => setF((current) => ({ ...current, project_id: projectId || null, customer_id: project?.customer_id ?? (projectId ? null : current.customer_id), customer: project ? { ...(current.customer ?? { project_name: "", customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), project_name: project.name, customer_company: project.customer_company, contact_name: project.contact_name, contact_email: project.contact_email, contact_phone: project.contact_phone, billing_address: project.billing_address, customer_gstin: project.customer_gstin } : current.customer }))} /></Field>
+              <Field label="Linked project (optional)"><ProjectSelect testId="quote-edit-project-select" value={f.project_id ?? ""} onChange={(projectId, project) => {
+                const linkedCustomer = customers.data?.find((item) => item.id === project?.customer_id);
+                setF((current) => ({ ...current, project_id: projectId || null, customer_id: project?.customer_id ?? (projectId ? null : current.customer_id), customer: project ? { ...(current.customer ?? { project_name: "", customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), project_name: project.name, customer_company: project.customer_company, contact_name: project.contact_name, contact_email: project.contact_email, contact_phone: project.contact_phone, billing_address: project.billing_address, customer_gstin: project.customer_gstin, segment: linkedCustomer?.segment ?? "" } : current.customer }));
+              }} /></Field>
               <Field label="Customer Master record"><select data-testid="quote-edit-customer-select" className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.customer_id ?? ""} onChange={(event) => { const customer = customers.data?.find((item) => item.id === event.target.value); setF((current) => ({ ...current, customer_id: customer?.id ?? null, customer: customer ? { ...(current.customer ?? { project_name: "", customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), customer_company: customer.company, branch_location: customer.branch_location ?? "", contact_name: customer.contact_name, contact_email: customer.email, contact_phone: customer.phone, billing_address: customer.billing_address, customer_gstin: customer.gstin, segment: customer.segment ?? "" } : current.customer })) }}><option value="">Not linked</option>{(customers.data ?? []).map((customer) => <option key={customer.id} value={customer.id}>{customer.customer_number} | {customer.company}{customer.branch_location ? ` | ${customer.branch_location}` : ""}{customer.division_department ? ` · ${customer.division_department}` : ""}</option>)}</select></Field>
               <Field label="Opportunity / project name"><Input data-testid="quote-edit-project-name" value={f.customer?.project_name ?? quote.project_name} onChange={(event) => setF((current) => ({ ...current, customer: { ...(current.customer ?? { project_name: "", customer_company: quote.customer_company, contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), project_name: event.target.value } }))} /></Field>
               <Field label="Customer company"><Input data-testid="quote-edit-customer-company" value={f.customer?.customer_company ?? quote.customer_company} onChange={(event) => setF((current) => ({ ...current, customer_id: null, customer: { ...(current.customer ?? { project_name: quote.project_name, customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", segment: "" }), customer_company: event.target.value } }))} /></Field>

@@ -13,7 +13,7 @@ import { ProjectSelect, useProjects } from "@/components/ProjectSelect";
 import { useSettings } from "@/components/forms";
 import { apiGet, apiPost } from "@/lib/api";
 import { emptyItem, landedFactor, repriceItems, useCrmMutation } from "@/lib/format";
-import type { Customer, Lead, Project, Quote, QuoteCustomerInput, QuoteInput } from "@/lib/types";
+import type { Customer, Lead, Project, ProjectSummary, Quote, QuoteCustomerInput, QuoteInput } from "@/lib/types";
 import { OptionSelect } from "@/components/ProjectSelect";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
 
@@ -34,6 +34,10 @@ function projectCustomer(project: Project): QuoteCustomerInput {
     contact_email: project.contact_email, contact_phone: project.contact_phone, billing_address: project.billing_address, segment: "",
     customer_gstin: project.customer_gstin,
   };
+}
+
+function customerMasterLabel(customer: Customer): string {
+  return `${customer.customer_number} | ${customer.company}${customer.branch_location ? ` | ${customer.branch_location}` : ""}${customer.contact_name ? ` | ${customer.contact_name}` : ""}${customer.division_department ? ` | ${customer.division_department}` : ""}`;
 }
 
 function leadCustomer(lead: Lead): QuoteCustomerInput {
@@ -61,15 +65,20 @@ export default function NewQuote() {
   const [f, setF] = useState<QuoteInput | null>(null);
 
   useEffect(() => {
-    if (initialized.current === initKey || settings.isLoading || projects.isLoading || (leadId && leads.isLoading) || (duplicateQuoteId && duplicateQuote.isLoading)) return;
+    if (initialized.current === initKey || settings.isLoading || projects.isLoading || customers.isLoading || (leadId && leads.isLoading) || (duplicateQuoteId && duplicateQuote.isLoading)) return;
     const sourceQuote = duplicateQuote.data;
     const lead = leads.data?.find((item) => item.id === leadId);
     const resolvedProjectId = duplicateQuoteId ? null : requestedProjectId || lead?.project_id || null;
     const project = projects.data?.find((item) => item.id === resolvedProjectId);
+    const linkedCustomer = customers.data?.find((item) => item.id === (project?.customer_id ?? lead?.customer_id));
+    if (linkedCustomer && !duplicateQuoteId) {
+      setCustomerMasterId(linkedCustomer.id);
+      setCustomerSearch(customerMasterLabel(linkedCustomer));
+    }
     const margin = settings.data?.default_margin_percent ?? 0;
     setF({
       project_id: resolvedProjectId, lead_id: duplicateQuoteId ? null : leadId || null, customer_id: duplicateQuoteId ? null : project?.customer_id ?? lead?.customer_id ?? null,
-      customer: duplicateQuoteId ? blankCustomer() : project ? projectCustomer(project) : lead ? leadCustomer(lead) : blankCustomer(),
+      customer: duplicateQuoteId ? blankCustomer() : project ? { ...projectCustomer(project), segment: linkedCustomer?.segment ?? "" } : lead ? { ...leadCustomer(lead), segment: linkedCustomer?.segment ?? lead.segment ?? "" } : blankCustomer(),
       subject: sourceQuote?.subject ?? "", valid_until: dateAfterDays(5), follow_up_date: null, terms: sourceQuote?.terms ?? settings.data?.quote_terms ?? "",
       usd_rate: sourceQuote?.usd_rate ?? settings.data?.default_usd_rate ?? 0, eur_rate: sourceQuote?.eur_rate ?? settings.data?.default_eur_rate ?? 0,
       freight_percent: sourceQuote?.freight_percent ?? settings.data?.default_freight_percent ?? 0,
@@ -85,7 +94,21 @@ export default function NewQuote() {
         : [emptyItem(18, margin)],
     });
     initialized.current = initKey;
-  }, [duplicateQuote.data, duplicateQuote.isLoading, duplicateQuoteId, initKey, leadId, leads.data, leads.isLoading, projects.data, projects.isLoading, requestedProjectId, settings.data, settings.isLoading]);
+  }, [customers.data, customers.isLoading, duplicateQuote.data, duplicateQuote.isLoading, duplicateQuoteId, initKey, leadId, leads.data, leads.isLoading, projects.data, projects.isLoading, requestedProjectId, settings.data, settings.isLoading]);
+
+  const selectProject = (value: string, selectedProject?: ProjectSummary) => {
+    const project = selectedProject ?? null;
+    const linkedCustomer = project ? customers.data?.find((item) => item.id === project.customer_id) : undefined;
+    setCustomerMasterId(linkedCustomer?.id ?? "");
+    setCustomerSearch(linkedCustomer ? customerMasterLabel(linkedCustomer) : "");
+    setF((current) => current ? ({
+      ...current,
+      project_id: value || null,
+      customer_id: project ? project.customer_id ?? null : value ? null : current.customer_id,
+      customer: project ? { ...projectCustomer(project), segment: linkedCustomer?.segment ?? "" } : current.customer,
+      items: project?.items?.length ? repriceItems(project.items, current.usd_rate, landedFactor(current), current.eur_rate) : current.items,
+    }) : current);
+  };
 
   const minMargin = settings.data?.min_margin_percent ?? 0;
   const create = useCrmMutation((body: QuoteInput) => apiPost<Quote>("/quotes", body), {
@@ -120,7 +143,7 @@ export default function NewQuote() {
           <div><h2 className="font-semibold">Quote details</h2><p className="mt-1 text-xs text-muted-foreground">Validity defaults to five days and can be changed.</p></div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
             <Field label="Existing project (optional)" className="xl:col-span-2">
-              <ProjectSelect testId="quote-project-select" value={f.project_id ?? ""} onChange={(value, project) => setF({ ...f, project_id: value || null, customer_id: project ? project.customer_id ?? null : value ? null : f.customer_id, customer: project ? projectCustomer(project) : f.customer, items: project?.items?.length ? repriceItems(project.items, f.usd_rate, landedFactor(f), f.eur_rate) : f.items })} />
+              <ProjectSelect testId="quote-project-select" value={f.project_id ?? ""} onChange={selectProject} />
             </Field>
             <Field label="Subject" className="xl:col-span-2"><Input data-testid="quote-subject-input" value={f.subject} onChange={(e) => setF({ ...f, subject: e.target.value })} /></Field>
             <Field label="Valid until"><Input data-testid="quote-valid-input" type="date" value={f.valid_until ?? ""} onChange={(e) => setF({ ...f, valid_until: e.target.value || null })} /></Field>
@@ -142,7 +165,7 @@ export default function NewQuote() {
               onValueChange={(customer) => {
                 if (!customer) return;
                 setCustomerMasterId(customer.id);
-                setCustomerSearch(`${customer.customer_number} | ${customer.company}${customer.branch_location ? ` | ${customer.branch_location}` : ""}${customer.contact_name ? ` | ${customer.contact_name}` : ""}${customer.division_department ? ` | ${customer.division_department}` : ""}`);
+                setCustomerSearch(customerMasterLabel(customer));
                 setF((current) => current ? ({ ...current, customer_id: customer.id, customer: { ...(current.customer ?? blankCustomer()), customer_company: customer.company, branch_location: customer.branch_location ?? "", contact_name: customer.contact_name, contact_email: customer.email, contact_phone: customer.phone, billing_address: customer.billing_address, customer_gstin: customer.gstin, segment: customer.segment ?? "" } }) : current);
               }}
             >

@@ -21,8 +21,8 @@ export function OptionSelect({
   const labels = Object.fromEntries(options.map((o) => [o.value, o.label]));
   return (
     <Select value={value || (allowNone ? NONE : null)} onValueChange={(v) => onChange(v === NONE ? "" : v)}>
-      <SelectTrigger className="w-full" data-testid={testId}>
-        <SelectValue>{(v: string | null) => (v && v !== NONE ? labels[v] ?? v : placeholder)}</SelectValue>
+      <SelectTrigger className="w-full min-w-0" data-testid={testId}>
+        <SelectValue className="min-w-0 truncate">{(v: string | null) => (v && v !== NONE ? labels[v] ?? v : placeholder)}</SelectValue>
       </SelectTrigger>
       <SelectContent>
         {allowNone && <SelectItem value={NONE}>{placeholder}</SelectItem>}

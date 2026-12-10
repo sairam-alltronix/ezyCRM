@@ -171,7 +171,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
               <th className={cn(th, "w-36")}>Lead time</th>
               <th className={cn(th, "w-24 min-w-24")}>Qty</th>
               <th className={cn(th, "w-16")}>Unit</th>
-              <th className={cn(th, "w-40 bg-white/[0.02]")}>Cost / unit</th>
+              <th className={cn(th, "w-44 min-w-44 bg-white/[0.02]")}>Cost / unit</th>
               <th className={cn(th, "w-24 whitespace-nowrap bg-white/[0.02]")}>Margin %</th>
               <th className={cn(th, "w-28 text-right")}>Sell rate ₹</th>
               <th className={cn(th, "w-20 whitespace-nowrap")}>GST %</th>
@@ -295,7 +295,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                     >
                       {it.cost_currency}
                     </button>
-                  <Input data-testid={`${testId}-cost-${i}`} type="number" min={0} step="0.01" value={it.cost_price} className="tabular" disabled={!!it.bom_components?.length} title={it.bom_components?.length ? "Calculated from BOM components" : undefined} onChange={(e) => set(i, { cost_price: num(e.target.value), product_id: null })} />
+                  <Input data-testid={`${testId}-cost-${i}`} type="number" min={0} step="0.01" value={it.cost_price} className="w-24 min-w-24 shrink-0 tabular" disabled={!!it.bom_components?.length} title={it.bom_components?.length ? "Calculated from BOM components" : undefined} onChange={(e) => set(i, { cost_price: num(e.target.value), product_id: null })} />
                   </div>
                   {(it.cost_currency === "USD" || it.cost_currency === "EUR") && (
                     <div className="mt-0.5 font-mono text-[10px] text-muted-foreground" data-testid={`${testId}-cost-inr-${i}`}>
