@@ -355,10 +355,10 @@ async def delete_or_404(collection: str, id: str) -> dict[str, bool]:
     return await move_to_recycle_bin(collection, id, before=before, linked_reminders=True)
 
 
-async def add_note(collection: str, id: str, note: str, what: str = "Record") -> dict[str, Any]:
+async def add_note(collection: str, id: str, note: str, what: str = "Record", actor: dict[str, Any] | None = None) -> dict[str, Any]:
     """Progress note on a record's timeline, keeping its current status."""
     doc = await get_or_404(collection, id, what)
-    ev = HistoryEvent(status=doc["status"], note=note.strip()).model_dump()
+    ev = HistoryEvent(status=doc["status"], note=note.strip(), user_id=actor.get("id") if actor else None, user_name=actor.get("name") if actor else None).model_dump()
     await db[collection].update_one({"id": id}, {"$push": {"history": ev}})
-    await record_audit("note_added", collection, id, _entity_label(doc, id), details={"note": note.strip()})
+    await record_audit("note_added", collection, id, _entity_label(doc, id), details={"note": note.strip()}, actor=actor)
     return await get_or_404(collection, id)

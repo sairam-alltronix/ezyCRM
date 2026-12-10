@@ -73,6 +73,7 @@ export function HistoryTimeline({ history, testId }: { history: HistoryEvent[]; 
           <div className="flex flex-wrap items-center gap-2">
             <StatusBadge status={h.status} />
             <span className="font-mono text-[11px] text-muted-foreground">{fmtDateTime(h.at)}</span>
+            {h.user_name && <span className="text-[11px] text-muted-foreground">by {h.user_name}</span>}
           </div>
           {h.note && <p className="mt-1 text-sm text-foreground/80">{h.note}</p>}
         </li>

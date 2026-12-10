@@ -100,7 +100,7 @@ export default function Deliveries() {
                   <div className="font-mono text-[11px] text-muted-foreground">{fmtDate(x.dispatch_date)} · {x.number}</div>
                 </TableCell>
                 <TableCell>
-                  <Link to={`/projects/${x.project_id}`} className="hover:text-sky-300">{x.customer_company}</Link>
+                  {x.project_id ? <Link to={`/projects/${x.project_id}`} className="hover:text-sky-300">{x.customer_company || x.project_name}</Link> : <span>{x.customer_company || "No project linked"}</span>}
                   <div className="max-w-40 truncate text-xs text-muted-foreground">{x.project_name}</div>
                 </TableCell>
                 <TableCell>

@@ -179,7 +179,7 @@ export default function BrandReport() {
     for (const summary of grouped.values()) {
       const summaryRows = rows.filter((row) => normalize(row.brand) === normalize(summary.brand));
       const projectIds = new Set(summaryRows.map((row) => row.project_id).filter(Boolean));
-      summary.order = pis.filter((pi) => projectIds.has(pi.project_id)).reduce((sum, pi) => sum + (pi.oa_amount || pi.amount), 0);
+      summary.order = pis.filter((pi) => pi.project_id && projectIds.has(pi.project_id)).reduce((sum, pi) => sum + (pi.oa_amount || pi.amount), 0);
     }
     return [...grouped.values()].sort((a, b) => a.brand.localeCompare(b.brand));
   }, [rows, pis]);

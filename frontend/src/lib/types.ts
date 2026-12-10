@@ -104,6 +104,8 @@ export interface HistoryEvent {
   status: string;
   note: string;
   at: string;
+  user_id?: string | null;
+  user_name?: string | null;
 }
 
 export type UserRole = "admin" | "staff" | "manager" | "coordinator";
@@ -396,7 +398,7 @@ export interface Quote extends QuoteInput {
 // PI + OA are made in the ERP — the CRM only tracks their details.
 export interface PIInput {
   document_type?: "pi" | "oa";
-  project_id: string;
+  project_id: string | null;
   customer_id?: string | null;
   quote_id: string | null;
   number: string;
@@ -451,7 +453,7 @@ export interface PurchaseOrder extends POInput {
 }
 
 export interface DeliveryInput {
-  project_id: string;
+  project_id: string | null;
   customer_id?: string | null;
   po_id: string | null;
   description: string; // material despatched
@@ -490,6 +492,7 @@ export interface RMAItem {
 export interface RMAInput {
   rma_no: string;
   customer_id: string;
+  project_id: string | null;
   oem_brand: string;
   material_sent: boolean;
   oem_rma_status: string;
@@ -502,6 +505,7 @@ export interface RMAInput {
 export interface RMA extends RMAInput {
   id: string;
   customer_company: string;
+  project_name?: string;
   branch_location?: string;
   rejection_reason?: string;
   rejection_comments?: string;
@@ -588,6 +592,7 @@ export interface CompanySettings {
   quote_terms: string;
   payment_term_options: string[];
   mode_of_despatch_options: string[];
+  transporter_options: string[];
   unit_options: string[];
   fiscal_year_start_month: number;
   fiscal_year_dropdown_years: number;
@@ -797,6 +802,7 @@ export interface ProjectDetail {
   pis: ProformaInvoice[];
   pos: PurchaseOrder[];
   deliveries: Delivery[];
+  rmas: RMA[];
   reminders: Reminder[];
 }
 

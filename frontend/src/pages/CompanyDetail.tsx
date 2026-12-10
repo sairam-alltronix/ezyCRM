@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Building2, Printer } from "lucide-react";
 import { apiGet } from "@/lib/api";
-import type { Company, Customer, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder } from "@/lib/types";
+import type { Company, Customer, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder, RMA } from "@/lib/types";
 import { EmptyState, PageHeader, Panel } from "@/components/Field";
 import { buttonVariants } from "@/components/ui/button";
 import { fmtDate, inr, statusLabel, usd } from "@/lib/format";
@@ -20,14 +20,16 @@ export default function CompanyDetail() {
   const quotesQ = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes") });
   const pisQ = useQuery({ queryKey: ["pis"], queryFn: () => apiGet<ProformaInvoice[]>("/proforma-invoices") });
   const posQ = useQuery({ queryKey: ["pos"], queryFn: () => apiGet<PurchaseOrder[]>("/purchase-orders") });
+  const rmasQ = useQuery({ queryKey: ["rmas"], queryFn: () => apiGet<RMA[]>("/rmas") });
   const company = companiesQ.data?.find((entry) => entry.id === id);
   const contacts = (customersQ.data ?? []).filter((entry) => entry.company_id === id || (!entry.company_id && entry.company.trim().toLowerCase() === company?.name.trim().toLowerCase()));
   const contactIds = new Set(contacts.map((entry) => entry.id));
   const projects = (projectsQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || entry.customer_company.trim().toLowerCase() === company?.name.trim().toLowerCase());
   const projectIds = new Set(projects.map((entry) => entry.id));
   const quotes = (quotesQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id ?? ""));
-  const pis = (pisQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id));
+  const pis = (pisQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || Boolean(entry.project_id && projectIds.has(entry.project_id)));
   const pos = (posQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id));
+  const rmas = (rmasQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id) || Boolean(entry.project_id && projectIds.has(entry.project_id)));
   const loading = companiesQ.isLoading || customersQ.isLoading || projectsQ.isLoading;
   if (!company) return <div><Link to="/customers" className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft className="size-3"/> Customer Master</Link><Panel><EmptyState text={loading ? "Loading company..." : "Company not found or unavailable."}/></Panel></div>;
   const departments = [...new Set(contacts.map((contact) => contact.division_department.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
@@ -54,8 +56,9 @@ export default function CompanyDetail() {
     </Panel>
     <div className="grid gap-5 xl:grid-cols-3">
       <Panel><div className="border-b border-border px-4 py-3 text-sm font-semibold">Quotes ({quotes.length})</div>{quotes.map((quote) => <div key={quote.id} className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3 text-xs last:border-0"><Link to={`/quotes/${quote.id}`} className="font-mono text-primary hover:underline">{quote.number}</Link><span className="min-w-0 flex-1 truncate">{quote.subject || quote.project_name}</span><span>{statusLabel(quote.status)}</span><span className="font-mono">{inr(quote.totals.total)}</span></div>)}{!quotes.length && <EmptyState text="No company quotes."/>}</Panel>
-      <Panel><div className="border-b border-border px-4 py-3 text-sm font-semibold">Customer PI / Sales Orders ({pis.length})</div>{pis.map((pi) => <div key={pi.id} className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3 text-xs last:border-0"><Link to={`/projects/${pi.project_id}`} className="font-mono text-primary hover:underline">{pi.document_type === "oa" ? pi.oa_number : pi.number}</Link><span className="min-w-0 flex-1 truncate">{pi.project_name}</span><span>{statusLabel(pi.status)}</span><span className="font-mono">{inr(pi.oa_amount || pi.amount)}</span></div>)}{!pis.length && <EmptyState text="No customer PI or sales order records."/>}</Panel>
+      <Panel><div className="border-b border-border px-4 py-3 text-sm font-semibold">Customer PI / Sales Orders ({pis.length})</div>{pis.map((pi) => <div key={pi.id} className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3 text-xs last:border-0">{pi.project_id ? <Link to={`/projects/${pi.project_id}`} className="font-mono text-primary hover:underline">{pi.document_type === "oa" ? pi.oa_number : pi.number}</Link> : <span className="font-mono">{pi.document_type === "oa" ? pi.oa_number : pi.number}</span>}<span className="min-w-0 flex-1 truncate">{pi.project_name || "No project linked"}</span><span>{statusLabel(pi.status)}</span><span className="font-mono">{inr(pi.oa_amount || pi.amount)}</span></div>)}{!pis.length && <EmptyState text="No customer PI or sales order records."/>}</Panel>
       <Panel><div className="border-b border-border px-4 py-3 text-sm font-semibold">OEM purchase orders ({pos.length})</div>{pos.map((po) => <div key={po.id} className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3 text-xs last:border-0"><Link to={`/projects/${po.project_id}`} className="font-mono text-primary hover:underline">{po.number}</Link><span className="min-w-0 flex-1 truncate">{po.oem_name} · {po.project_name}</span><span>{statusLabel(po.status)}</span><span className="font-mono">{usd(po.amount)}</span></div>)}{!pos.length && <EmptyState text="No OEM purchase orders."/>}</Panel>
     </div>
+    <Panel><div className="border-b border-border px-4 py-3 text-sm font-semibold">RMA service records ({rmas.length})</div>{rmas.map((rma) => <div key={rma.id} className="flex flex-wrap items-center gap-3 border-b border-border/70 px-4 py-3 text-xs last:border-0"><Link to={`/rmas/${rma.id}`} className="font-mono text-primary hover:underline">{rma.rma_no}</Link><span className="min-w-0 flex-1 truncate">{rma.branch_location || "Branch not specified"} · {rma.project_name || "No project linked"} · {rma.oem_brand}</span><span>{statusLabel(rma.oem_rma_status)}</span><span className="text-muted-foreground">ETA {fmtDate(rma.expected_delivery_date)}</span></div>)}{!rmas.length && <EmptyState text="No company RMA records."/>}</Panel>
   </div>;
 }

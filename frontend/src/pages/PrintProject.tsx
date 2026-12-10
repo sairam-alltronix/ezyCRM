@@ -59,6 +59,7 @@ export default function PrintProject() {
       { name: "Customer orders", headers: ["Document type", "Document no.", "Date", "Customer PO", "Order value", "Advance received", "Status"], rows: d.pis.map((pi) => [(pi.document_type ?? "pi") === "oa" ? "Sales Order / OA" : "PI", (pi.document_type ?? "pi") === "oa" ? pi.oa_number : pi.number, (pi.document_type ?? "pi") === "oa" ? pi.oa_date : pi.pi_date, pi.customer_po_number, pi.oa_amount || pi.amount, (pi.document_type ?? "pi") === "oa" ? "—" : pi.amount_received, statusLabel(pi.status)]) },
       { name: "OEM purchase orders", headers: ["PO no.", "PO date", "OEM", "Value (USD)", "Payment terms", "Freight terms", "Material ETA", "Status"], rows: d.pos.map((po) => [po.number, po.po_date, po.oem_name, po.amount, po.payment_terms, po.freight_terms, po.expected_date, statusLabel(po.status)]) },
       { name: "Deliveries", headers: ["Delivery", "Material", "Transporter", "LR no.", "Dispatch date", "Invoice", "Expected date", "Delivered date", "Status"], rows: d.deliveries.map((delivery) => [delivery.number, delivery.description, delivery.carrier, delivery.tracking_number, delivery.dispatch_date, delivery.invoice_number, delivery.expected_date, delivery.delivered_date, statusLabel(delivery.status)]) },
+      { name: "RMAs", headers: ["RMA no.", "Customer branch", "OEM / brand", "Part numbers", "Status", "Expected return"], rows: d.rmas.map((rma) => [rma.rma_no, rma.branch_location || "", rma.oem_brand, rma.items.map((item) => `${item.part_number} (${item.qty})`).join(", "), statusLabel(rma.oem_rma_status), rma.expected_delivery_date || ""]) },
       { name: "Open reminders", headers: ["Due", "Action", "Linked to"], rows: d.reminders.filter((reminder) => !reminder.done).map((reminder) => [reminder.due_date, reminder.title, `${ENTITY_LABEL[reminder.entity_type]} · ${reminder.entity_label}`]) },
       { name: "Timeline", headers: ["When", "Status", "Note"], rows: [...p.history].reverse().map((entry) => [entry.at, statusLabel(entry.status), entry.note]) },
     ].filter((sheet) => sheet.name !== "Trading items" || p.business_type === "trading");
@@ -134,13 +135,17 @@ export default function PrintProject() {
               <Grid testId="print-project-deliveries" head={["Delivery", "Material", "Transporter / LR no.", "LR date", "Invoice", "ETA / delivered", "Status"]}
                 rows={d.deliveries.map((x) => [x.number, x.description, [x.carrier, x.tracking_number].filter(Boolean).join(" · ") || "—", fmtDate(x.dispatch_date), x.invoice_number || "—", x.delivered_date ? fmtDate(x.delivered_date) : fmtDate(x.expected_date), statusLabel(x.status)])} />
             </Section>
+            <Section title="RMA service and repair records">
+              <Grid testId="print-project-rmas" head={["RMA no.", "Customer branch", "OEM / brand", "Parts and quantity", "Status", "Expected return"]}
+                rows={d.rmas.map((rma) => [rma.rma_no, rma.branch_location || "—", rma.oem_brand, rma.items.map((item) => `${item.part_number} (${item.qty})`).join(", "), statusLabel(rma.oem_rma_status), fmtDate(rma.expected_delivery_date)])} />
+            </Section>
             <Section title="Open reminders">
               <Grid testId="print-project-reminders" head={["Due", "Action", "Linked to"]}
                 rows={d.reminders.filter((r) => !r.done).map((r) => [fmtDate(r.due_date), r.title, `${ENTITY_LABEL[r.entity_type]} · ${r.entity_label}`])} />
             </Section>
             <Section title="Project timeline">
-              <Grid testId="print-project-timeline" head={["When", "Status", "Note"]}
-                rows={[...p.history].reverse().map((h) => [fmtDateTime(h.at), statusLabel(h.status), h.note || "—"])} />
+              <Grid testId="print-project-timeline" head={["When", "Status", "Updated by", "Note"]}
+                rows={[...p.history].reverse().map((h) => [fmtDateTime(h.at), statusLabel(h.status), h.user_name || "—", h.note || "—"])} />
             </Section>
           </div>
         )}

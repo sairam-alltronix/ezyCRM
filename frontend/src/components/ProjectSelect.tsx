@@ -36,16 +36,17 @@ export function OptionSelect({
   );
 }
 
-export function ProjectSelect({ value, onChange, testId = "project-select" }: { value: string; onChange: (v: string, p?: ProjectSummary) => void; testId?: string }) {
+export function ProjectSelect({ value, onChange, testId = "project-select", optional = false }: { value: string; onChange: (v: string, p?: ProjectSummary) => void; testId?: string; optional?: boolean }) {
   const projects = useProjects();
   const list = projects.isError ? [] : projects.data ?? [];
   return (
     <OptionSelect
       value={value}
       testId={testId}
-      placeholder="Select project"
+      placeholder={optional ? "No project" : "Select project"}
       options={list.map((p) => ({ value: p.id, label: `${p.number} · ${p.customer_company} — ${p.name}` }))}
       onChange={(v) => onChange(v, list.find((p) => p.id === v))}
+      allowNone={optional}
     />
   );
 }

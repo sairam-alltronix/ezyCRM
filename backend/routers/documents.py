@@ -1,7 +1,7 @@
 """Customer PI / OA (INR) and OEM Purchase Orders (USD). These documents are made in the ERP;
 the CRM only records their key details and tracks status."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, HTTPException
 
 from lib.crud import audit_created, audit_updated, delete_or_404, get_or_404, list_docs, project_or_400, set_status, stamp_owner, scoped_query
 from lib.db import db
@@ -29,13 +29,21 @@ async def list_pis():
 
 @router.post("/proforma-invoices", response_model=ProformaInvoice)
 async def create_pi(body: PIInput):
-    project = await project_or_400(body.project_id)
+    project = await project_or_400(body.project_id) if body.project_id else None
+    quote = await db.quotes.find_one(scoped_query({"id": body.quote_id}), {"_id": 0, "id": 1, "project_id": 1, "project_name": 1, "customer_id": 1, "customer_company": 1}) if body.quote_id else None
+    if body.quote_id and not quote:
+        raise HTTPException(status_code=422, detail="Selected quote is not available in this workspace")
+    if project and quote and quote.get("project_id") and quote["project_id"] != project["id"]:
+        raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected project")
+    if not project and quote and quote.get("project_id"):
+        project = await project_or_400(quote["project_id"])
     reference = f"PI {body.number}" if body.document_type == "pi" else f"Sales Order / OA {body.oa_number}"
     note = reference + (f", OA {body.oa_number}" if body.document_type == "pi" and body.oa_number else "")
     pi = ProformaInvoice(
-        **{**body.model_dump(), "customer_id": project.get("customer_id")},
-        customer_company=project["customer_company"],
-        project_name=project["name"],
+        **{**body.model_dump(), "project_id": project["id"] if project else None,
+           "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id")},
+        customer_company=(project or {}).get("customer_company") or (quote or {}).get("customer_company", ""),
+        project_name=(project or {}).get("name") or (quote or {}).get("project_name", ""),
         history=[HistoryEvent(status="sent", note=note)],
     )
     stored = stamp_owner(pi.model_dump())
@@ -53,9 +61,19 @@ async def get_pi(id: str):
 @router.put("/proforma-invoices/{id}", response_model=ProformaInvoice)
 async def update_pi(id: str, body: PIInput):
     before = await get_or_404("proforma_invoices", id, "PI")
-    project = await project_or_400(body.project_id)
+    project = await project_or_400(body.project_id) if body.project_id else None
+    quote = await db.quotes.find_one(scoped_query({"id": body.quote_id}), {"_id": 0, "id": 1, "project_id": 1, "project_name": 1, "customer_id": 1, "customer_company": 1}) if body.quote_id else None
+    if body.quote_id and not quote:
+        raise HTTPException(status_code=422, detail="Selected quote is not available in this workspace")
+    if project and quote and quote.get("project_id") and quote["project_id"] != project["id"]:
+        raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected project")
+    if not project and quote and quote.get("project_id"):
+        project = await project_or_400(quote["project_id"])
     await db.proforma_invoices.update_one({"id": id}, {"$set": {
-        **body.model_dump(), "customer_id": project.get("customer_id"), "customer_company": project["customer_company"], "project_name": project["name"],
+        **body.model_dump(), "project_id": project["id"] if project else None,
+        "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id"),
+        "customer_company": (project or {}).get("customer_company") or (quote or {}).get("customer_company", ""),
+        "project_name": (project or {}).get("name") or (quote or {}).get("project_name", ""),
     }})
     await _mark_quote_won(body.quote_id, body.number if body.document_type == "pi" else body.oa_number)
     updated = await get_or_404("proforma_invoices", id)

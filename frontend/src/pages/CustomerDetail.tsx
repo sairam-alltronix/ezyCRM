@@ -53,7 +53,7 @@ export default function CustomerDetail() {
   const quotes = (quotesQ.data ?? []).filter((item) => isRelated(item.customer_id, item.project_id));
   const pis = (pisQ.data ?? []).filter((item) => isRelated(item.customer_id, item.project_id));
   const pos = (posQ.data ?? []).filter((item) => isRelated(item.customer_id, item.project_id));
-  const rmas = (rmasQ.data ?? []).filter((item) => item.customer_id === id);
+  const rmas = (rmasQ.data ?? []).filter((item) => isRelated(item.customer_id, item.project_id));
   const loading = customersQ.isLoading || projectsQ.isLoading || quotesQ.isLoading || pisQ.isLoading || posQ.isLoading || rmasQ.isLoading;
   const hasError = customersQ.isError || projectsQ.isError || quotesQ.isError || pisQ.isError || posQ.isError || rmasQ.isError;
 
@@ -125,7 +125,7 @@ export default function CustomerDetail() {
 
     <Section title="Customer PI / Sales Orders" count={pis.length} testId="customer-pis">
       {pis.map((pi) => <RecordRow key={pi.id} testId={`customer-pi-${pi.id}`}>
-        <Link to={`/projects/${pi.project_id}`} className="font-mono text-xs text-sky-500 hover:underline">{(pi.document_type ?? "pi") === "oa" ? `SO / OA ${pi.oa_number}` : `PI ${pi.number}`}</Link><span className="min-w-40 flex-1 truncate">{pi.project_name}{pi.customer_po_number ? ` · PO ${pi.customer_po_number}` : ""}</span><span className="text-xs">{statusLabel(pi.status)}</span><span className="font-mono text-xs tabular">{inr(pi.oa_amount || pi.amount)}</span><span className="text-xs text-muted-foreground">{fmtDate((pi.document_type ?? "pi") === "oa" ? pi.oa_date : pi.pi_date)}</span>
+        {pi.project_id ? <Link to={`/projects/${pi.project_id}`} className="font-mono text-xs text-sky-500 hover:underline">{(pi.document_type ?? "pi") === "oa" ? `SO / OA ${pi.oa_number}` : `PI ${pi.number}`}</Link> : <span className="font-mono text-xs">{(pi.document_type ?? "pi") === "oa" ? `SO / OA ${pi.oa_number}` : `PI ${pi.number}`}</span>}<span className="min-w-40 flex-1 truncate">{pi.project_name || "No project linked"}{pi.customer_po_number ? ` · PO ${pi.customer_po_number}` : ""}</span><span className="text-xs">{statusLabel(pi.status)}</span><span className="font-mono text-xs tabular">{inr(pi.oa_amount || pi.amount)}</span><span className="text-xs text-muted-foreground">{fmtDate((pi.document_type ?? "pi") === "oa" ? pi.oa_date : pi.pi_date)}</span>
       </RecordRow>)}
       {!loading && pis.length === 0 && <EmptyState text="No Customer PI records are linked to this customer." />}
     </Section>
@@ -139,7 +139,7 @@ export default function CustomerDetail() {
 
     <Section title="RMA records" count={rmas.length} testId="customer-rmas">
       {rmas.map((rma) => <RecordRow key={rma.id} testId={`customer-rma-${rma.id}`}>
-        <Link to="/rmas" className="font-mono text-xs text-sky-500 hover:underline">{rma.rma_no}</Link><span className="min-w-40 flex-1 truncate">{rma.oem_brand} · {rma.items.map((item) => `${item.part_number} (${item.qty})`).join(", ")}</span><span className="text-xs">{statusLabel(rma.oem_rma_status)}</span><span className="text-xs text-muted-foreground">ETA {fmtDate(rma.expected_delivery_date)}</span>
+        <Link to={`/rmas/${rma.id}`} className="font-mono text-xs text-sky-500 hover:underline">{rma.rma_no}</Link><span className="min-w-40 flex-1 truncate">{rma.project_name ? `${rma.project_name} · ` : ""}{rma.oem_brand} · {rma.items.map((item) => `${item.part_number} (${item.qty})`).join(", ")}</span><span className="text-xs">{statusLabel(rma.oem_rma_status)}</span><span className="text-xs text-muted-foreground">ETA {fmtDate(rma.expected_delivery_date)}</span>
       </RecordRow>)}
       {!loading && rmas.length === 0 && <EmptyState text="No RMA records are linked to this customer." />}
     </Section>

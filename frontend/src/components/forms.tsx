@@ -429,7 +429,7 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
     success: pi ? "PI / OA updated" : "PI / OA recorded",
     onSuccess: () => setOpen(false),
   });
-  const projQuotes = (quotes.data ?? []).filter((q) => q.project_id === f.project_id);
+  const availableQuotes = (quotes.data ?? []).filter((q) => !f.project_id || q.project_id === f.project_id);
   const date = (k: keyof PIInput, label: string, testId: string, required = false) => (
     <Field label={label}>
       <Input data-testid={testId} type="date" required={required} value={(f[k] as string | null) ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value || (required ? "" : null) })} />
@@ -445,17 +445,17 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
       trigger={trigger} title={pi ? `Edit ${pi.number || `OA ${pi.oa_number}`}` : "Record customer PI or Sales Order / OA"} wide
       description="Advance payment terms require a PI. Credit-only terms are recorded as a Sales Order / Order Acknowledgement (OA)."
       open={open} setOpen={setOpen} testId="pi-form" pending={m.isPending} submitLabel={pi ? "Save" : "Record PI / OA"}
-      onOpen={() => setF(pi ? { ...pi, document_type: pi.document_type ?? "pi", oa_amount: pi.oa_amount ?? (pi.document_type === "oa" ? pi.amount : 0) } : blank())} onSubmit={() => (f.project_id && !!f.payment_terms.trim() && (documentType === "pi" ? !!f.number.trim() && !!f.pi_date && (!(f.oa_amount > 0) || (!!f.oa_number.trim() && !!f.oa_date)) : !!f.oa_number.trim() && !!f.oa_date && f.oa_amount > 0) ? m.mutate({ ...f, amount: documentType === "oa" ? f.oa_amount : f.amount }) : void 0)}
+      onOpen={() => setF(pi ? { ...pi, document_type: pi.document_type ?? "pi", oa_amount: pi.oa_amount ?? (pi.document_type === "oa" ? pi.amount : 0) } : blank())} onSubmit={() => (!!f.payment_terms.trim() && (documentType === "pi" ? !!f.number.trim() && !!f.pi_date && (!(f.oa_amount > 0) || (!!f.oa_number.trim() && !!f.oa_date)) : !!f.oa_number.trim() && !!f.oa_date && f.oa_amount > 0) ? m.mutate({ ...f, project_id: f.project_id || null, amount: documentType === "oa" ? f.oa_amount : f.amount }) : void 0)}
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Project *"><ProjectSelect testId="pi-project-select" value={f.project_id} onChange={(v) => setF({ ...f, project_id: v, quote_id: null })} /></Field>
+        <Field label="Project (optional)"><ProjectSelect optional testId="pi-project-select" value={f.project_id ?? ""} onChange={(v) => setF({ ...f, project_id: v || null, quote_id: null })} /></Field>
         <Field label="Against quote">
           <OptionSelect
             testId="pi-quote-select" allowNone placeholder="No quote" value={f.quote_id ?? ""}
-            options={projQuotes.map((q) => ({ value: q.id, label: `${q.number} Rev ${q.revision} · ${inr(q.totals.total)}` }))}
+            options={availableQuotes.map((q) => ({ value: q.id, label: `${q.number} Rev ${q.revision} · ${q.customer_company} · ${inr(q.totals.total)}` }))}
             onChange={(v) => {
-              const q = projQuotes.find((x) => x.id === v);
-              setF({ ...f, quote_id: v || null, amount: q && !f.amount ? Math.round(q.totals.total) : f.amount });
+              const q = availableQuotes.find((x) => x.id === v);
+              setF({ ...f, quote_id: v || null, project_id: q?.project_id ?? f.project_id, amount: q && !f.amount ? Math.round(q.totals.total) : f.amount });
             }}
           />
         </Field>
@@ -587,6 +587,8 @@ export function DeliveryDialog({ delivery, projectId, fromPo, trigger }: { deliv
   const projects = useQuery({ queryKey: ["projects"], queryFn: () => apiGet<Project[]>("/projects"), enabled: open });
   const settings = useSettings();
   const [emailNow, setEmailNow] = useState(true);
+  const [otherCarrierSelected, setOtherCarrierSelected] = useState(false);
+  const [otherCarrierName, setOtherCarrierName] = useState("");
   const blank = (): DeliveryInput => ({
     project_id: fromPo?.project_id ?? projectId ?? "", po_id: fromPo?.id ?? null,
     description: fromPo ? `Material against PO ${fromPo.number}` : "", carrier: "", tracking_number: "", dispatch_date: today(),
@@ -616,7 +618,7 @@ export function DeliveryDialog({ delivery, projectId, fromPo, trigger }: { deliv
   );
   const proj = (projects.data ?? []).find((p) => p.id === f.project_id);
   const ccList = [proj?.salesperson_email, settings.data?.sales_email].filter((x, i, a): x is string => !!x && a.indexOf(x) === i && x !== (f.customer_email || proj?.contact_email));
-  const projPos = (pos.data ?? []).filter((p) => p.project_id === f.project_id);
+  const projPos = (pos.data ?? []).filter((p) => !f.project_id || p.project_id === f.project_id);
   const text = (k: keyof DeliveryInput, label: string, testId: string, opts: { required?: boolean; mono?: boolean; placeholder?: string } = {}) => (
     <Field label={label}>
       <Input data-testid={testId} required={opts.required} placeholder={opts.placeholder} className={opts.mono ? "font-mono" : undefined} value={(f[k] as string) ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
@@ -632,19 +634,40 @@ export function DeliveryDialog({ delivery, projectId, fromPo, trigger }: { deliv
       trigger={trigger} title={delivery ? `Edit ${delivery.number}` : "Record despatch (LR details)"} wide
       description="Enter the LR and invoice details. They can be emailed to the customer on save, with the sales team in CC."
       open={open} setOpen={setOpen} testId="delivery-form" pending={m.isPending} submitLabel={delivery ? "Save" : "Record despatch"}
-      onOpen={() => { setF(delivery ? { ...delivery } : blank()); setEmailNow(!delivery); }} onSubmit={() => (f.project_id ? m.mutate(f) : void 0)}
+      onOpen={() => {
+        const existing = delivery?.carrier ?? "";
+        const configured = settings.data?.transporter_options ?? ["DTDC", "Professional", "ST Courier", "Other"];
+        const isCustom = Boolean(existing && !configured.some((item) => item.toLowerCase() === existing.toLowerCase()));
+        setF(delivery ? { ...delivery } : blank());
+        setOtherCarrierSelected(isCustom);
+        setOtherCarrierName(isCustom ? existing : "");
+        setEmailNow(!delivery);
+      }} onSubmit={() => m.mutate({ ...f, carrier: otherCarrierSelected ? otherCarrierName.trim() : f.carrier, project_id: f.project_id || null })}
     >
       <Grid>
-        <Field label="Project *">
-          <ProjectSelect testId="delivery-project-select" value={f.project_id} onChange={(v, p) => setF({ ...f, project_id: v, po_id: null, delivery_address: p?.billing_address ?? f.delivery_address, customer_email: p?.contact_email ?? f.customer_email })} />
+        <Field label="Project (optional)">
+          <ProjectSelect optional testId="delivery-project-select" value={f.project_id ?? ""} onChange={(v, p) => setF({ ...f, project_id: v || null, customer_id: p?.customer_id ?? null, po_id: null, delivery_address: p?.billing_address ?? (v ? f.delivery_address : ""), customer_email: p?.contact_email ?? (v ? f.customer_email : "") })} />
         </Field>
         <Field label="Against OEM PO">
           <OptionSelect testId="delivery-po-select" allowNone placeholder="No PO" value={f.po_id ?? ""}
-            options={projPos.map((p) => ({ value: p.id, label: `PO ${p.number} · ${p.oem_name}` }))} onChange={(v) => setF({ ...f, po_id: v || null })} />
+            options={projPos.map((p) => ({ value: p.id, label: `PO ${p.number} · ${p.customer_company} · ${p.oem_name}` }))} onChange={(v) => { const po = projPos.find((item) => item.id === v); const linkedProject = projects.data?.find((item) => item.id === po?.project_id); setF({ ...f, po_id: v || null, project_id: po?.project_id ?? f.project_id, customer_id: linkedProject?.customer_id ?? f.customer_id, delivery_address: linkedProject?.billing_address ?? f.delivery_address, customer_email: linkedProject?.contact_email ?? f.customer_email }); }} />
         </Field>
       </Grid>
       <div className="grid gap-3 sm:grid-cols-4">
-        {text("carrier", "Transporter", "delivery-carrier-input", { placeholder: "VRL Logistics" })}
+        <Field label="Transporter">
+          <Select value={otherCarrierSelected ? "__other__" : (f.carrier || "")} onValueChange={(value) => {
+            if (value === "__other__") { setOtherCarrierSelected(true); setOtherCarrierName(""); }
+            else { setOtherCarrierSelected(false); setOtherCarrierName(""); setF({ ...f, carrier: value }); }
+          }}>
+            <SelectTrigger data-testid="delivery-carrier-input"><SelectValue placeholder="Select transporter" /></SelectTrigger>
+            <SelectContent>
+              {(settings.data?.transporter_options ?? ["DTDC", "Professional", "ST Courier", "Other"]).filter((item) => item.toLowerCase() !== "other").map((transporter) => <SelectItem key={transporter} value={transporter}>{transporter}</SelectItem>)}
+              <SelectItem value="__other__">Other / enter transporter</SelectItem>
+              {f.carrier && !(settings.data?.transporter_options ?? []).some((item) => item.toLowerCase() === f.carrier.toLowerCase()) && !otherCarrierSelected && <SelectItem value={f.carrier}>{f.carrier} (current)</SelectItem>}
+            </SelectContent>
+          </Select>
+          {otherCarrierSelected && <Input className="mt-2" maxLength={100} autoFocus placeholder="Enter transporter name" value={otherCarrierName} onChange={(event) => setOtherCarrierName(event.target.value)} data-testid="delivery-carrier-other-input" />}
+        </Field>
         {text("tracking_number", "LR number *", "delivery-tracking-input", { required: true, mono: true })}
         {date("dispatch_date", "LR date", "delivery-dispatch-input")}
         {text("packages", "No. of packages", "delivery-packages-input", { placeholder: "2 boxes" })}

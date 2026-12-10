@@ -597,7 +597,7 @@ async def add_quote_update(id: str, body: NoteInput, user: dict = Depends(curren
     """Follow-up note on the quote timeline (status unchanged). Optional next follow-up date
     updates the quote and replaces its open follow-up reminder."""
     note = body.note.strip() + (f" · next follow-up {body.follow_up_date}" if body.follow_up_date else "")
-    doc = await add_note("quotes", id, note, "Quote")
+    doc = await add_note("quotes", id, note, "Quote", actor=user)
     if body.follow_up_date:
         title = f"Follow up on {doc['number']}"
         await db.quotes.update_one({"id": id}, {"$set": {"follow_up_date": body.follow_up_date}})

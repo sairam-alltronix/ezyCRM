@@ -20,12 +20,20 @@ async def list_deliveries():
 
 @router.post("/deliveries", response_model=Delivery)
 async def create_delivery(body: DeliveryInput):
-    project = await project_or_400(body.project_id)
+    project = await project_or_400(body.project_id) if body.project_id else None
+    po = await db.purchase_orders.find_one(scoped_query({"id": body.po_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if body.po_id else None
+    if body.po_id and not po:
+        raise HTTPException(status_code=422, detail="Selected OEM PO is not available in this workspace")
+    if project and po and po.get("project_id") and po["project_id"] != project["id"]:
+        raise HTTPException(status_code=422, detail="Selected OEM PO does not belong to the selected project")
+    if not project and po and po.get("project_id"):
+        project = await project_or_400(po["project_id"])
     d = Delivery(
-        **{**body.model_dump(), "customer_id": project.get("customer_id")},
+        **{**body.model_dump(), "project_id": project["id"] if project else None,
+           "customer_id": (project or {}).get("customer_id") or (po or {}).get("customer_id") or body.customer_id},
         number=await next_number("DL"),
-        customer_company=project["customer_company"],
-        project_name=project["name"],
+        customer_company=(project or {}).get("customer_company") or (po or {}).get("customer_company", ""),
+        project_name=(project or {}).get("name") or (po or {}).get("project_name", ""),
         status="dispatched" if body.tracking_number else "pending",
         history=[HistoryEvent(status="dispatched" if body.tracking_number else "pending",
                               note=f"LR {body.tracking_number} recorded" if body.tracking_number else "Delivery created")],
@@ -39,9 +47,19 @@ async def create_delivery(body: DeliveryInput):
 @router.put("/deliveries/{id}", response_model=Delivery)
 async def update_delivery(id: str, body: DeliveryInput):
     before = await get_or_404("deliveries", id, "Delivery")
-    project = await project_or_400(body.project_id)
+    project = await project_or_400(body.project_id) if body.project_id else None
+    po = await db.purchase_orders.find_one(scoped_query({"id": body.po_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if body.po_id else None
+    if body.po_id and not po:
+        raise HTTPException(status_code=422, detail="Selected OEM PO is not available in this workspace")
+    if project and po and po.get("project_id") and po["project_id"] != project["id"]:
+        raise HTTPException(status_code=422, detail="Selected OEM PO does not belong to the selected project")
+    if not project and po and po.get("project_id"):
+        project = await project_or_400(po["project_id"])
     await db.deliveries.update_one({"id": id}, {"$set": {
-        **body.model_dump(), "customer_id": project.get("customer_id"), "customer_company": project["customer_company"], "project_name": project["name"],
+        **body.model_dump(), "project_id": project["id"] if project else None,
+        "customer_id": (project or {}).get("customer_id") or (po or {}).get("customer_id") or body.customer_id,
+        "customer_company": (project or {}).get("customer_company") or (po or {}).get("customer_company", ""),
+        "project_name": (project or {}).get("name") or (po or {}).get("project_name", ""),
     }})
     updated = await get_or_404("deliveries", id)
     await audit_updated("deliveries", before, updated)
@@ -71,8 +89,8 @@ def _fmt(d: str | None) -> str:
 async def send_dispatch_details(id: str):
     """Emails LR / dispatch details to the contact email saved on the project (never a caller-supplied address)."""
     d = await get_or_404("deliveries", id, "Delivery")
-    project = await project_or_400(d["project_id"])
-    to = (d.get("customer_email") or project.get("contact_email") or "").strip()
+    project = await project_or_400(d["project_id"]) if d.get("project_id") else None
+    to = (d.get("customer_email") or (project or {}).get("contact_email") or "").strip()
     if "@" not in to:
         raise HTTPException(status_code=400, detail="Add the customer email on the despatch (or the project contact email) first")
     if not d.get("tracking_number"):
@@ -83,7 +101,7 @@ async def send_dispatch_details(id: str):
 
     s = await load_settings()
     cc: list[str] = []
-    for addr in (project.get("salesperson_email", ""), s.sales_email):
+    for addr in ((project or {}).get("salesperson_email", ""), s.sales_email):
         addr = (addr or "").strip()
         if "@" in addr and addr.lower() != to.lower() and addr.lower() not in [c.lower() for c in cc]:
             cc.append(addr)
@@ -104,7 +122,7 @@ async def send_dispatch_details(id: str):
         f'<td style="padding:6px 10px;border:1px solid #cbd5e1;font-size:13px;color:#0f172a;white-space:pre-line">{escape(v)}</td></tr>'
         for k, v in rows if v and v != "—"
     )
-    greet = escape(project.get("contact_name") or "Sir/Madam")
+    greet = escape((project or {}).get("contact_name") or "Sir/Madam")
     html = (
         '<table role="presentation" width="100%"><tr><td style="padding:24px;font-family:Arial,sans-serif;max-width:640px">'
         f'<p style="font-size:14px;color:#0f172a">Dear {greet},</p>'

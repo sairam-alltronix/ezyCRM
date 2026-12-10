@@ -10,7 +10,7 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { Field, EmptyState, PageHeader, Panel } from "@/components/Field";
-import { OptionSelect } from "@/components/ProjectSelect";
+import { OptionSelect, ProjectSelect, useProjects } from "@/components/ProjectSelect";
 import { StatusMenu } from "@/components/StatusBadge";
 import { HistorySheet } from "@/components/forms";
 import { DeleteButton } from "@/components/DeleteButton";
@@ -18,7 +18,7 @@ import { ReminderDialog } from "@/components/ReminderDialog";
 import { RMA_STATUSES, fmtDate, useCrmMutation } from "@/lib/format";
 import type { Brand, Customer, RMA, RMAInput, RMAItem } from "@/lib/types";
 
-const emptyForm = (): RMAInput => ({ rma_no: "", customer_id: "", oem_brand: "", material_sent: false, oem_rma_status: "awaiting_dispatch", expected_delivery_date: null, lr_copy_number: "", items: [{ part_number: "", qty: 1 }], notes: "" });
+const emptyForm = (): RMAInput => ({ rma_no: "", customer_id: "", project_id: null, oem_brand: "", material_sent: false, oem_rma_status: "awaiting_dispatch", expected_delivery_date: null, lr_copy_number: "", items: [{ part_number: "", qty: 1 }], notes: "" });
 
 function BrandCombobox({ value, brands, onChange }: { value: string; brands: string[]; onChange: (value: string) => void }) {
   const [open, setOpen] = useState(false);
@@ -48,6 +48,7 @@ function BrandCombobox({ value, brands, onChange }: { value: string; brands: str
 export default function RMAs() {
   const recordsQ = useQuery({ queryKey: ["rmas"], queryFn: () => apiGet<RMA[]>("/rmas") });
   const customersQ = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers") });
+  const projectsQ = useProjects();
   const brandsQ = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands") });
   const records = recordsQ.data ?? [];
   const customers = customersQ.data ?? [];
@@ -63,7 +64,7 @@ export default function RMAs() {
   });
   const rows = useMemo(() => {
     const needle = search.trim().toLowerCase();
-    return records.filter((rma) => !needle || `${rma.rma_no} ${rma.customer_company} ${rma.oem_brand} ${rma.lr_copy_number} ${rma.items.map((i) => i.part_number).join(" ")}`.toLowerCase().includes(needle));
+    return records.filter((rma) => !needle || `${rma.rma_no} ${rma.customer_company} ${rma.branch_location ?? ""} ${rma.project_name ?? ""} ${rma.oem_brand} ${rma.lr_copy_number} ${rma.items.map((i) => i.part_number).join(" ")}`.toLowerCase().includes(needle));
   }, [records, search]);
 
   function startCreate() {
@@ -73,7 +74,7 @@ export default function RMAs() {
   }
   function startEdit(rma: RMA) {
     setEditing(rma);
-    setForm({ rma_no: rma.rma_no, customer_id: rma.customer_id, oem_brand: rma.oem_brand, material_sent: rma.material_sent, oem_rma_status: rma.oem_rma_status, expected_delivery_date: rma.expected_delivery_date, lr_copy_number: rma.lr_copy_number, items: rma.items.map((item) => ({ ...item })), notes: rma.notes });
+    setForm({ rma_no: rma.rma_no, customer_id: rma.customer_id, project_id: rma.project_id ?? null, oem_brand: rma.oem_brand, material_sent: rma.material_sent, oem_rma_status: rma.oem_rma_status, expected_delivery_date: rma.expected_delivery_date, lr_copy_number: rma.lr_copy_number, items: rma.items.map((item) => ({ ...item })), notes: rma.notes });
     setOpen(true);
   }
   function updateItem(index: number, changes: Partial<RMAItem>) {
@@ -90,10 +91,11 @@ export default function RMAs() {
       </div>
       <div className="overflow-x-auto">
         <table className="w-full min-w-[1050px] text-left text-sm">
-          <thead><tr className="border-b border-border text-xs text-muted-foreground"><th className="px-4 py-3">RMA No. / Customer</th><th className="px-4 py-3">OEM / Brand</th><th className="px-4 py-3">Products · Qty</th><th className="px-4 py-3">Material sent</th><th className="px-4 py-3">OEM RMA status</th><th className="px-4 py-3">Expected delivery</th><th className="px-4 py-3">LR copy no.</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
+          <thead><tr className="border-b border-border text-xs text-muted-foreground"><th className="px-4 py-3">RMA No. / Customer</th><th className="px-4 py-3">Project</th><th className="px-4 py-3">OEM / Brand</th><th className="px-4 py-3">Products · Qty</th><th className="px-4 py-3">Material sent</th><th className="px-4 py-3">OEM RMA status</th><th className="px-4 py-3">Expected delivery</th><th className="px-4 py-3">LR copy no.</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
           <tbody>
             {rows.map((rma) => <tr key={rma.id} className="border-b border-border/70 align-top last:border-0" data-testid={`rma-row-${rma.id}`}>
               <td className="px-4 py-3"><Link to={`/rmas/${rma.id}`} className="font-mono text-xs text-sky-500 hover:underline" data-testid={`rma-detail-link-${rma.id}`}>{rma.rma_no}</Link><div className="mt-1 font-medium">{rma.customer_company}</div>{rma.branch_location && <div className="mt-0.5 text-xs text-muted-foreground">{rma.branch_location}</div>}</td>
+              <td className="px-4 py-3">{rma.project_id ? <Link to={`/projects/${rma.project_id}`} className="text-sky-500 hover:underline">{rma.project_name || "View project"}</Link> : <span className="text-muted-foreground">—</span>}</td>
               <td className="px-4 py-3">{rma.oem_brand}</td>
               <td className="px-4 py-3">{rma.items.map((item) => <div key={`${item.part_number}-${item.qty}`} className="whitespace-nowrap font-mono text-xs">{item.part_number} <span className="text-muted-foreground">× {item.qty}</span></div>)}</td>
               <td className="px-4 py-3"><span className={rma.material_sent ? "rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-600 dark:text-emerald-300" : "rounded-md bg-slate-500/10 px-2 py-1 text-xs font-medium text-muted-foreground"}>{rma.material_sent ? "Sent" : "Not sent"}</span></td>
@@ -115,7 +117,8 @@ export default function RMAs() {
           <div className="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto overflow-x-hidden px-1 py-3">
           <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <Field label="RMA No. *"><Input required maxLength={120} value={form.rma_no} onChange={(e) => setForm({ ...form, rma_no: e.target.value })} data-testid="rma-number-input" /></Field>
-            <Field label="Customer *"><OptionSelect value={form.customer_id} onChange={(customer_id) => setForm({ ...form, customer_id })} options={customers.map((customer) => ({ value: customer.id, label: `${customer.customer_number} | ${customer.company}${customer.branch_location ? ` | ${customer.branch_location}` : ""}${customer.division_department ? ` | ${customer.division_department}` : ""}${customer.contact_name ? ` | ${customer.contact_name}` : ""}` }))} placeholder={customersQ.isLoading ? "Loading customers..." : "Select customer"} testId="rma-customer-select" /></Field>
+            <Field label="Project (optional)"><ProjectSelect value={form.project_id ?? ""} optional testId="rma-project-select" onChange={(project_id, project) => setForm((current) => ({ ...current, project_id: project_id || null, customer_id: project?.customer_id || current.customer_id }))} /></Field>
+            <Field label="Customer *"><OptionSelect value={form.customer_id} onChange={(customer_id) => { const linkedProject = projectsQ.data?.find((project) => project.id === form.project_id); setForm({ ...form, customer_id, project_id: linkedProject?.customer_id && linkedProject.customer_id !== customer_id ? null : form.project_id }); }} options={customers.map((customer) => ({ value: customer.id, label: `${customer.customer_number} | ${customer.company}${customer.branch_location ? ` | ${customer.branch_location}` : ""}${customer.division_department ? ` | ${customer.division_department}` : ""}${customer.contact_name ? ` | ${customer.contact_name}` : ""}` }))} placeholder={customersQ.isLoading ? "Loading customers..." : "Select customer"} testId="rma-customer-select" /></Field>
             <Field label="OEM / Brand *"><BrandCombobox value={form.oem_brand} brands={[...new Set((brandsQ.data ?? []).map((brand) => brand.name))]} onChange={(oem_brand) => setForm({ ...form, oem_brand })} /></Field>
             <Field label="Expected delivery date from OEM"><Input type="date" value={form.expected_delivery_date ?? ""} onChange={(e) => setForm({ ...form, expected_delivery_date: e.target.value || null })} data-testid="rma-expected-date-input" /></Field>
             <Field label="LR copy number"><Input maxLength={120} value={form.lr_copy_number} onChange={(e) => setForm({ ...form, lr_copy_number: e.target.value })} data-testid="rma-lr-input" /></Field>

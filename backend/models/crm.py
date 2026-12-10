@@ -66,6 +66,8 @@ class HistoryEvent(BaseModel):
     status: str
     note: str = ""
     at: datetime = Field(default_factory=_now)
+    user_id: str | None = None
+    user_name: str | None = None
 
 
 class NoteInput(BaseModel):
@@ -383,7 +385,7 @@ class Quote(QuoteInput):
 # ---------- proforma invoice + order acknowledgement (customer, INR) — tracking only ----------
 class PIInput(BaseModel):
     document_type: Literal["pi", "oa"] = "pi"
-    project_id: str
+    project_id: Optional[str] = None
     customer_id: Optional[str] = None
     quote_id: Optional[str] = None
     number: str = ""  # PI number from ERP; blank for credit-only OA records
@@ -436,7 +438,6 @@ class ProformaInvoice(PIInput):
 
 # ---------- purchase orders to OEM (USD) — tracking only ----------
 class POInput(BaseModel):
-    project_id: str
     customer_id: Optional[str] = None
     pi_id: Optional[str] = None
     number: str = Field(min_length=1)  # PO number from the ERP, e.g. 26271721
@@ -462,7 +463,7 @@ class PurchaseOrder(POInput):
 
 # ---------- deliveries ----------
 class DeliveryInput(BaseModel):
-    project_id: str
+    project_id: Optional[str] = None
     customer_id: Optional[str] = None
     po_id: Optional[str] = None
     description: str = Field(min_length=1)  # material despatched
@@ -550,6 +551,7 @@ class RMAItem(BaseModel):
 class RMAInput(BaseModel):
     rma_no: str = Field(min_length=1, max_length=120)
     customer_id: str = Field(min_length=1)
+    project_id: Optional[str] = None
     oem_brand: str = Field(min_length=1, max_length=160)
     material_sent: bool = False
     oem_rma_status: Literal["awaiting_dispatch", "sent_to_oem", "partially_dispatched", "received_by_oem", "under_repair", "repaired", "dispatched", "received_from_oem", "rejected", "closed"] = "awaiting_dispatch"
@@ -562,6 +564,7 @@ class RMAInput(BaseModel):
 class RMA(RMAInput):
     id: str = Field(default_factory=_id)
     customer_company: str = ""
+    project_name: str = ""
     branch_location: str = ""
     rejection_reason: str = ""
     rejection_comments: str = ""
@@ -694,6 +697,7 @@ class CompanySettings(BaseModel):
         "100% against delivery",
     ], max_length=40)
     mode_of_despatch_options: list[str] = Field(default_factory=lambda: ["By Air", "By Road", "By Ship", "By Courier"], max_length=40)
+    transporter_options: list[str] = Field(default_factory=lambda: ["DTDC", "Professional", "ST Courier", "Other"], max_length=40)
     unit_options: list[str] = Field(default_factory=lambda: ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"], max_length=40)
     fiscal_year_start_month: int = Field(default=4, ge=1, le=12)
     fiscal_year_dropdown_years: int = Field(default=20, ge=5, le=100)
@@ -744,6 +748,23 @@ class CompanySettings(BaseModel):
             if key not in seen:
                 seen.add(key)
                 result.append(mode)
+        return result
+
+    @field_validator("transporter_options")
+    @classmethod
+    def normalize_transporter_options(cls, values: list[str]) -> list[str]:
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            transporter = value.strip()
+            if not transporter:
+                continue
+            if len(transporter) > 100:
+                raise ValueError("Transporter names must be 100 characters or fewer")
+            key = transporter.casefold()
+            if key not in seen:
+                seen.add(key)
+                result.append(transporter)
         return result
 
     @field_validator("unit_options")

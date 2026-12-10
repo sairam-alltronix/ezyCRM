@@ -42,6 +42,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
   const [targetValue, setTargetValue] = useState(0);
   const [paymentTermDraft, setPaymentTermDraft] = useState("");
   const [despatchModeDraft, setDespatchModeDraft] = useState("");
+  const [transporterDraft, setTransporterDraft] = useState("");
   const [unitDraft, setUnitDraft] = useState("");
   const [backupPending, setBackupPending] = useState(false);
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
@@ -53,7 +54,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
   const isManager = user.role === "manager";
   const sections = [
     { id: "company", label: "Company & bank", detail: "Branding and quotation details", icon: <Building2 className="size-4" />, subsections: [{ id: "company-profile", label: "Company profile" }, { id: "company-bank", label: "Bank details" }] },
-    { id: "sales", label: "Sales & pricing", detail: "Targets, quote defaults and terms", icon: <SlidersHorizontal className="size-4" />, subsections: [{ id: "sales-quote-defaults", label: "Quotation defaults" }, { id: "sales-fiscal-year", label: "Fiscal year" }, { id: "sales-payment-terms", label: "Payment terms" }, { id: "sales-despatch-modes", label: "Modes of despatch" }, { id: "sales-units", label: "Units of measure" }, ...(isDirector || isManager ? [{ id: "sales-targets", label: "Monthly targets" }] : [])] },
+    { id: "sales", label: "Sales & pricing", detail: "Targets, quote defaults and terms", icon: <SlidersHorizontal className="size-4" />, subsections: [{ id: "sales-quote-defaults", label: "Quotation defaults" }, { id: "sales-fiscal-year", label: "Fiscal year" }, { id: "sales-payment-terms", label: "Payment terms" }, { id: "sales-despatch-modes", label: "Modes of despatch" }, { id: "sales-transporters", label: "Transporters" }, { id: "sales-units", label: "Units of measure" }, ...(isDirector || isManager ? [{ id: "sales-targets", label: "Monthly targets" }] : [])] },
     { id: "automation", label: "Task automation", detail: "Rules and task priorities", icon: <SlidersHorizontal className="size-4" />, subsections: [{ id: "automation-rules", label: "Automation rules" }, { id: "automation-availability", label: "Rule availability" }] },
     { id: "notifications", label: "Notifications", detail: "Daily focus and email preferences", icon: <Bell className="size-4" />, subsections: [{ id: "notification-focus", label: "Daily focus" }, { id: "notification-address", label: "Notification address" }] },
     ...(isDirector ? [
@@ -282,6 +283,23 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           {f.mode_of_despatch_options.length ? f.mode_of_despatch_options.map((mode) => <div key={mode} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span>{mode}</span><Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${mode}`} onClick={() => setF((current) => ({ ...current, mode_of_despatch_options: current.mode_of_despatch_options.filter((item) => item !== mode) }))}><Trash2 className="size-4" /></Button></div>) : <div className="p-3 text-sm text-muted-foreground">No dispatch modes configured. Add a mode before recording an OEM purchase order.</div>}
         </div>
         <p className="text-xs text-muted-foreground">Save settings to apply changes. Options are shared across the CRM.</p>
+      </Panel>
+      <Panel id="sales-transporters" className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-transporter-options">
+        <div><h2 className="text-base font-semibold">Transporters</h2><p className="mt-1 text-xs text-muted-foreground">Manage the choices shown on delivery records. Existing despatches keep their saved transporter.</p></div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input data-testid="settings-transporter-new" maxLength={100} placeholder="e.g. Blue Dart, VRL Logistics" value={transporterDraft} onChange={(event) => setTransporterDraft(event.target.value)} />
+          <Button type="button" variant="outline" className="shrink-0" disabled={!transporterDraft.trim()} onClick={() => {
+            const transporter = transporterDraft.trim();
+            if (f.transporter_options.some((existing) => existing.toLocaleLowerCase() === transporter.toLocaleLowerCase())) return toast.error("That transporter is already listed");
+            if (f.transporter_options.length >= 40) return toast.error("You can configure up to 40 transporters");
+            setF((current) => ({ ...current, transporter_options: [...current.transporter_options, transporter] }));
+            setTransporterDraft("");
+          }}><Plus className="size-4" />Add transporter</Button>
+        </div>
+        <div className="divide-y divide-border rounded-lg border border-border" data-testid="settings-transporter-list">
+          {f.transporter_options.length ? f.transporter_options.map((transporter) => <div key={transporter} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span>{transporter}</span><Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${transporter}`} onClick={() => setF((current) => ({ ...current, transporter_options: current.transporter_options.filter((item) => item !== transporter) }))}><Trash2 className="size-4" /></Button></div>) : <div className="p-3 text-sm text-muted-foreground">No transporters configured. Add a transporter before recording a delivery.</div>}
+        </div>
+        <p className="text-xs text-muted-foreground">Save settings to apply changes. The list is shared across the CRM.</p>
       </Panel>
       <Panel id="sales-units" className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-uom-options">
         <div><h2 className="text-base font-semibold">Units of measure (UOM)</h2><p className="mt-1 text-xs text-muted-foreground">These choices appear in Product Master and quote line items. Existing records keep their saved unit.</p></div>

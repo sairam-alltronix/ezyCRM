@@ -30,6 +30,7 @@ export default function RMADetail() {
           <div className="border-b border-border px-5 py-3"><h2 className="text-sm font-semibold">RMA details</h2></div>
           <dl className="grid gap-x-5 gap-y-4 p-5 text-sm sm:grid-cols-2">
             <div><dt className="text-xs text-muted-foreground">Customer / branch</dt><dd className="mt-1 font-medium">{rma.customer_company}</dd><dd className="text-xs text-muted-foreground">{rma.branch_location || "Branch not specified"}</dd></div>
+            <div><dt className="text-xs text-muted-foreground">Project</dt><dd className="mt-1">{rma.project_id ? <Link to={`/projects/${rma.project_id}`} className="text-sky-500 hover:underline">{rma.project_name || "Open linked project"}</Link> : "Not linked"}</dd></div>
             <div><dt className="text-xs text-muted-foreground">OEM / brand</dt><dd className="mt-1">{rma.oem_brand}</dd></div>
             <div><dt className="text-xs text-muted-foreground">Material sent to OEM</dt><dd className="mt-1">{rma.material_sent ? "Yes" : "No"}</dd></div>
             <div><dt className="text-xs text-muted-foreground">Expected return</dt><dd className="mt-1 inline-flex items-center gap-1.5"><CalendarDays className="size-3.5 text-muted-foreground" />{fmtDate(rma.expected_delivery_date)}</dd></div>
@@ -52,7 +53,7 @@ export default function RMADetail() {
         <div className="divide-y divide-border">
           {[...rma.history].reverse().map((event, index) => <article key={`${event.at}-${index}`} className="grid gap-1 px-5 py-4 sm:grid-cols-[10rem_minmax(0,1fr)]" data-testid={`rma-update-${index}`}>
             <time className="text-xs text-muted-foreground">{new Date(event.at).toLocaleString()}</time>
-            <div><span className="text-xs font-semibold capitalize text-primary">{event.status.replaceAll("_", " ")}</span>{event.note && <p className="mt-1 whitespace-pre-wrap text-sm">{event.note}</p>}</div>
+            <div><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><span className="text-xs font-semibold capitalize text-primary">{event.status.replaceAll("_", " ")}</span>{event.user_name && <span className="text-xs text-muted-foreground">Updated by {event.user_name}</span>}</div>{event.note && <p className="mt-1 whitespace-pre-wrap text-sm">{event.note}</p>}</div>
           </article>)}
           {!rma.history.length && <p className="px-5 py-6 text-sm text-muted-foreground">No updates recorded yet.</p>}
         </div>

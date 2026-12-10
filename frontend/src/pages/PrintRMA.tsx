@@ -37,6 +37,7 @@ export default function PrintRMA() {
             <div><div className="text-[9px] uppercase text-slate-500">OEM / brand</div>{rma.oem_brand}</div>
             <div><div className="text-[9px] uppercase text-slate-500">Customer</div>{rma.customer_company}</div>
             <div><div className="text-[9px] uppercase text-slate-500">Branch</div>{rma.branch_location || "—"}</div>
+            <div><div className="text-[9px] uppercase text-slate-500">Project</div>{rma.project_name || "Not linked"}</div>
             <div><div className="text-[9px] uppercase text-slate-500">Material sent to OEM</div>{rma.material_sent ? "Yes" : "No"}</div>
             <div><div className="text-[9px] uppercase text-slate-500">LR copy number</div>{rma.lr_copy_number || "—"}</div>
             <div><div className="text-[9px] uppercase text-slate-500">Expected delivery from OEM</div>{fmtDate(rma.expected_delivery_date)}</div>
@@ -53,8 +54,8 @@ export default function PrintRMA() {
         </ReportSection>
         <ReportSection title="RMA updates">
           {rma.history.length ? <table className="w-full border-collapse text-left">
-            <thead><tr>{["Date and time", "Status", "Update / comments"].map((title) => <th key={title} className="border border-slate-400 bg-slate-100 px-2 py-1 text-[10px] font-semibold uppercase text-slate-700">{title}</th>)}</tr></thead>
-            <tbody>{[...rma.history].reverse().map((event, index) => <tr key={`${event.at}-${index}`}><td className="border border-slate-400 px-2 py-1">{fmtDateTime(event.at)}</td><td className="border border-slate-400 px-2 py-1">{statusLabel(event.status)}</td><td className="whitespace-pre-wrap border border-slate-400 px-2 py-1">{event.note || "—"}</td></tr>)}</tbody>
+            <thead><tr>{["Date and time", "Status", "Updated by", "Update / comments"].map((title) => <th key={title} className="border border-slate-400 bg-slate-100 px-2 py-1 text-[10px] font-semibold uppercase text-slate-700">{title}</th>)}</tr></thead>
+            <tbody>{[...rma.history].reverse().map((event, index) => <tr key={`${event.at}-${index}`}><td className="border border-slate-400 px-2 py-1">{fmtDateTime(event.at)}</td><td className="border border-slate-400 px-2 py-1">{statusLabel(event.status)}</td><td className="border border-slate-400 px-2 py-1">{event.user_name || "—"}</td><td className="whitespace-pre-wrap border border-slate-400 px-2 py-1">{event.note || "—"}</td></tr>)}</tbody>
           </table> : <p className="text-slate-500">No updates recorded.</p>}
         </ReportSection>
         <footer className="border-t border-slate-500 px-4 py-2 text-[9px] text-slate-500">Generated from EzyCRM · RMA {rma.rma_no}</footer>

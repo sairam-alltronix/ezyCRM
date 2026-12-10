@@ -9,7 +9,7 @@ from lib.pipeline import summarize_projects
 from lib.task_notifications import notify_project_assigned
 from models.crm import (
     PROJECT_STATUSES, LOST_REASONS, Delivery, HistoryEvent, NoteInput, ProjectProgressUpdate, ProformaInvoice, Project, ProjectInput, ProjectSummary,
-    PurchaseOrder, Quote, ReminderOut, StatusUpdate,
+    PurchaseOrder, Quote, ReminderOut, RMA, StatusUpdate,
 )
 from routers.reminders import to_out
 
@@ -70,6 +70,7 @@ class ProjectDetail(BaseModel):
     pis: list[ProformaInvoice]
     pos: list[PurchaseOrder]
     deliveries: list[Delivery]
+    rmas: list[RMA]
     reminders: list[ReminderOut]
 
 
@@ -126,7 +127,8 @@ async def get_project(id: str):
     pis = await list_docs("proforma_invoices", q)
     pos = await list_docs("purchase_orders", q)
     dels = await list_docs("deliveries", q)
-    for group in (quotes, pis, pos, dels):
+    rmas = await list_docs("rmas", q)
+    for group in (quotes, pis, pos, dels, rmas):
         entity_ids += [d["id"] for d in group]
     rems = await db.reminders.find(scoped_query({"entity_id": {"$in": entity_ids}}), {"_id": 0}).sort("due_date", 1).to_list(500)
     today = today_iso()
@@ -136,6 +138,7 @@ async def get_project(id: str):
         pis=[ProformaInvoice(**d) for d in pis],
         pos=[PurchaseOrder(**d) for d in pos],
         deliveries=[Delivery(**d) for d in dels],
+        rmas=[RMA(**d) for d in rmas],
         reminders=[to_out(r, today) for r in rems],
     )
 
@@ -216,8 +219,8 @@ async def update_project_progress(id: str, body: ProjectProgressUpdate):
 
 
 @router.post("/projects/{id}/updates", response_model=Project)
-async def add_project_update(id: str, body: NoteInput):
-    return Project(**await add_note("projects", id, body.note, "Project"))
+async def add_project_update(id: str, body: NoteInput, user: dict = Depends(current_user)):
+    return Project(**await add_note("projects", id, body.note, "Project", actor=user))
 
 
 @router.delete("/projects/{id}")

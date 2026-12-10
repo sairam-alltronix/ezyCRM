@@ -250,6 +250,16 @@ export default function ProjectDetail() {
                 ))}
                 {d.deliveries.length === 0 && <EmptyState text="Nothing dispatched yet." />}
               </Section>
+
+              <Section testId="project-rmas" title={`5 · RMAs · ${d.rmas.length}`} action={<Link to="/rmas" className="text-xs text-primary hover:underline">All RMAs</Link>}>
+                {d.rmas.map((rma) => <Row key={rma.id} testId={`project-rma-${rma.id}`}>
+                  <Link to={`/rmas/${rma.id}`} className="font-mono text-xs text-sky-400 hover:underline">{rma.rma_no}</Link>
+                  <span className="flex-1 truncate text-xs text-muted-foreground">{rma.oem_brand} · {rma.items.map((item) => item.part_number).join(", ")}</span>
+                  <span className="text-xs">{rma.branch_location || "Customer branch not specified"}</span>
+                  <StatusMenu path={`/rmas/${rma.id}`} status={rma.oem_rma_status} options={["awaiting_dispatch", "sent_to_oem", "partially_dispatched", "received_by_oem", "under_repair", "repaired", "dispatched", "received_from_oem", "rejected", "closed"]} testId={`project-rma-status-${rma.id}`} />
+                </Row>)}
+                {d.rmas.length === 0 && <EmptyState text="No RMAs linked to this project." />}
+              </Section>
             </div>
 
             <div className="grid content-start gap-6 xl:col-span-4">

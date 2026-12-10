@@ -77,7 +77,7 @@ export default function ProformaInvoices() {
                   <div className="font-mono text-[11px] text-muted-foreground">{fmtDate((x.document_type ?? "pi") === "oa" ? x.oa_date : x.pi_date)}</div>
                 </TableCell>
                 <TableCell>
-                  <Link to={`/projects/${x.project_id}`} className="font-medium hover:text-sky-300">{x.customer_company}</Link>
+                  {x.project_id ? <Link to={`/projects/${x.project_id}`} className="font-medium hover:text-sky-300">{x.customer_company || x.project_name}</Link> : <span className="font-medium">{x.customer_company || "No project linked"}</span>}
                   <div className="max-w-40 truncate text-xs text-muted-foreground" title={x.payment_terms}>{x.payment_terms || x.project_name}</div>
                 </TableCell>
                 <TableCell>
