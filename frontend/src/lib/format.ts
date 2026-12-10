@@ -157,6 +157,7 @@ export const STATUS: Record<string, { label: string; tone: Tone }> = {
   delivered: { label: "Delivered", tone: "success" },
   awaiting_dispatch: { label: "Awaiting dispatch", tone: "neutral" },
   sent_to_oem: { label: "Sent to OEM", tone: "info" },
+  partially_dispatched: { label: "Partially Dispatched", tone: "warning" },
   received_by_oem: { label: "Received by OEM", tone: "accent" },
   under_repair: { label: "Under repair", tone: "warning" },
   repaired: { label: "Repaired", tone: "success" },
@@ -187,7 +188,8 @@ export const QUOTE_STATUSES = ["draft", "sent", "negotiation", "won", "lost"];
 export const PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"];
 export const PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "received", "cancelled"];
 export const DELIVERY_STATUSES = ["pending", "dispatched", "in_transit", "delivered"];
-export const RMA_STATUSES = ["awaiting_dispatch", "sent_to_oem", "received_by_oem", "under_repair", "repaired", "dispatched", "received_from_oem", "rejected", "closed"];
+export const RMA_STATUSES = ["awaiting_dispatch", "sent_to_oem", "partially_dispatched", "received_by_oem", "under_repair", "repaired", "dispatched", "received_from_oem", "rejected", "closed"];
+export const RMA_REJECTION_REASONS = ["Out of warranty", "Physical damage", "No fault found", "Beyond economical repair", "Product discontinued / parts unavailable", "Incomplete documents or information", "Rejected by OEM for other reason"];
 
 export const ENTITY_LABEL: Record<EntityType, string> = {
   general: "General",

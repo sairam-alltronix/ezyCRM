@@ -80,6 +80,7 @@ export default function ProjectDetail() {
                 <StatusMenu path={`/projects/${p.id}`} status={p.status} options={PROJECT_STATUSES} testId="project-status" />
               </div>
               <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]" data-testid="project-customer">{p.customer_company}</h1>
+              {p.branch_location && <p className="text-sm text-muted-foreground" data-testid="project-branch-location">Branch / location: {p.branch_location}</p>}
               {p.division_department && <p className="text-sm text-muted-foreground" data-testid="project-division-department">Division / Department: {p.division_department}</p>}
               <p className="text-sm text-muted-foreground" data-testid="project-name">{p.name}</p>
               <p className="mt-1 text-xs text-muted-foreground">

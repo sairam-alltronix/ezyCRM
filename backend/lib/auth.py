@@ -72,6 +72,7 @@ def as_public_user(user: dict[str, Any]) -> dict[str, Any]:
         "is_active": user["is_active"],
         "must_set_password": bool(user.get("must_set_password", False)),
         "must_change_password": bool(user.get("must_change_password", False)),
+        "daily_focus_popup_enabled": bool(user.get("daily_focus_popup_enabled", True)),
         "created_at": user["created_at"],
         "last_login_at": user.get("last_login_at"),
     }

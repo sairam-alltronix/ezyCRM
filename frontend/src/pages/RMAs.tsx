@@ -1,4 +1,5 @@
 import { useMemo, useState } from "react";
+import { Link } from "react-router-dom";
 import { Check, ChevronDown, Plus, Search, Trash2, Wrench } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
@@ -92,7 +93,7 @@ export default function RMAs() {
           <thead><tr className="border-b border-border text-xs text-muted-foreground"><th className="px-4 py-3">RMA No. / Customer</th><th className="px-4 py-3">OEM / Brand</th><th className="px-4 py-3">Products · Qty</th><th className="px-4 py-3">Material sent</th><th className="px-4 py-3">OEM RMA status</th><th className="px-4 py-3">Expected delivery</th><th className="px-4 py-3">LR copy no.</th><th className="px-4 py-3 text-right">Actions</th></tr></thead>
           <tbody>
             {rows.map((rma) => <tr key={rma.id} className="border-b border-border/70 align-top last:border-0" data-testid={`rma-row-${rma.id}`}>
-              <td className="px-4 py-3"><div className="font-mono text-xs text-sky-500">{rma.rma_no}</div><div className="mt-1 font-medium">{rma.customer_company}</div></td>
+              <td className="px-4 py-3"><Link to={`/rmas/${rma.id}`} className="font-mono text-xs text-sky-500 hover:underline" data-testid={`rma-detail-link-${rma.id}`}>{rma.rma_no}</Link><div className="mt-1 font-medium">{rma.customer_company}</div>{rma.branch_location && <div className="mt-0.5 text-xs text-muted-foreground">{rma.branch_location}</div>}</td>
               <td className="px-4 py-3">{rma.oem_brand}</td>
               <td className="px-4 py-3">{rma.items.map((item) => <div key={`${item.part_number}-${item.qty}`} className="whitespace-nowrap font-mono text-xs">{item.part_number} <span className="text-muted-foreground">× {item.qty}</span></div>)}</td>
               <td className="px-4 py-3"><span className={rma.material_sent ? "rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-medium text-emerald-600 dark:text-emerald-300" : "rounded-md bg-slate-500/10 px-2 py-1 text-xs font-medium text-muted-foreground"}>{rma.material_sent ? "Sent" : "Not sent"}</span></td>
@@ -108,12 +109,13 @@ export default function RMAs() {
     </Panel>
 
     <Dialog open={open} onOpenChange={setOpen}>
-      <DialogContent className="max-h-[calc(100dvh-1rem)] overflow-y-auto sm:max-w-3xl" data-testid="rma-form-dialog">
+      <DialogContent className="grid h-[92dvh] w-[96vw] max-w-none grid-rows-[auto_minmax(0,1fr)] overflow-hidden p-4 sm:h-[min(92dvh,900px)] sm:w-[min(96vw,1440px)] sm:max-w-none sm:p-6" data-testid="rma-form-dialog">
         <DialogHeader><DialogTitle>{editing ? `Edit RMA ${editing.rma_no}` : "Record customer RMA"}</DialogTitle><DialogDescription>Track customer material sent to an OEM or brand for repair and return.</DialogDescription></DialogHeader>
-        <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); save.mutate(form); }}>
-          <div className="grid gap-3 sm:grid-cols-2">
+        <form className="grid min-h-0 min-w-0 grid-rows-[minmax(0,1fr)_auto]" onSubmit={(event) => { event.preventDefault(); save.mutate(form); }}>
+          <div className="grid min-h-0 min-w-0 content-start gap-4 overflow-y-auto overflow-x-hidden px-1 py-3">
+          <div className="grid min-w-0 gap-3 sm:grid-cols-2">
             <Field label="RMA No. *"><Input required maxLength={120} value={form.rma_no} onChange={(e) => setForm({ ...form, rma_no: e.target.value })} data-testid="rma-number-input" /></Field>
-            <Field label="Customer *"><OptionSelect value={form.customer_id} onChange={(customer_id) => setForm({ ...form, customer_id })} options={customers.map((customer) => ({ value: customer.id, label: `${customer.customer_number} · ${customer.company}${customer.division_department ? ` · ${customer.division_department}` : ""}` }))} placeholder={customersQ.isLoading ? "Loading customers…" : "Select customer"} testId="rma-customer-select" /></Field>
+            <Field label="Customer *"><OptionSelect value={form.customer_id} onChange={(customer_id) => setForm({ ...form, customer_id })} options={customers.map((customer) => ({ value: customer.id, label: `${customer.customer_number} | ${customer.company}${customer.branch_location ? ` | ${customer.branch_location}` : ""}${customer.division_department ? ` | ${customer.division_department}` : ""}${customer.contact_name ? ` | ${customer.contact_name}` : ""}` }))} placeholder={customersQ.isLoading ? "Loading customers..." : "Select customer"} testId="rma-customer-select" /></Field>
             <Field label="OEM / Brand *"><BrandCombobox value={form.oem_brand} brands={[...new Set((brandsQ.data ?? []).map((brand) => brand.name))]} onChange={(oem_brand) => setForm({ ...form, oem_brand })} /></Field>
             <Field label="Expected delivery date from OEM"><Input type="date" value={form.expected_delivery_date ?? ""} onChange={(e) => setForm({ ...form, expected_delivery_date: e.target.value || null })} data-testid="rma-expected-date-input" /></Field>
             <Field label="LR copy number"><Input maxLength={120} value={form.lr_copy_number} onChange={(e) => setForm({ ...form, lr_copy_number: e.target.value })} data-testid="rma-lr-input" /></Field>
@@ -121,7 +123,7 @@ export default function RMAs() {
           </div>
           <div className="rounded-lg border border-border">
             <div className="border-b border-border px-3 py-2"><h3 className="text-sm font-semibold">Products sent for repair</h3><p className="mt-0.5 text-xs text-muted-foreground">Add each part number and quantity.</p></div>
-            <div className="grid gap-3 p-3">{form.items.map((item, index) => <div key={index} className="grid grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_2rem] items-end gap-2">
+            <div className="grid min-w-0 gap-3 p-3">{form.items.map((item, index) => <div key={index} className="grid min-w-0 grid-cols-[2.5rem_minmax(0,1fr)_5.5rem_2rem] items-end gap-2">
               <Field label={index === 0 ? "S.No" : ""}><div className="flex h-9 items-center justify-center rounded-md border border-input bg-muted/40 font-mono text-xs text-muted-foreground" data-testid={`rma-item-serial-${index}`}>{index + 1}</div></Field>
               <Field label="Part number *"><Input required maxLength={120} value={item.part_number} onChange={(e) => updateItem(index, { part_number: e.target.value })} placeholder="OEM / customer PN" data-testid={`rma-part-number-${index}`} /></Field>
               <Field label="Quantity *"><Input required type="number" min="0.001" step="any" value={item.qty} onChange={(e) => updateItem(index, { qty: Number(e.target.value) })} data-testid={`rma-item-qty-${index}`} /></Field>
@@ -131,7 +133,8 @@ export default function RMAs() {
             </div>
           </div>
           <Field label="Notes"><Textarea maxLength={2000} value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} placeholder="Fault details, warranty, repair notes…" data-testid="rma-notes-input" /></Field>
-          <DialogFooter><Button type="submit" disabled={save.isPending || !form.customer_id || !form.oem_brand.trim() || customers.length === 0} data-testid="rma-save-button">{save.isPending ? "Saving…" : editing ? "Save changes" : "Create RMA record"}</Button></DialogFooter>
+          </div>
+          <DialogFooter className="border-t border-border bg-popover pt-3"><Button type="submit" disabled={save.isPending || !form.customer_id || !form.oem_brand.trim() || customers.length === 0} data-testid="rma-save-button">{save.isPending ? "Saving…" : editing ? "Save changes" : "Create RMA record"}</Button></DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

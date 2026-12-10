@@ -562,7 +562,11 @@ async def update_user(user_id: str, body: UserUpdate, actor: dict = Depends(curr
     target = await db.users.find_one({"id": user_id}, {"_id": 0})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
-    if actor["role"] == "manager":
+    self_focus_preference = actor["id"] == user_id and set(updates).issubset({"daily_focus_popup_enabled"})
+    if self_focus_preference:
+        if updates.get("daily_focus_popup_enabled") is None:
+            raise HTTPException(status_code=422, detail="Focus popup preference must be enabled or disabled")
+    elif actor["role"] == "manager":
         if target.get("manager_id") != actor["id"] or target.get("role") != "coordinator" or "role" in updates or "manager_id" in updates:
             raise HTTPException(status_code=403, detail="Managers can only update their own coordinators")
     elif actor["role"] != "admin":

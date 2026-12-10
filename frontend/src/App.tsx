@@ -15,6 +15,7 @@ const ProformaInvoices = lazy(() => import("@/pages/ProformaInvoices"));
 const PurchaseOrders = lazy(() => import("@/pages/PurchaseOrders"));
 const Deliveries = lazy(() => import("@/pages/Deliveries"));
 const RMAs = lazy(() => import("@/pages/RMAs"));
+const RMADetail = lazy(() => import("@/pages/RMADetail"));
 const Reminders = lazy(() => import("@/pages/Reminders"));
 const Settings = lazy(() => import("@/pages/Settings"));
 const PrintQuote = lazy(() => import("@/pages/PrintQuote"));
@@ -30,14 +31,10 @@ const CustomerDetail = lazy(() => import("@/pages/CustomerDetail"));
 const CompanyDetail = lazy(() => import("@/pages/CompanyDetail"));
 const PrintCustomerReport = lazy(() => import("@/pages/PrintCustomerReport"));
 const PrintCompanyReport = lazy(() => import("@/pages/PrintCompanyReport"));
+const PrintRMA = lazy(() => import("@/pages/PrintRMA"));
 import { AuthProvider } from "@/lib/auth";
 import { ThemeProvider } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
-
-function DirectorRoute({ children }: { children: ReactNode }) {
-  const { user } = useAuth();
-  return user.role === "admin" ? <>{children}</> : <Navigate to="/" replace />;
-}
 
 function TeamRoute({ children }: { children: ReactNode }) {
   const { user } = useAuth();
@@ -70,9 +67,10 @@ export default function App() {
           <Route path="/purchase-orders" element={<PurchaseOrders />} />
           <Route path="/deliveries" element={<Deliveries />} />
           <Route path="/rmas" element={<RMAs />} />
+          <Route path="/rmas/:id" element={<RMADetail />} />
           <Route path="/reminders" element={<Reminders />} />
           <Route path="/user-guide" element={<UserGuide />} />
-          <Route path="/settings" element={<DirectorRoute><Settings /></DirectorRoute>} />
+          <Route path="/settings" element={<Settings />} />
           <Route path="/users" element={<TeamRoute><Users /></TeamRoute>} />
           <Route path="*" element={<Dashboard />} />
         </Route>
@@ -80,6 +78,7 @@ export default function App() {
         <Route path="/print/project/:id" element={<PrintProject />} />
         <Route path="/print/customer/:id" element={<PrintCustomerReport />} />
         <Route path="/print/company/:id" element={<PrintCompanyReport />} />
+        <Route path="/print/rma/:id" element={<PrintRMA />} />
         <Route path="/print/projects" element={<PrintProjectsReport />} />
         <Route path="/print/leads" element={<PrintLeadsReport />} />
         </Routes>

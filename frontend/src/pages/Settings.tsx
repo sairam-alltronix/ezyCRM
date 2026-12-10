@@ -4,7 +4,7 @@ import { Building2, ChevronDown, Database, Download, Mail, PlugZap, Plus, Save, 
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { apiGet, apiPut, apiSubmitForm } from "@/lib/api";
+import { apiGet, apiPatch, apiPut, apiSubmitForm } from "@/lib/api";
 import type { CompanySettings, SettingsOut, UserPublic } from "@/lib/types";
 import { toast } from "sonner";
 import { useCrmMutation } from "@/lib/format";
@@ -39,19 +39,27 @@ function SettingsSection({ title, description, icon, children, defaultOpen = fal
 
 function SettingsForm({ initial }: { initial: SettingsOut }) {
   const [f, setF] = useState<CompanySettings>(initial);
+  const { user } = useAuth();
+  const [dailyFocusEnabled, setDailyFocusEnabled] = useState(user.daily_focus_popup_enabled !== false);
   const [targetManagerId, setTargetManagerId] = useState("");
   const [targetMonth, setTargetMonth] = useState(() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`; });
   const [targetValue, setTargetValue] = useState(0);
   const [paymentTermDraft, setPaymentTermDraft] = useState("");
+  const [despatchModeDraft, setDespatchModeDraft] = useState("");
   const [unitDraft, setUnitDraft] = useState("");
   const [backupPending, setBackupPending] = useState(false);
   const [restoreFile, setRestoreFile] = useState<File | null>(null);
   const [restoreConfirmation, setRestoreConfirmation] = useState("");
   const [restorePreview, setRestorePreview] = useState<{ counts: Record<string, number>; exported_at?: string } | null>(null);
   const [restorePending, setRestorePending] = useState(false);
-  const { user } = useAuth();
-  const managersQ = useQuery({ queryKey: ["settings-target-managers"], queryFn: async () => (await apiGet<UserPublic[]>("/auth/users")).filter((employee) => employee.role === "manager"), enabled: user.role === "admin" });
+  const isDirector = user.role === "admin";
+  const isManager = user.role === "manager";
+  const managersQ = useQuery({ queryKey: ["settings-target-managers"], queryFn: async () => (await apiGet<UserPublic[]>("/auth/users")).filter((employee) => employee.role === "manager"), enabled: isDirector });
   const m = useCrmMutation((b: CompanySettings) => apiPut("/settings", b), { success: "Settings saved" });
+  const focusPreference = useCrmMutation((enabled: boolean) => apiPatch<UserPublic>(`/auth/users/${user.id}`, { daily_focus_popup_enabled: enabled }), {
+    success: "Daily focus preference saved",
+    onSuccess: (updated) => setDailyFocusEnabled(updated.daily_focus_popup_enabled !== false),
+  });
   type TextKey = { [K in keyof CompanySettings]: CompanySettings[K] extends string ? K : never }[keyof CompanySettings];
   const text = (k: TextKey, label: string, mono = false) => (
     <Field label={label}>
@@ -237,6 +245,23 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
         </div>
         <p className="text-xs text-muted-foreground">Save settings to apply changes. Existing PI and order records keep their saved payment terms.</p>
       </Panel>
+      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-despatch-modes">
+        <div><h2 className="text-base font-semibold">Modes of despatch</h2><p className="mt-1 text-xs text-muted-foreground">Manage the choices shown when recording an OEM purchase order. Existing purchase orders keep their saved mode.</p></div>
+        <div className="flex flex-col gap-2 sm:flex-row">
+          <Input data-testid="settings-despatch-mode-new" maxLength={80} placeholder="e.g. By Courier, Customer Pickup" value={despatchModeDraft} onChange={(event) => setDespatchModeDraft(event.target.value)} />
+          <Button type="button" variant="outline" className="shrink-0" disabled={!despatchModeDraft.trim()} onClick={() => {
+            const mode = despatchModeDraft.trim();
+            if (f.mode_of_despatch_options.some((existing) => existing.toLocaleLowerCase() === mode.toLocaleLowerCase())) return toast.error("That dispatch mode is already listed");
+            if (f.mode_of_despatch_options.length >= 40) return toast.error("You can configure up to 40 dispatch modes");
+            setF((current) => ({ ...current, mode_of_despatch_options: [...current.mode_of_despatch_options, mode] }));
+            setDespatchModeDraft("");
+          }}><Plus className="size-4" />Add mode</Button>
+        </div>
+        <div className="divide-y divide-border rounded-lg border border-border" data-testid="settings-despatch-mode-list">
+          {f.mode_of_despatch_options.length ? f.mode_of_despatch_options.map((mode) => <div key={mode} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span>{mode}</span><Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${mode}`} onClick={() => setF((current) => ({ ...current, mode_of_despatch_options: current.mode_of_despatch_options.filter((item) => item !== mode) }))}><Trash2 className="size-4" /></Button></div>) : <div className="p-3 text-sm text-muted-foreground">No dispatch modes configured. Add a mode before recording an OEM purchase order.</div>}
+        </div>
+        <p className="text-xs text-muted-foreground">Save settings to apply changes. Options are shared across the CRM.</p>
+      </Panel>
       <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-uom-options">
         <div><h2 className="text-base font-semibold">Units of measure (UOM)</h2><p className="mt-1 text-xs text-muted-foreground">These choices appear in Product Master and quote line items. Existing records keep their saved unit.</p></div>
         <div className="flex flex-col gap-2 sm:flex-row">
@@ -253,9 +278,9 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           {f.unit_options.length ? f.unit_options.map((unit) => <div key={unit} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span>{unit}</span><Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${unit}`} onClick={() => setF((current) => ({ ...current, unit_options: current.unit_options.filter((item) => item !== unit) }))}><Trash2 className="size-4" /></Button></div>) : <div className="p-3 text-sm text-muted-foreground">No units configured. Add a unit before saving product details.</div>}
         </div>
       </Panel>
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6 2xl:col-span-2" data-testid="settings-sales-targets">
+      {(isDirector || isManager) && <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6 2xl:col-span-2" data-testid="settings-sales-targets">
         <div><h2 className="text-base font-semibold">Monthly sales targets</h2><p className="mt-1 text-xs text-muted-foreground">Set one INR target per manager and month. Targets are compared with posted invoices excluding GST.</p></div>
-        <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr_1fr_auto] sm:items-end">
+        {isDirector ? <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr_1fr_auto] sm:items-end">
           <Field label="Sales / Product Manager"><select className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={targetManagerId} onChange={(event) => setTargetManagerId(event.target.value)}><option value="">Select manager</option>{(managersQ.data ?? []).map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}</select></Field>
           <Field label="Target month"><Input type="month" value={targetMonth} onChange={(event) => setTargetMonth(event.target.value)} /></Field>
           <Field label="Target (INR)"><Input type="number" min="0" step="1000" value={targetValue} onChange={(event) => setTargetValue(Number(event.target.value || 0))} /></Field>
@@ -263,35 +288,50 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
             const next = { manager_id: targetManagerId, month: targetMonth, target_inr: targetValue };
             setF((current) => ({ ...current, monthly_sales_targets: [...current.monthly_sales_targets.filter((item) => item.manager_id !== targetManagerId || item.month !== targetMonth), next] }));
           }}><Plus className="size-4" /> Add target</Button>
-        </div>
+        </div> : <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto] sm:items-end">
+          <Field label="Target month"><Input type="month" value={targetMonth} onChange={(event) => setTargetMonth(event.target.value)} /></Field>
+          <Field label="Your target (INR)"><Input type="number" min="0" step="1000" value={targetValue} onChange={(event) => setTargetValue(Number(event.target.value || 0))} /></Field>
+          <Button type="button" variant="outline" disabled={!targetMonth || targetValue <= 0} onClick={() => {
+            const next = { manager_id: user.id, month: targetMonth, target_inr: targetValue };
+            setF((current) => ({ ...current, monthly_sales_targets: [...current.monthly_sales_targets.filter((item) => item.month !== targetMonth), next] }));
+          }}><Plus className="size-4" /> Set my target</Button>
+        </div>}
         <div className="divide-y divide-border rounded-lg border border-border">
           {f.monthly_sales_targets.length ? [...f.monthly_sales_targets].sort((a, b) => b.month.localeCompare(a.month)).map((target) => <div key={`${target.manager_id}-${target.month}`} className="flex flex-wrap items-center justify-between gap-3 px-3 py-2.5 text-sm">
-            <span>{managersQ.data?.find((manager) => manager.id === target.manager_id)?.name ?? "Manager"} <span className="text-muted-foreground">· {target.month}</span></span><span className="ml-auto font-mono">₹{target.target_inr.toLocaleString("en-IN")}</span>
+            <span>{isDirector ? managersQ.data?.find((manager) => manager.id === target.manager_id)?.name ?? "Manager" : "My target"} <span className="text-muted-foreground">· {target.month}</span></span><span className="ml-auto font-mono">₹{target.target_inr.toLocaleString("en-IN")}</span>
             <Button type="button" variant="ghost" size="icon-sm" aria-label="Remove sales target" onClick={() => setF((current) => ({ ...current, monthly_sales_targets: current.monthly_sales_targets.filter((item) => item.manager_id !== target.manager_id || item.month !== target.month) }))}><Trash2 className="size-4" /></Button>
           </div>) : <div className="p-3 text-sm text-muted-foreground">No monthly targets set yet.</div>}
         </div>
-        <p className="text-xs text-muted-foreground">Save settings to apply target changes. A target for a manager and month replaces any previous value for that same period.</p>
-      </Panel>
+        <p className="text-xs text-muted-foreground">Save settings to apply target changes. {isDirector ? "A target for a manager and month replaces any previous value for that same period." : "Only your own monthly target is shown and changed here."}</p>
+      </Panel>}
       </div>
       </SettingsSection>
       <SettingsSection title="Task automation" description="Configure follow-up rules, priorities, and employee assignments." icon={<SlidersHorizontal className="size-4" />} testId="settings-section-task-automation">
         <TaskAutomationSettings />
       </SettingsSection>
-      <SettingsSection title="Email and notifications" description="Reminder digests and despatch email copies." icon={<Mail className="size-4" />} testId="settings-section-email">
+      <SettingsSection title="Email and notifications" description="Notifications go to your EzyCRM account email using the company's shared SMTP service." icon={<Mail className="size-4" />} testId="settings-section-email">
       <div className="grid min-w-0 gap-5">
+      <Panel className="grid min-w-0 gap-3 p-5 sm:p-6" data-testid="settings-daily-focus">
+        <label className="flex items-start gap-3">
+          <Checkbox checked={dailyFocusEnabled} disabled={focusPreference.isPending} onCheckedChange={(checked) => {
+            const enabled = checked === true;
+            focusPreference.mutate(enabled);
+          }} data-testid="settings-daily-focus-toggle" />
+          <span className="grid gap-1"><span className="text-sm font-semibold">Show my Daily Focus popup after login</span><span className="text-xs text-muted-foreground">A positive, personalized shortlist of urgent tasks and high-priority sales or project actions. You can still review all actions on Overview.</span></span>
+        </label>
+      </Panel>
       <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
-        <div><h2 className="text-base font-semibold">Email settings</h2><p className="mt-1 text-xs text-muted-foreground">Configure reminder digests and despatch email copies.</p></div>
-        <div className="grid gap-3">
-          {text("notify_email", "Reminder digest recipient")}
-          <p className="-mt-1 text-xs text-muted-foreground" data-testid="settings-notify-email-help">SMTP delivery must also be configured on the server. Admin access is required to save this setting.</p>
-          <div className="my-1 border-t border-border" />
-          <p className="text-xs text-muted-foreground">This sales inbox is copied (CC) on every despatch email, along with the project's salesperson.</p>
-          {text("sales_email", "Despatch sales inbox")}
-        </div>
+        <div><h2 className="text-base font-semibold">Your notification address</h2><p className="mt-1 text-xs text-muted-foreground">Task assignment alerts and reminder digests are sent individually to the email on your user account.</p></div>
+        <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-sm" data-testid="settings-account-email">{user.email}</div>
+        <p className="text-xs text-muted-foreground">To change this address, ask an administrator to update your user account. Outbound mail uses shared company SMTP credentials, which only administrators can configure.</p>
+        {isDirector && <div className="grid gap-3 border-t border-border pt-4">
+          <p className="text-xs text-muted-foreground">Optional shared copy on despatch messages. Reminder digests and task assignment emails go to each user's account email.</p>
+          {text("sales_email", "Despatch sales inbox (optional)")}
+        </div>}
       </Panel>
       </div>
       </SettingsSection>
-      <SettingsSection title="Backup and recovery" description="Download a backup or validate and restore CRM data." icon={<Database className="size-4" />} testId="settings-section-backup">
+      {isDirector && <SettingsSection title="Backup and recovery" description="Download a backup or validate and restore CRM data." icon={<Database className="size-4" />} testId="settings-section-backup">
       <Panel className="grid min-w-0 gap-4 p-5 sm:p-6" testId="settings-backup-panel">
           <div className="flex items-center gap-2"><Database className="size-4 text-sky-500" /><h2 className="text-base font-semibold">CRM backup</h2></div>
           <p className="text-sm text-muted-foreground">Download all CRM records, product and customer masters, company settings, and numbering counters as a versioned JSON file.</p>
@@ -315,27 +355,28 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
             <Button type="button" variant="destructive" disabled={restorePending || user.role !== "admin" || restoreConfirmation !== "RESTORE ALL CRM DATA"} onClick={() => void restoreBackup()} data-testid="settings-backup-restore-button">Restore CRM data</Button>
           </>}
         </Panel>
-      </SettingsSection>
+      </SettingsSection>}
       <div className="sticky bottom-2 z-20 flex justify-end rounded-xl border border-border bg-background/95 p-3 shadow-lg backdrop-blur lg:col-span-2">
         <Button type="submit" data-testid="settings-save-button" disabled={m.isPending}>
           <Save className="size-4" /> {m.isPending ? "Saving…" : "Save settings"}
         </Button>
       </div>
     </form>
-    <div className="mt-5">
-      <SettingsSection title="Service integrations" description="SMTP email delivery and Google Calendar OAuth." icon={<PlugZap className="size-4" />} testId="settings-section-integrations">
+    {isDirector && <div className="mt-5">
+      <SettingsSection title="Service integrations" description="Shared SMTP email delivery and Google Calendar OAuth." icon={<PlugZap className="size-4" />} testId="settings-section-integrations">
         <IntegrationSettings />
       </SettingsSection>
-    </div>
+    </div>}
     </>
   );
 }
 
 export default function Settings() {
+  const { user } = useAuth();
   const q = useQuery({ queryKey: ["settings"], queryFn: () => apiGet<SettingsOut>("/settings") });
   return (
     <div>
-      <PageHeader eyebrow="Configuration" title="Settings" subtitle="Manage company information, sales workflows, notifications, integrations, and backups by section." />
+      <PageHeader eyebrow="Configuration" title="Settings" subtitle={user.role === "admin" ? "Manage company information, sales workflows, automation, notifications, integrations, and backups." : "Manage shared company and sales settings, task automation, and your email notifications."} />
       {q.data && !q.isError ? <SettingsForm initial={q.data} /> : <Panel><EmptyState text={q.isLoading ? "Loading settings…" : "Settings unavailable right now."} /></Panel>}
     </div>
   );

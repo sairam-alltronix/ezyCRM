@@ -41,6 +41,7 @@ export interface Brand {
 export interface CustomerInput {
   company: string;
   company_id?: string | null;
+  branch_location?: string;
   segment: string;
   division_department: string;
   contact_name: string;
@@ -116,6 +117,7 @@ export interface UserPublic {
   is_active: boolean;
   must_set_password?: boolean;
   must_change_password?: boolean;
+  daily_focus_popup_enabled?: boolean;
   created_at: string;
   last_login_at: string | null;
 }
@@ -252,6 +254,7 @@ export interface ProjectInput {
   business_type: "trading" | "manufacturing";
   items: LineItem[];
   customer_id?: string | null;
+  branch_location?: string;
   division_department: string;
   volume_forecast_quantity: number;
   volume_forecast_basis: "total" | "annual" | "yoy";
@@ -311,6 +314,7 @@ export interface ProjectSummary extends Project {
 export interface QuoteCustomerInput {
   project_name: string;
   customer_company: string;
+  branch_location?: string;
   contact_name: string;
   contact_email: string;
   contact_phone: string;
@@ -489,6 +493,9 @@ export interface RMAInput {
 export interface RMA extends RMAInput {
   id: string;
   customer_company: string;
+  branch_location?: string;
+  rejection_reason?: string;
+  rejection_comments?: string;
   status: string;
   created_at: string;
   updated_at: string;
@@ -522,11 +529,15 @@ export interface Reminder extends ReminderInput {
 
 export interface TaskNotification {
   id: string;
-  task_id: string;
-  task_title: string;
-  task_due_date: string;
-  task_priority: "low" | "normal" | "high" | "urgent";
-  task_entity_label: string;
+  notification_type: "task_assigned" | "project_assigned";
+  task_id?: string;
+  task_title?: string;
+  task_due_date?: string;
+  task_priority?: "low" | "normal" | "high" | "urgent";
+  task_entity_label?: string;
+  project_id?: string | null;
+  project_number?: string;
+  project_name?: string;
   assigned_by_name: string;
   created_at: string;
   read_at: string | null;
@@ -564,6 +575,7 @@ export interface CompanySettings {
   bank_ifsc: string;
   quote_terms: string;
   payment_term_options: string[];
+  mode_of_despatch_options: string[];
   unit_options: string[];
   fiscal_year_start_month: number;
   fiscal_year_dropdown_years: number;

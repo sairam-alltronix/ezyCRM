@@ -6,6 +6,7 @@ from lib.auth import current_user
 from lib.dates import today_iso
 from lib.db import db
 from lib.pipeline import summarize_projects
+from lib.task_notifications import notify_project_assigned
 from models.crm import (
     PROJECT_STATUSES, LOST_REASONS, Delivery, HistoryEvent, NoteInput, ProjectProgressUpdate, ProformaInvoice, Project, ProjectInput, ProjectSummary,
     PurchaseOrder, Quote, ReminderOut, StatusUpdate,
@@ -75,14 +76,18 @@ class ProjectDetail(BaseModel):
 @router.get("/projects", response_model=list[ProjectSummary])
 async def list_projects():
     projects = await list_docs("projects")
-    customer_ids = {project.get("customer_id") for project in projects if project.get("customer_id") and not project.get("division_department")}
+    customer_ids = {project.get("customer_id") for project in projects if project.get("customer_id") and (not project.get("division_department") or not project.get("branch_location"))}
     if customer_ids:
-        contacts = await db.customers.find(scoped_query({"id": {"$in": list(customer_ids)}}), {"_id": 0, "id": 1, "division_department": 1}).to_list(10000)
-        departments = {contact["id"]: contact.get("division_department", "") for contact in contacts}
+        contacts = await db.customers.find(scoped_query({"id": {"$in": list(customer_ids)}}), {"_id": 0, "id": 1, "branch_location": 1, "division_department": 1}).to_list(10000)
+        contacts_by_id = {contact["id"]: contact for contact in contacts}
         for project in projects:
-            project.setdefault("division_department", departments.get(project.get("customer_id"), ""))
+            contact = contacts_by_id.get(project.get("customer_id"), {})
+            project.setdefault("division_department", contact.get("division_department", ""))
             if not project.get("division_department"):
-                project["division_department"] = departments.get(project.get("customer_id"), "")
+                project["division_department"] = contact.get("division_department", "")
+            project.setdefault("branch_location", contact.get("branch_location", ""))
+            if not project.get("branch_location"):
+                project["branch_location"] = contact.get("branch_location", "")
     return await summarize_projects(projects)
 
 
@@ -97,19 +102,24 @@ async def create_project(body: ProjectInput, user: dict = Depends(current_user))
         stored["owner_id"] = await _project_workspace_owner(stored["team_member_ids"], stored.get("owner_id"))
     stored["customer_id"] = await resolve_customer_id(p.customer_company, stored.get("owner_id"), body.customer_id)
     if stored["customer_id"]:
-        contact = await db.customers.find_one(scoped_query({"id": stored["customer_id"]}), {"_id": 0, "division_department": 1})
+        contact = await db.customers.find_one(scoped_query({"id": stored["customer_id"]}), {"_id": 0, "branch_location": 1, "division_department": 1})
+        stored["branch_location"] = (contact or {}).get("branch_location", "")
         stored["division_department"] = (contact or {}).get("division_department", "")
     await db.projects.insert_one(stored)
     await audit_created("projects", stored)
+    for recipient_id in stored["team_member_ids"]:
+        if recipient_id != user["id"]:
+            await notify_project_assigned(stored, recipient_id, user.get("name", "A teammate"))
     return Project(**stored)
 
 
 @router.get("/projects/{id}", response_model=ProjectDetail)
 async def get_project(id: str):
     p = await get_or_404("projects", id, "Project")
-    if not p.get("division_department") and p.get("customer_id"):
-        contact = await db.customers.find_one(scoped_query({"id": p["customer_id"]}), {"_id": 0, "division_department": 1})
-        p["division_department"] = (contact or {}).get("division_department", "")
+    if p.get("customer_id") and (not p.get("division_department") or not p.get("branch_location")):
+        contact = await db.customers.find_one(scoped_query({"id": p["customer_id"]}), {"_id": 0, "branch_location": 1, "division_department": 1})
+        p["division_department"] = p.get("division_department") or (contact or {}).get("division_department", "")
+        p["branch_location"] = p.get("branch_location") or (contact or {}).get("branch_location", "")
     q = {"project_id": id}
     entity_ids = [id]
     quotes = await list_docs("quotes", q)
@@ -148,7 +158,8 @@ async def update_project(id: str, body: ProjectInput, user: dict = Depends(curre
     if updates.get("mass_production_status") == "ongoing":
         updates["status"] = "mass_production"
     if updates["customer_id"]:
-        contact = await db.customers.find_one(scoped_query({"id": updates["customer_id"]}), {"_id": 0, "division_department": 1})
+        contact = await db.customers.find_one(scoped_query({"id": updates["customer_id"]}), {"_id": 0, "branch_location": 1, "division_department": 1})
+        updates["branch_location"] = (contact or {}).get("branch_location", "")
         updates["division_department"] = (contact or {}).get("division_department", "")
     await db.projects.update_one({"id": id}, {"$set": updates})
     # keep denormalised names fresh on child records
@@ -160,6 +171,10 @@ async def update_project(id: str, body: ProjectInput, user: dict = Depends(curre
             await audit_updated(coll, child, child_after, "project_details_synced")
     updated = await get_or_404("projects", id)
     await audit_updated("projects", before, updated)
+    previous_members = set(before.get("team_member_ids", []))
+    for recipient_id in updated.get("team_member_ids", []):
+        if recipient_id not in previous_members and recipient_id != user["id"]:
+            await notify_project_assigned(updated, recipient_id, user.get("name", "A teammate"))
     return Project(**updated)
 
 

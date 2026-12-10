@@ -134,7 +134,7 @@ export default function Dashboard() {
         </div>
         <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
           {visibleItems("sales-coach", d.coaching.actions, 3).map((action) => <article key={action.id} data-testid={`dashboard-coach-${action.id}`} className={cn("relative flex min-w-0 flex-col overflow-hidden rounded-lg border p-4", action.priority_score >= 95 ? "border-red-500/25 bg-red-500/[0.04]" : action.kind === "win" ? "border-emerald-500/20 bg-emerald-500/[0.04]" : action.kind === "focus" ? "border-amber-500/20 bg-amber-500/[0.04]" : "border-border bg-background/40")}>
-            <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{priorityLabel(action.priority_score)}</span><span className="rounded-full border border-border/70 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground">{action.signal}</span></div>
+            <div className="mb-2"><span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{priorityLabel(action.priority_score)}</span></div>
             <div className="text-sm font-semibold">{action.title}</div>
             <p className="mt-1 flex-1 text-xs leading-5 text-muted-foreground">{action.detail}</p>
             <Link to={action.href} className="mt-3 inline-flex w-fit items-center gap-1 rounded-md bg-primary px-3 py-2 text-xs font-semibold text-primary-foreground hover:opacity-90">{action.action_label}<ArrowUpRight className="size-3.5" /></Link>
@@ -156,7 +156,7 @@ export default function Dashboard() {
         </div>
         <div className="grid gap-3 p-4 sm:grid-cols-2 xl:grid-cols-3">
           {visibleItems("project-coach", d.project_coaching.actions, 3).map((action) => <article key={action.id} data-testid={`dashboard-project-coach-${action.id}`} className={cn("flex min-w-0 flex-col rounded-lg border p-4", action.priority_score >= 95 ? "border-red-500/25 bg-red-500/[0.04]" : action.kind === "win" ? "border-emerald-500/20 bg-emerald-500/[0.04]" : action.kind === "focus" ? "border-amber-500/20 bg-amber-500/[0.04]" : "border-border bg-background/40")}>
-            <div className="mb-2 flex items-center justify-between gap-2"><span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{priorityLabel(action.priority_score)}</span><span className="rounded-full border border-border/70 bg-background/70 px-2 py-0.5 text-[10px] text-muted-foreground">{action.signal}</span></div>
+            <div className="mb-2"><span className="text-[10px] font-bold uppercase tracking-wider text-muted-foreground">{priorityLabel(action.priority_score)}</span></div>
             <div className="text-sm font-semibold">{action.title}</div>
             <p className="mt-1 flex-1 text-xs leading-5 text-muted-foreground">{action.detail}</p>
             <Link to={action.href} className="mt-3 inline-flex w-fit items-center gap-1 text-xs font-semibold text-primary hover:underline">{action.action_label}<ArrowUpRight className="size-3.5" /></Link>

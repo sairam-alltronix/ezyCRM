@@ -27,6 +27,7 @@ class Company(CompanyInput):
 class CustomerInput(BaseModel):
     company: str = Field(min_length=1, max_length=200)
     company_id: str | None = None
+    branch_location: str = Field(default="", max_length=160)
     segment: str = Field(default="", max_length=120)
     division_department: str = Field(default="", max_length=160)
     contact_name: str = Field(default="", max_length=160)

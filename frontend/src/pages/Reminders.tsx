@@ -19,11 +19,18 @@ const BUCKETS: { key: Reminder["bucket"]; label: string; tone: string }[] = [
   { key: "upcoming", label: "Upcoming", tone: "text-sky-300" },
   { key: "done", label: "Done", tone: "text-emerald-300" },
 ];
+const ENTITY_FILTERS = [
+  { key: "all", label: "All types" },
+  { key: "lead", label: "Leads" },
+  { key: "quote", label: "Quotes" },
+  { key: "project", label: "Projects" },
+] as const;
 
 export default function Reminders() {
   const q = useQuery({ queryKey: ["reminders"], queryFn: () => apiGet<Reminder[]>("/reminders") });
   const calendar = useQuery({ queryKey: ["google-calendar-status"], queryFn: () => apiGet<GoogleCalendarStatus>("/calendar/google/status") });
   const [view, setView] = useState<Reminder["bucket"] | "open">("open");
+  const [entityView, setEntityView] = useState<(typeof ENTITY_FILTERS)[number]["key"]>("all");
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const result = query.get("calendar");
@@ -45,7 +52,7 @@ export default function Reminders() {
       <PageHeader
         eyebrow="Action radar"
         title="Reminders"
-        subtitle="Follow-ups across leads, quotes, PIs, OEM POs and deliveries, in one list."
+        subtitle="Keep lead, quote, and project follow-ups organized, with due-date filters for every reminder."
         actions={
           <>
             <Button variant="outline" data-testid="google-calendar-connect" disabled={!calendar.data?.configured} title={!calendar.data?.configured ? "Ask your administrator to configure Google Calendar on the server" : undefined} onClick={() => window.location.assign("/api/calendar/google/connect")}>
@@ -65,7 +72,7 @@ export default function Reminders() {
             ? "Google Calendar is connected. Calendar alerts are scheduled 10 minutes before each reminder. "
             : "Connect Google Calendar to receive mobile alerts 10 minutes before reminders. "
           : "Google Calendar needs server OAuth configuration before it can be connected. "}
-        The configured notification inbox receives overdue, today's and next-7-day items.
+        Your account email receives your overdue, due-today and next-7-day reminders when you send a digest.
       </p>
       <div className="mb-4 flex flex-wrap gap-1">
         {(["open", ...BUCKETS.map((b) => b.key)] as const).map((k) => {
@@ -78,9 +85,18 @@ export default function Reminders() {
           );
         })}
       </div>
+      <div className="mb-5 flex flex-wrap items-center gap-1 rounded-lg border border-border bg-card/60 p-1" aria-label="Filter reminders by record type">
+        {ENTITY_FILTERS.map(({ key, label }) => {
+          const count = all.filter((reminder) => !reminder.done && (key === "all" || reminder.entity_type === key)).length;
+          return <button key={key} type="button" data-testid={`reminder-entity-filter-${key}`} onClick={() => setEntityView(key)}
+            className={cn("rounded-md px-3 py-1.5 text-xs font-medium transition-colors", entityView === key ? "bg-background text-foreground shadow-sm" : "text-muted-foreground hover:text-foreground")}>
+            {label}<span className="ml-1.5 font-mono text-[10px] opacity-70">{count}</span>
+          </button>;
+        })}
+      </div>
       <div className="grid gap-5">
         {groups.map((b) => {
-          const items = all.filter((r) => r.bucket === b.key);
+          const items = all.filter((r) => r.bucket === b.key && (entityView === "all" || r.entity_type === entityView));
           return (
             <Panel key={b.key} testId={`reminder-group-${b.key}`}>
               <div className={cn("border-b border-border px-5 py-3 text-sm font-semibold", b.tone)}>

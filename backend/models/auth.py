@@ -108,6 +108,7 @@ class UserUpdate(BaseModel):
     role: UserRole | None = None
     manager_id: str | None = None
     is_active: bool | None = None
+    daily_focus_popup_enabled: bool | None = None
 
     @field_validator("name")
     @classmethod
@@ -145,6 +146,7 @@ class UserPublic(BaseModel):
     is_active: bool
     must_set_password: bool = False
     must_change_password: bool = False
+    daily_focus_popup_enabled: bool = True
     created_at: datetime
     last_login_at: datetime | None = None
 

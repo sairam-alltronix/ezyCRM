@@ -5,7 +5,7 @@ from datetime import date, datetime, timedelta, timezone
 from fastapi import APIRouter, Depends, HTTPException
 from pymongo.errors import DuplicateKeyError
 
-from lib.auth import admin_user
+from lib.auth import admin_user, current_user
 from lib.db import db
 from lib.task_notifications import notify_task_assigned
 from lib.dates import today_iso
@@ -42,13 +42,19 @@ async def load_rules() -> list[AutomationRule]:
     return [AutomationRule(**{**rule.model_dump(), **stored.get(rule.key, {})}) for rule in DEFAULTS]
 
 
-@router.get("/rules", dependencies=[Depends(admin_user)])
-async def get_rules():
+@router.get("/rules")
+async def get_rules(user: dict = Depends(current_user)):
     return [rule.model_dump() for rule in await load_rules()]
 
 
-@router.put("/rules", dependencies=[Depends(admin_user)])
-async def put_rules(rules: list[AutomationRule]):
+@router.get("/assignees")
+async def list_rule_assignees(user: dict = Depends(current_user)):
+    users = await db.users.find({"is_active": True, "role": {"$in": ["manager", "coordinator"]}}, {"_id": 0, "id": 1, "name": 1, "role": 1, "manager_id": 1}).to_list(5000)
+    return users
+
+
+@router.put("/rules")
+async def put_rules(rules: list[AutomationRule], user: dict = Depends(current_user)):
     keys = [rule.key for rule in rules]
     if len(keys) != len(set(keys)):
         raise HTTPException(status_code=422, detail="Each automation rule can only appear once")
@@ -60,7 +66,7 @@ async def put_rules(rules: list[AutomationRule]):
     before = await load_rules()
     await db.settings.update_one({"_id": "company"}, {"$set": {"task_automation_rules": [r.model_dump() for r in rules]}}, upsert=True)
     await record_audit("updated", "settings", "task-automation", "Task automation rules",
-                       before={"rules": [r.model_dump() for r in before]}, after={"rules": [r.model_dump() for r in rules]})
+                       before={"rules": [r.model_dump() for r in before]}, after={"rules": [r.model_dump() for r in rules]}, actor=user)
     return [rule.model_dump() for rule in rules]
 
 

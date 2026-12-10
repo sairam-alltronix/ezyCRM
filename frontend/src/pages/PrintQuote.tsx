@@ -64,6 +64,7 @@ export default function PrintQuote() {
   const ourState = (s?.gstin || "29").slice(0, 2);
   const theirState = (p?.customer_gstin || quote?.customer?.customer_gstin || "").slice(0, 2);
   const billingAddress = p?.billing_address ?? quote?.customer?.billing_address ?? "";
+  const branchLocation = p?.branch_location ?? quote?.customer?.branch_location ?? "";
   const contactName = p?.contact_name ?? quote?.customer?.contact_name ?? "";
   const contactPhone = p?.contact_phone ?? quote?.customer?.contact_phone ?? "";
   const contactEmail = p?.contact_email ?? quote?.customer?.contact_email ?? "";
@@ -135,6 +136,7 @@ export default function PrintQuote() {
                 <div className="border-r border-slate-500 p-3">
                   <div className="mb-1 font-semibold uppercase tracking-wider text-slate-500">Customer</div>
                   <div className="font-semibold">{quote.customer_company}</div>
+                  {branchLocation && <div>Branch / location: {branchLocation}</div>}
                   {billingAddress && <div className="whitespace-pre-line">{billingAddress}</div>}
                   {customerGstin && <div>GSTIN: {customerGstin}</div>}
                   {(contactName || contactPhone || contactEmail) && <div className="mt-1">Attention: {[contactName, contactPhone, contactEmail].filter(Boolean).join(" · ")}</div>}
@@ -183,6 +185,7 @@ export default function PrintQuote() {
               <div className="border-r border-slate-500 p-3">
                 <div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">To</div>
                 <div className="font-semibold" data-testid="print-customer">{quote.customer_company}</div>
+                {branchLocation && <div>Branch / location: {branchLocation}</div>}
                 <div className="whitespace-pre-line text-slate-700">{billingAddress}</div>
                 {customerGstin && <div className="font-mono text-slate-700">GSTIN: {customerGstin}</div>}
                 {contactName && (

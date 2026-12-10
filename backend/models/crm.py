@@ -221,6 +221,7 @@ class ProjectInput(BaseModel):
     business_type: Literal["trading", "manufacturing"] = "trading"
     items: list[LineItem] = Field(default_factory=list)
     customer_id: Optional[str] = None
+    branch_location: str = ""
     division_department: str = ""
     volume_forecast_quantity: float = Field(default=0, ge=0)
     volume_forecast_basis: Literal["total", "annual", "yoy"] = "annual"
@@ -319,6 +320,7 @@ class QuoteInput(BaseModel):
 class QuoteCustomer(BaseModel):
     project_name: str = Field(min_length=1)
     customer_company: str = Field(min_length=1)
+    branch_location: str = ""
     contact_name: str = ""
     contact_email: str = Field(default="", pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
     contact_phone: str = ""
@@ -546,7 +548,7 @@ class RMAInput(BaseModel):
     customer_id: str = Field(min_length=1)
     oem_brand: str = Field(min_length=1, max_length=160)
     material_sent: bool = False
-    oem_rma_status: Literal["awaiting_dispatch", "sent_to_oem", "received_by_oem", "under_repair", "repaired", "dispatched", "received_from_oem", "rejected", "closed"] = "awaiting_dispatch"
+    oem_rma_status: Literal["awaiting_dispatch", "sent_to_oem", "partially_dispatched", "received_by_oem", "under_repair", "repaired", "dispatched", "received_from_oem", "rejected", "closed"] = "awaiting_dispatch"
     expected_delivery_date: Optional[str] = Field(default=None, pattern=r"^$|^\d{4}-\d{2}-\d{2}$")
     lr_copy_number: str = Field(default="", max_length=120)
     items: list[RMAItem] = Field(min_length=1)
@@ -556,6 +558,9 @@ class RMAInput(BaseModel):
 class RMA(RMAInput):
     id: str = Field(default_factory=_id)
     customer_company: str = ""
+    branch_location: str = ""
+    rejection_reason: str = ""
+    rejection_comments: str = ""
     status: str = "awaiting_dispatch"
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)
@@ -594,11 +599,15 @@ class ReminderOut(Reminder):
 class TaskNotification(BaseModel):
     id: str = Field(default_factory=_id)
     recipient_id: str
-    task_id: str
-    task_title: str
-    task_due_date: str
+    notification_type: Literal["task_assigned", "project_assigned"] = "task_assigned"
+    task_id: str = ""
+    task_title: str = ""
+    task_due_date: str = ""
     task_priority: Literal["low", "normal", "high", "urgent"] = "normal"
     task_entity_label: str = ""
+    project_id: Optional[str] = None
+    project_number: str = ""
+    project_name: str = ""
     assigned_by_name: str = ""
     created_at: datetime = Field(default_factory=_now)
     read_at: Optional[datetime] = None
@@ -677,6 +686,7 @@ class CompanySettings(BaseModel):
         "30 days PDC",
         "100% against delivery",
     ], max_length=40)
+    mode_of_despatch_options: list[str] = Field(default_factory=lambda: ["By Air", "By Road", "By Ship", "By Courier"], max_length=40)
     unit_options: list[str] = Field(default_factory=lambda: ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"], max_length=40)
     fiscal_year_start_month: int = Field(default=4, ge=1, le=12)
     fiscal_year_dropdown_years: int = Field(default=20, ge=5, le=100)
@@ -709,6 +719,23 @@ class CompanySettings(BaseModel):
             if key not in seen:
                 seen.add(key)
                 result.append(term)
+        return result
+
+    @field_validator("mode_of_despatch_options")
+    @classmethod
+    def normalize_mode_of_despatch_options(cls, values: list[str]) -> list[str]:
+        result: list[str] = []
+        seen: set[str] = set()
+        for value in values:
+            mode = value.strip()
+            if not mode:
+                continue
+            if len(mode) > 80:
+                raise ValueError("Modes of despatch must be 80 characters or fewer")
+            key = mode.casefold()
+            if key not in seen:
+                seen.add(key)
+                result.append(mode)
         return result
 
     @field_validator("unit_options")

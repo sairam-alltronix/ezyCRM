@@ -1,4 +1,3 @@
-import os
 from datetime import datetime, timezone
 from html import escape
 
@@ -212,16 +211,13 @@ def _digest_html(rows: list[ReminderOut], today: str, company_name: str = "Compa
 
 
 @router.post("/reminders/send-digest", response_model=DigestResult)
-async def send_digest():
-    """Emails open overdue / today / next-7-day reminders to the configured recipient."""
-    settings = await db.settings.find_one({"_id": "company"}, {"_id": 0, "notify_email": 1, "company_name": 1}) or {}
+async def send_digest(user: dict = Depends(current_user)):
+    """Email this user's open overdue / today / next-7-day reminders."""
+    settings = await db.settings.find_one({"_id": "company"}, {"_id": 0, "company_name": 1}) or {}
     company_name = (settings.get("company_name") or "Company").strip()
-    recipient = settings.get("notify_email")
-    if recipient is None:
-        recipient = os.environ.get("NOTIFY_EMAIL", "")
-    recipient = recipient.strip()
+    recipient = (user.get("email") or "").strip()
     if not recipient:
-        raise HTTPException(status_code=400, detail="No notification email configured")
+        raise HTTPException(status_code=400, detail="Your account does not have an email address. Ask an administrator to update your user account.")
     today = today_iso()
     docs = await db.reminders.find(scoped_query({"done": False}), {"_id": 0}).sort("due_date", 1).to_list(2000)
     from datetime import date, timedelta

@@ -211,7 +211,7 @@ export function LeadDialog({ lead, trigger }: { lead?: Lead; trigger: ReactEleme
 
 // ---------------- Project ----------------
 const blankProject: ProjectInput = {
-  business_type: "trading", items: [], name: "", customer_id: null, division_department: "", volume_forecast_quantity: 0, volume_forecast_basis: "annual", poc_order_status: "not_planned", poc_quantity: 0, technical_evaluation_status: "not_started", technical_support_notes: "", mass_production_status: "not_started", mass_production_quantity_basis: "total", mass_production_total_quantity: 0, mass_production_total_status: "planned", mass_production_releases: [], customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", description: "", salesperson_name: "", salesperson_email: "", manufacturing_status: "not_started", team_member_ids: [],
+  business_type: "trading", items: [], name: "", customer_id: null, branch_location: "", division_department: "", volume_forecast_quantity: 0, volume_forecast_basis: "annual", poc_order_status: "not_planned", poc_quantity: 0, technical_evaluation_status: "not_started", technical_support_notes: "", mass_production_status: "not_started", mass_production_quantity_basis: "total", mass_production_total_quantity: 0, mass_production_total_status: "planned", mass_production_releases: [], customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", description: "", salesperson_name: "", salesperson_email: "", manufacturing_status: "not_started", team_member_ids: [],
 };
 
 export function ProjectDialog({ project, trigger, onCreated }: { project?: Project; trigger: ReactElement; onCreated?: (p: Project) => void }) {
@@ -225,12 +225,13 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
   const customers = customersQuery.data ?? [];
   const selectedCompany = companies.find((company) => company.name.trim().toLocaleLowerCase() === f.customer_company.trim().toLocaleLowerCase());
   const companyContacts = selectedCompany ? customers.filter((customer) => customer.company_id === selectedCompany.id || (!customer.company_id && customer.company.trim().toLocaleLowerCase() === selectedCompany.name.trim().toLocaleLowerCase())) : [];
-  const formatContact = (customer: Customer) => [customer.contact_name || "Unnamed contact", customer.email].filter(Boolean).join(" · ");
+  const formatContact = (customer: Customer) => [customer.branch_location, customer.division_department, customer.contact_name || "Unnamed contact", customer.email].filter(Boolean).join(" · ");
   const selectedContact = customers.find((customer) => customer.id === f.customer_id);
   const contactLabel = selectedContact ? formatContact(selectedContact) : [f.contact_name, f.contact_email].filter(Boolean).join(" · ");
   const applyContact = (customer: Customer) => setF((current) => ({
     ...current,
     customer_id: customer.id,
+    branch_location: customer.branch_location ?? "",
     division_department: customer.division_department,
     customer_company: customer.company,
     contact_name: customer.contact_name,
@@ -274,13 +275,13 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
           inputValue={f.customer_company}
           onInputValueChange={(name) => {
             const exact = companies.find((company) => company.name.trim().toLocaleLowerCase() === name.trim().toLocaleLowerCase());
-            setF((current) => ({ ...current, customer_company: name, ...(exact?.id === selectedCompany?.id ? {} : { customer_id: null, division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }) }));
+            setF((current) => ({ ...current, customer_company: name, ...(exact?.id === selectedCompany?.id ? {} : { customer_id: null, branch_location: "", division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }) }));
             setContactSearch("");
           }}
           onValueChange={(name) => {
             if (!name) return;
             const company = companies.find((item) => item.name === name);
-            if (company) setF((current) => ({ ...current, customer_company: company.name, ...(company.id === selectedCompany?.id ? {} : { customer_id: null, division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }) }));
+            if (company) setF((current) => ({ ...current, customer_company: company.name, ...(company.id === selectedCompany?.id ? {} : { customer_id: null, branch_location: "", division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }) }));
             setContactSearch("");
           }}
           itemToStringLabel={(name) => name}
@@ -297,7 +298,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
             const exact = companyContacts.find((customer) => formatContact(customer) === value);
             if (exact) { applyContact(exact); setContactSearch(""); return; }
             setContactSearch(value);
-            setF((current) => ({ ...current, customer_id: null, division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }));
+            setF((current) => ({ ...current, customer_id: null, branch_location: "", division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }));
           }}
           onValueChange={(id) => { const customer = companyContacts.find((item) => item.id === id); if (customer) { applyContact(customer); setContactSearch(""); } }}
           itemToStringLabel={(id) => { const customer = companyContacts.find((item) => item.id === id); return customer ? formatContact(customer) : ""; }}
@@ -307,6 +308,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
           <Combobox.Input required autoComplete="off" placeholder={!selectedCompany ? "Select a company first" : customersQuery.isLoading ? "Loading contacts…" : "Type to search contacts..."} data-testid="project-contact-input" className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-input/30" />
           <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="px-3 py-2 text-xs text-muted-foreground">{!selectedCompany ? "Select a company first." : companyContacts.length ? "No matching contacts." : "No contacts under this company. Add one in Customer Master."}</div></Combobox.Empty><Combobox.List className="max-h-52 overflow-y-auto p-1">{(id: string) => { const customer = companyContacts.find((item) => item.id === id); return customer ? <Combobox.Item key={id} value={id} className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent"><span className="block">{formatContact(customer)}</span><span className="block text-xs text-muted-foreground">{customer.division_department || customer.segment || customer.customer_number}</span></Combobox.Item> : null; }}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
         </Combobox.Root></Field>
+        <Field label="Branch / location"><Input data-testid="project-branch-location" value={f.branch_location ?? ""} placeholder="Filled from selected contact" readOnly /></Field>
         <Field label="Division / Department"><Input data-testid="project-division-department" value={f.division_department} placeholder="Filled from selected contact" readOnly /></Field>
         <Field label="Contact email"><Input data-testid="project-email-input" type="email" placeholder="Filled from selected contact" value={f.contact_email} readOnly /></Field>
         <Field label="Contact phone"><Input data-testid="project-phone-input" placeholder="Filled from selected contact" value={f.contact_phone} readOnly /></Field>
@@ -341,7 +343,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
           <Field label="Total mass-production quantity"><Input type="number" min="0" step="any" value={f.mass_production_total_quantity} onChange={(event) => setF({ ...f, mass_production_total_quantity: Number(event.target.value) || 0 })} data-testid="project-mass-production-total-quantity" /></Field>
           <Field label="Total quantity status"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.mass_production_total_status} onChange={(event) => setF({ ...f, mass_production_total_status: event.target.value as ProjectInput["mass_production_total_status"] })} data-testid="project-mass-production-total-status"><option value="planned">Planned</option><option value="rfq_released">RFQ Released</option><option value="tender_submitted">Tender Submitted</option><option value="order_received">Order Received</option><option value="in_production">In Production</option><option value="completed">Completed</option><option value="on_hold">On hold</option></select></Field>
         </div> : <div className="grid gap-2 rounded-lg border border-border p-3" data-testid="project-production-releases"><div className="flex flex-wrap items-center justify-between gap-2"><div><h4 className="text-xs font-semibold">{f.mass_production_quantity_basis === "yoy" ? "Year-on-year" : f.mass_production_quantity_basis === "mom" ? "Month-on-month" : "Quarter-on-quarter"} releases</h4><p className="text-[11px] text-muted-foreground">Choose the first period to generate the next 15 periods automatically. Enter each release quantity, status, and notes.</p></div><Button type="button" size="xs" variant="outline" onClick={() => setF((current) => ({ ...current, mass_production_releases: [...(current.mass_production_releases ?? []), { period: "", quantity: 0, status: "planned", notes: "" }] }))} data-testid="project-add-release"><Plus className="size-3"/> Add release</Button></div>
-          {(f.mass_production_releases ?? []).map((release, index) => <div key={index} className="grid items-end gap-2 border-t border-border pt-2 sm:grid-cols-[1.6fr_1fr_1.4fr_1.5fr_auto]"><ReleasePeriodFields basis={f.mass_production_quantity_basis as "yoy" | "mom" | "qoq"} fiscalYearStartMonth={settings.data?.fiscal_year_start_month ?? 4} fiscalYearDropdownYears={settings.data?.fiscal_year_dropdown_years ?? 20} value={release.period} onChange={(period) => setF((current) => {
+          {(f.mass_production_releases ?? []).map((release, index) => <div key={index} className="grid items-end gap-2 border-t border-border pt-2 md:grid-cols-2 xl:grid-cols-[1.6fr_1fr_1.4fr_1.5fr_auto]"><div className="md:col-span-2 xl:col-span-1"><ReleasePeriodFields basis={f.mass_production_quantity_basis as "yoy" | "mom" | "qoq"} fiscalYearStartMonth={settings.data?.fiscal_year_start_month ?? 4} fiscalYearDropdownYears={settings.data?.fiscal_year_dropdown_years ?? 20} value={release.period} onChange={(period) => setF((current) => {
             const releases = [...current.mass_production_releases];
             releases[index] = { ...releases[index], period };
             if (index === 0 && period) {
@@ -354,7 +356,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
               }
             }
             return { ...current, mass_production_releases: releases };
-          })} /><Field label="Release quantity"><Input type="number" min="0" step="any" value={release.quantity} onChange={(event) => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.map((row, rowIndex) => rowIndex === index ? { ...row, quantity: Number(event.target.value) || 0 } : row) }))} /></Field><Field label="Status"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={release.status} onChange={(event) => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.map((row, rowIndex) => rowIndex === index ? { ...row, status: event.target.value as typeof row.status } : row) }))}><option value="planned">Planned</option><option value="rfq_released">RFQ Released</option><option value="tender_submitted">Tender Submitted</option><option value="order_received">Order Received</option><option value="in_production">In Production</option><option value="completed">Completed</option><option value="on_hold">On hold</option></select></Field><Field label="Notes"><Input value={release.notes} onChange={(event) => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.map((row, rowIndex) => rowIndex === index ? { ...row, notes: event.target.value } : row) }))} placeholder="Optional" /></Field><Button type="button" size="icon-sm" variant="ghost" aria-label="Remove release" onClick={() => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.filter((_, rowIndex) => rowIndex !== index) }))}><Trash2 className="size-4"/></Button></div>)}
+          })} /></div><Field label="Release quantity"><Input type="number" min="0" step="any" value={release.quantity} onChange={(event) => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.map((row, rowIndex) => rowIndex === index ? { ...row, quantity: Number(event.target.value) || 0 } : row) }))} /></Field><Field label="Status"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={release.status} onChange={(event) => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.map((row, rowIndex) => rowIndex === index ? { ...row, status: event.target.value as typeof row.status } : row) }))}><option value="planned">Planned</option><option value="rfq_released">RFQ Released</option><option value="tender_submitted">Tender Submitted</option><option value="order_received">Order Received</option><option value="in_production">In Production</option><option value="completed">Completed</option><option value="on_hold">On hold</option></select></Field><Field label="Notes"><Input value={release.notes} onChange={(event) => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.map((row, rowIndex) => rowIndex === index ? { ...row, notes: event.target.value } : row) }))} placeholder="Optional" /></Field><Button type="button" size="icon-sm" variant="ghost" aria-label="Remove release" onClick={() => setF((current) => ({ ...current, mass_production_releases: current.mass_production_releases.filter((_, rowIndex) => rowIndex !== index) }))}><Trash2 className="size-4"/></Button></div>)}
           {!(f.mass_production_releases ?? []).length && <p className="text-xs text-muted-foreground">No production releases entered.</p>}
         </div>}
       </section>
@@ -550,9 +552,27 @@ export function PODialog({ po, projectId, fromPi, trigger }: { po?: PurchaseOrde
         </Field>
         {text("oem_quote_ref", "OEM quote no. / date", "po-oem-quote-input", { mono: true })}
         <Field label="PO value (USD)"><Input data-testid="po-amount-input" type="number" min={0} step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: Number(e.target.value || 0) })} /></Field>
-        {text("payment_terms", "Payment terms", "po-payment-input", { placeholder: "30 Days Credit" })}
+        <Field label="Payment terms">
+          <Select value={f.payment_terms || ""} onValueChange={(payment_terms) => setF({ ...f, payment_terms })}>
+            <SelectTrigger className="w-full" data-testid="po-payment-input"><SelectValue placeholder="Select payment terms" /></SelectTrigger>
+            <SelectContent>
+              {f.payment_terms && !(settings.data?.payment_term_options ?? []).some((term) => term.toLowerCase() === f.payment_terms.toLowerCase()) && <SelectItem value={f.payment_terms}>{f.payment_terms} (current)</SelectItem>}
+              {(settings.data?.payment_term_options ?? []).map((term) => <SelectItem key={term} value={term}>{term}</SelectItem>)}
+              {!settings.isLoading && (settings.data?.payment_term_options ?? []).length === 0 && <SelectItem value="__no_payment_terms__" disabled>No payment terms configured</SelectItem>}
+            </SelectContent>
+          </Select>
+        </Field>
         {text("freight_terms", "Freight / Incoterms", "po-freight-input", { placeholder: "EX WORKS" })}
-        {text("mode_of_despatch", "Mode of despatch", "po-despatch-input", { placeholder: "By Air" })}
+        <Field label="Mode of despatch">
+          <Select value={f.mode_of_despatch || ""} onValueChange={(mode_of_despatch) => setF({ ...f, mode_of_despatch })}>
+            <SelectTrigger className="w-full" data-testid="po-despatch-input"><SelectValue placeholder="Select mode of despatch" /></SelectTrigger>
+            <SelectContent>
+              {f.mode_of_despatch && !(settings.data?.mode_of_despatch_options ?? []).some((mode) => mode.toLowerCase() === f.mode_of_despatch.toLowerCase()) && <SelectItem value={f.mode_of_despatch}>{f.mode_of_despatch} (current)</SelectItem>}
+              {(settings.data?.mode_of_despatch_options ?? []).map((mode) => <SelectItem key={mode} value={mode}>{mode}</SelectItem>)}
+              {!settings.isLoading && (settings.data?.mode_of_despatch_options ?? []).length === 0 && <SelectItem value="__no_despatch_modes__" disabled>No modes configured</SelectItem>}
+            </SelectContent>
+          </Select>
+        </Field>
         <Field label="Expected material arrival"><Input data-testid="po-expected-input" type="date" value={f.expected_date ?? ""} onChange={(e) => setF({ ...f, expected_date: e.target.value || null })} /></Field>
       </div>
       <Field label="Notes (items, part numbers, remarks)"><Textarea data-testid="po-notes-input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>

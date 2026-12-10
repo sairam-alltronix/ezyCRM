@@ -7,7 +7,7 @@ from calendar import monthrange
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
-from lib.auth import admin_user, current_user
+from lib.auth import current_user
 from lib.crud import list_docs, record_audit, scoped_query
 from lib.dates import today_iso
 from lib.db import db
@@ -70,13 +70,20 @@ async def selected_manager_owner(manager_id: str | None, user: dict) -> str | No
     return manager["id"]
 
 
-@router.get("/settings", response_model=SettingsOut, dependencies=[Depends(admin_user)])
-async def get_settings():
+@router.get("/settings", response_model=SettingsOut)
+async def get_settings(user: dict = Depends(current_user)):
     s = await load_settings()
-    if not s.notify_email:
+    if user.get("role") == "admin" and not s.notify_email:
         doc = await db.settings.find_one({"_id": "company"}, {"_id": 0, "notify_email": 1}) or {}
         if "notify_email" not in doc:
             s.notify_email = os.environ.get("NOTIFY_EMAIL", "")
+    if user.get("role") == "manager":
+        s.monthly_sales_targets = [target for target in s.monthly_sales_targets if target.manager_id == user["id"]]
+    elif user.get("role") != "admin":
+        s.monthly_sales_targets = []
+    if user.get("role") != "admin":
+        s.notify_email = ""
+        s.sales_email = ""
     return SettingsOut(**s.model_dump())
 
 
@@ -86,14 +93,37 @@ async def get_operational_settings():
     return await load_settings()
 
 
-@router.put("/settings", response_model=SettingsOut, dependencies=[Depends(admin_user)])
-async def put_settings(body: CompanySettings):
+@router.put("/settings", response_model=SettingsOut)
+async def put_settings(body: CompanySettings, user: dict = Depends(current_user)):
     before = await load_settings()
-    payload = body.model_dump(exclude={"task_automation_rules"})
-    payload["task_automation_rules"] = before.task_automation_rules
+    if user.get("role") == "admin":
+        payload = body.model_dump(exclude={"task_automation_rules"})
+        payload["task_automation_rules"] = before.task_automation_rules
+    else:
+        # Shared company and quotation preferences are editable from the common
+        # Settings page. Team-wide automation, mail routing and other users'
+        # monthly targets remain outside this employee update.
+        payload = body.model_dump(exclude={"task_automation_rules", "monthly_sales_targets", "notify_email", "sales_email"})
+        payload.update({
+            "task_automation_rules": before.task_automation_rules,
+            "notify_email": before.notify_email,
+            "sales_email": before.sales_email,
+            "monthly_sales_targets": [target.model_dump() for target in before.monthly_sales_targets if target.manager_id != user["id"]],
+        })
+        if user.get("role") == "manager":
+            own_target = next((target for target in body.monthly_sales_targets if target.manager_id == user["id"]), None)
+            if own_target:
+                payload["monthly_sales_targets"].append(own_target.model_dump())
     await db.settings.update_one({"_id": "company"}, {"$set": payload}, upsert=True)
-    await record_audit("updated", "settings", "company", "Company settings", before=before.model_dump(), after=payload)
-    return SettingsOut(**payload)
+    await record_audit("updated", "settings", "company", "Company settings", before=before.model_dump(), after=payload, actor=user)
+    saved = CompanySettings(**{**before.model_dump(), **payload})
+    if user.get("role") == "manager":
+        saved.monthly_sales_targets = [target for target in saved.monthly_sales_targets if target.manager_id == user["id"]]
+    elif user.get("role") != "admin":
+        saved.monthly_sales_targets = []
+        saved.notify_email = ""
+        saved.sales_email = ""
+    return SettingsOut(**saved.model_dump())
 
 
 @router.get("/dashboard", response_model=Dashboard)
