@@ -102,9 +102,8 @@ async def delete_company(company_id: str):
         raise HTTPException(status_code=404, detail="Company not found")
     if await db.customers.count_documents({"company_id": company_id}):
         raise HTTPException(status_code=409, detail="This company has customer records. Remove or move them before deleting the company.")
-    await db.companies.delete_one({"id": company_id})
-    await record_audit("deleted", "companies", company_id, before.get("name", company_id), before=before, owner_id=before.get("owner_id"))
-    return CustomerResult(ok=True)
+    from lib.recycle_bin import move_to_recycle_bin
+    return CustomerResult(**await move_to_recycle_bin("companies", company_id, before=before, label=before.get("name", company_id)))
 
 
 @router.get("/customers", response_model=list[Customer])
@@ -164,10 +163,14 @@ async def delete_customer(customer_id: str):
     before = await db.customers.find_one(scoped_query({"id": customer_id}), {"_id": 0})
     if not before:
         raise HTTPException(status_code=404, detail="Customer not found")
-    result = await db.customers.delete_one(scoped_query({"id": customer_id}))
-    if not result.deleted_count:
-        raise HTTPException(status_code=404, detail="Customer not found")
-    for collection in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries", "invoices"):
+    related: dict[str, list[str]] = {}
+    collections = ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries", "invoices")
+    for collection in collections:
+        linked = await db[collection].find(scoped_query({"customer_id": customer_id}), {"_id": 0, "id": 1}).to_list(10000)
+        if linked:
+            related[collection] = [row["id"] for row in linked]
+    from lib.recycle_bin import move_to_recycle_bin
+    result = await move_to_recycle_bin("customers", customer_id, before=before, label=before.get("company", customer_id), extra={"customer_links": related}, linked_reminders=True)
+    for collection in related:
         await db[collection].update_many(scoped_query({"customer_id": customer_id}), {"$unset": {"customer_id": ""}})
-    await record_audit("deleted", "customers", customer_id, before.get("company", customer_id), before=before, owner_id=before.get("owner_id"))
-    return CustomerResult(ok=True)
+    return CustomerResult(**result)

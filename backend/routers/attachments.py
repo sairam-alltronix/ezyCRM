@@ -121,10 +121,5 @@ async def delete_attachment(attachment_id: str):
     row = await db.attachments.find_one(scoped_query({"id": attachment_id}), {"_id": 0})
     if not row:
         raise HTTPException(status_code=404, detail="Attachment not found")
-    await _gridfs_bucket().delete(ObjectId(row["file_id"]))
-    await db.attachments.delete_one(scoped_query({"id": attachment_id}))
-    await record_audit(
-        "attachment_removed", ENTITY_COLLECTIONS[row["entity_type"]][0], row["entity_id"], row["entity_label"],
-        details={"attachment": row["filename"]}, owner_id=row.get("owner_id"),
-    )
-    return {"ok": True}
+    from lib.recycle_bin import move_to_recycle_bin
+    return await move_to_recycle_bin("attachments", attachment_id, before=row, label=f"{row['filename']} · {row['entity_label']}")

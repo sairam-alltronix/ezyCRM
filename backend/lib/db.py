@@ -30,6 +30,11 @@ for _coll in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orde
     if _coll not in ("leads", "projects", "rmas"):
         INDEXES[_coll].append(IndexModel([("project_id", ASCENDING), ("created_at", DESCENDING)], name="project_created"))
     INDEXES[_coll].append(IndexModel([("customer_id", ASCENDING), ("owner_id", ASCENDING)], name="customer_owner"))
+INDEXES["leads"].append(IndexModel(
+    [("external_source", ASCENDING), ("external_id", ASCENDING)],
+    name="lead_external_source_id_unique", unique=True,
+    partialFilterExpression={"external_source": {"$type": "string"}, "external_id": {"$type": "string"}},
+))
 INDEXES["invoices"].extend([
     IndexModel([("owner_id", ASCENDING), ("invoice_date", DESCENDING)], name="owner_invoice_date"),
     IndexModel([("number", ASCENDING)], name="invoice_number_unique", unique=True),
@@ -92,6 +97,11 @@ INDEXES["audit_logs"] = [
     IndexModel([("owner_id", ASCENDING), ("created_at", DESCENDING)], name="owner_recent"),
     IndexModel([("actor_id", ASCENDING), ("created_at", DESCENDING)], name="actor_recent"),
     IndexModel([("entity_type", ASCENDING), ("entity_id", ASCENDING), ("created_at", DESCENDING)], name="entity_history"),
+]
+INDEXES["recycle_bin"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("owner_id", ASCENDING), ("deleted_at", DESCENDING)], name="owner_deleted_at"),
+    IndexModel([("expires_at", ASCENDING)], name="expires_at"),
 ]
 INDEXES["sessions"] = [
     IndexModel([("token_hash", ASCENDING)], name="token_hash_unique", unique=True),

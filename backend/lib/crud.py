@@ -351,15 +351,8 @@ async def set_status(
 
 async def delete_or_404(collection: str, id: str) -> dict[str, bool]:
     before = await get_or_404(collection, id)
-    res = await db[collection].delete_one(scoped_query({"id": id}))
-    if res.deleted_count == 0:
-        raise HTTPException(status_code=404, detail="Record not found")
-    reminders = await db.reminders.delete_many(scoped_query({"entity_id": id}))
-    await record_audit(
-        "deleted", collection, id, _entity_label(before, id), before=before,
-        details={"linked_reminders_deleted": reminders.deleted_count} if reminders.deleted_count else None,
-    )
-    return {"ok": True}
+    from lib.recycle_bin import move_to_recycle_bin
+    return await move_to_recycle_bin(collection, id, before=before, linked_reminders=True)
 
 
 async def add_note(collection: str, id: str, note: str, what: str = "Record") -> dict[str, Any]:

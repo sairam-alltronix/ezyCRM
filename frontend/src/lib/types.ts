@@ -35,6 +35,8 @@ export interface BOMComponent {
 export interface Brand {
   id: string;
   name: string;
+  product_manager_id?: string | null;
+  product_manager_name?: string;
   created_at: string;
 }
 
@@ -111,6 +113,7 @@ export interface UserPublic {
   name: string;
   email: string;
   role: UserRole;
+  manager_type?: "sales" | "product";
   manager_id: string | null;
   created_by_id?: string | null;
   created_by_name?: string | null;
@@ -148,6 +151,7 @@ export interface UserCreate {
   name: string;
   email: string;
   role: UserRole;
+  manager_type?: "sales" | "product";
   manager_id?: string;
   temporary_password?: string;
 }
@@ -163,6 +167,7 @@ export interface UserUpdate {
   name?: string;
   email?: string;
   role?: UserRole;
+  manager_type?: "sales" | "product";
   is_active?: boolean;
 }
 
@@ -236,6 +241,10 @@ export interface LeadInput {
 export interface Lead extends LeadInput {
   id: string;
   owner_id?: string | null;
+  external_source?: string | null;
+  external_id?: string | null;
+  claimed_by_id?: string | null;
+  claimed_by_name?: string;
   converted_customer_id?: string | null;
   created_by_id?: string | null;
   created_by_name?: string | null;
@@ -529,7 +538,10 @@ export interface Reminder extends ReminderInput {
 
 export interface TaskNotification {
   id: string;
-  notification_type: "task_assigned" | "project_assigned";
+  notification_type: "task_assigned" | "project_assigned" | "lead_available";
+  lead_id?: string | null;
+  lead_company?: string;
+  lead_requirement?: string;
   task_id?: string;
   task_title?: string;
   task_due_date?: string;
@@ -579,6 +591,7 @@ export interface CompanySettings {
   unit_options: string[];
   fiscal_year_start_month: number;
   fiscal_year_dropdown_years: number;
+  recycle_bin_retention_days: number;
   default_usd_rate: number;
   default_eur_rate: number;
   default_margin_percent: number;
@@ -656,7 +669,17 @@ export interface InvoiceInput {
 }
 
 export interface SettingsOut extends CompanySettings {}
-export type OperationalSettings = Omit<SettingsOut, "notify_email">;
+export type OperationalSettings = Omit<SettingsOut, "notify_email" | "monthly_sales_targets" | "recycle_bin_retention_days">;
+
+export interface RecycleBinEntry {
+  id: string;
+  record_type: string;
+  record_id: string;
+  record_label: string;
+  deleted_at: string;
+  expires_at: string;
+  deleted_by_name: string;
+}
 
 export interface IntegrationConfiguration {
   smtp_host: string;
@@ -673,6 +696,8 @@ export interface IntegrationConfiguration {
   encryption_key_configured: boolean;
   smtp_configured: boolean;
   google_oauth_configured: boolean;
+  woocommerce_webhook_secret_configured: boolean;
+  woocommerce_lead_owner_id: string;
 }
 
 export interface ActivityItem {

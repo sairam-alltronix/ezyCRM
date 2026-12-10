@@ -181,6 +181,10 @@ class LeadInput(BaseModel):
 class Lead(LeadInput):
     id: str = Field(default_factory=_id)
     owner_id: Optional[str] = None
+    external_source: Optional[str] = None
+    external_id: Optional[str] = None
+    claimed_by_id: Optional[str] = None
+    claimed_by_name: str = ""
     converted_customer_id: Optional[str] = None
     created_by_id: Optional[str] = None
     created_by_name: Optional[str] = None
@@ -599,7 +603,10 @@ class ReminderOut(Reminder):
 class TaskNotification(BaseModel):
     id: str = Field(default_factory=_id)
     recipient_id: str
-    notification_type: Literal["task_assigned", "project_assigned"] = "task_assigned"
+    notification_type: Literal["task_assigned", "project_assigned", "lead_available"] = "task_assigned"
+    lead_id: Optional[str] = None
+    lead_company: str = ""
+    lead_requirement: str = ""
     task_id: str = ""
     task_title: str = ""
     task_due_date: str = ""
@@ -690,6 +697,7 @@ class CompanySettings(BaseModel):
     unit_options: list[str] = Field(default_factory=lambda: ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"], max_length=40)
     fiscal_year_start_month: int = Field(default=4, ge=1, le=12)
     fiscal_year_dropdown_years: int = Field(default=20, ge=5, le=100)
+    recycle_bin_retention_days: int = Field(default=60, ge=1, le=3650)
     default_usd_rate: float = Field(default=84.0, ge=0)
     default_eur_rate: float = Field(default=0, ge=0)
     default_margin_percent: float = Field(default=15.0, ge=0)

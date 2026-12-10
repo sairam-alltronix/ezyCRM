@@ -141,13 +141,14 @@ async def _verify_recaptcha(token: str | None, request: Request) -> None:
         raise HTTPException(status_code=400, detail="reCAPTCHA verification failed. Please try again")
 
 
-def _new_user(*, name: str, email: str, password: str, role: str, initial_admin: bool = False, manager_id: str | None = None) -> dict:
+def _new_user(*, name: str, email: str, password: str, role: str, initial_admin: bool = False, manager_id: str | None = None, manager_type: str = "sales") -> dict:
     return {
         "id": str(uuid.uuid4()),
         "name": name,
         "email": email,
         "password_hash": hash_password(password),
         "role": role,
+        "manager_type": manager_type if role == "manager" else "sales",
         "manager_id": manager_id,
         "is_active": True,
         "must_set_password": False,
@@ -203,7 +204,7 @@ async def _create_invited_user(user: dict, actor: dict, owner_id: str | None) ->
         raise
     await record_audit(
         "created", "users", user["id"], user["name"],
-        after={key: user.get(key) for key in ("name", "email", "role", "manager_id", "is_active")},
+        after={key: user.get(key) for key in ("name", "email", "role", "manager_type", "manager_id", "is_active")},
         owner_id=owner_id, actor=actor,
     )
 
@@ -400,10 +401,12 @@ async def change_password(body: PasswordChange, request: Request, response: Resp
 async def list_users(user: dict = Depends(current_user)):
     if user["role"] == "admin":
         query = {}
-    elif user["role"] == "manager":
+    elif user["role"] == "manager" and user.get("manager_type", "sales") == "sales":
         query = {"manager_id": user["id"], "role": "coordinator"}
+    elif user["role"] == "manager":
+        query = {"id": user["id"]}
     else:
-        raise HTTPException(status_code=403, detail="Only directors and managers can manage team access")
+        raise HTTPException(status_code=403, detail="Only directors and Sales Managers can manage team access")
     docs = await db.users.find(query, {"_id": 0}).sort("created_at", 1).to_list(1000)
     if user["role"] == "admin" and docs:
         account_ids = [doc["id"] for doc in docs]
@@ -446,9 +449,9 @@ async def approve_signup_request(request_id: str, body: SignupApproval, actor: d
     manager_id = None
     if body.role == "coordinator":
         manager_id = body.manager_id
-        manager = await db.users.find_one({"id": manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1}) if manager_id else None
+        manager = await db.users.find_one({"id": manager_id, "role": "manager", "manager_type": {"$in": ["sales", None]}, "is_active": True}, {"_id": 0, "id": 1}) if manager_id else None
         if not manager:
-            raise HTTPException(status_code=422, detail="Select an active Sales / Product Manager for this coordinator")
+            raise HTTPException(status_code=422, detail="Select an active Sales Manager for this coordinator")
     elif body.manager_id:
         raise HTTPException(status_code=422, detail="Only coordinators can be assigned to a manager")
     user = _new_user(name=signup["name"], email=signup["email"], password=secrets.token_urlsafe(32), role=body.role, manager_id=manager_id)
@@ -479,7 +482,7 @@ async def list_salespeople(user: dict = Depends(current_user)):
     """Return only active accounts this user may assign as a project salesperson."""
     if user["role"] == "admin":
         query = {"is_active": True}
-    elif user["role"] == "manager":
+    elif user["role"] == "manager" and user.get("manager_type", "sales") == "sales":
         query = {
             "is_active": True,
             "$or": [
@@ -487,6 +490,8 @@ async def list_salespeople(user: dict = Depends(current_user)):
                 {"manager_id": user["id"], "role": "coordinator"},
             ],
         }
+    elif user["role"] == "manager":
+        query = {"id": user["id"], "is_active": True}
     else:
         query = {"id": user["id"], "is_active": True}
     docs = await db.users.find(query, {"_id": 0}).sort("name", 1).to_list(1000)
@@ -512,16 +517,16 @@ async def create_user(body: UserCreate, creator: dict = Depends(current_user)):
     if creator["role"] == "admin" and body.role == "coordinator":
         manager = await db.users.find_one({"id": body.manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
         if not manager:
-            raise HTTPException(status_code=422, detail="Select an active Sales / Product Manager for this coordinator")
+            raise HTTPException(status_code=422, detail="Select an active Sales Manager for this coordinator")
         manager_id = body.manager_id
     elif creator["role"] == "admin" and body.role in {"admin", "manager", "staff"}:
         manager_id = None
-    elif creator["role"] == "manager" and body.role == "coordinator":
+    elif creator["role"] == "manager" and creator.get("manager_type", "sales") == "sales" and body.role == "coordinator":
         manager_id = creator["id"]
     else:
         raise HTTPException(status_code=403, detail="Directors create Sales/Product Managers; managers create coordinators")
     initial_password = body.temporary_password
-    user = _new_user(name=body.name, email=body.email, password=initial_password or secrets.token_urlsafe(32), role=body.role, manager_id=manager_id)
+    user = _new_user(name=body.name, email=body.email, password=initial_password or secrets.token_urlsafe(32), role=body.role, manager_id=manager_id, manager_type=body.manager_type)
     user.update({"is_active": bool(initial_password), "must_set_password": not bool(initial_password), "must_change_password": bool(initial_password)})
     user["created_by_id"] = creator["id"]
     user["created_by_name"] = creator["name"]
@@ -533,7 +538,7 @@ async def create_user(body: UserCreate, creator: dict = Depends(current_user)):
             raise HTTPException(status_code=409, detail="A user with this email already exists") from exc
         await record_audit(
             "created", "users", user["id"], user["name"],
-            after={key: user.get(key) for key in ("name", "email", "role", "manager_id", "is_active")},
+            after={key: user.get(key) for key in ("name", "email", "role", "manager_type", "manager_id", "is_active")},
             owner_id=owner_id, actor=creator,
         )
     else:
@@ -579,21 +584,24 @@ async def update_user(user_id: str, body: UserUpdate, actor: dict = Depends(curr
         raise HTTPException(status_code=409, detail="The user must set their password from the emailed invitation first")
 
     next_role = updates.get("role", target["role"])
+    next_manager_type = updates.get("manager_type", target.get("manager_type", "sales")) if next_role == "manager" else "sales"
     if next_role == "coordinator":
         manager_id = updates.get("manager_id", target.get("manager_id"))
         if not manager_id:
-            raise HTTPException(status_code=422, detail="Assign a Sales / Product Manager to this coordinator")
-        manager = await db.users.find_one({"id": manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
+            raise HTTPException(status_code=422, detail="Assign a Sales Manager to this coordinator")
+        manager = await db.users.find_one({"id": manager_id, "role": "manager", "manager_type": {"$in": ["sales", None]}, "is_active": True}, {"_id": 0, "id": 1})
         if not manager:
-            raise HTTPException(status_code=422, detail="Select an active Sales / Product Manager")
+            raise HTTPException(status_code=422, detail="Select an active Sales Manager")
         updates["manager_id"] = manager_id
     else:
-        if target.get("role") == "manager":
+        if target.get("role") == "manager" and target.get("manager_type", "sales") == "sales":
             reports = await db.users.count_documents({"role": "coordinator", "manager_id": target["id"]})
-            if reports and next_role != "manager":
+            if reports and (next_role != "manager" or next_manager_type != "sales"):
                 raise HTTPException(status_code=409, detail="Reassign this manager's coordinators before changing their role")
         if "role" in updates:
             updates["manager_id"] = None
+        if next_role != "manager":
+            updates["manager_type"] = "sales"
 
     will_be_admin = updates.get("role", target["role"]) == "admin"
     will_be_active = updates.get("is_active", target["is_active"])
@@ -612,8 +620,8 @@ async def update_user(user_id: str, body: UserUpdate, actor: dict = Depends(curr
         await db.sessions.delete_many({"user_id": user_id})
     await record_audit(
         "updated", "users", user_id, updated["name"],
-        before={key: target.get(key) for key in ("name", "email", "role", "manager_id", "is_active")},
-        after={key: updated.get(key) for key in ("name", "email", "role", "manager_id", "is_active")},
+        before={key: target.get(key) for key in ("name", "email", "role", "manager_type", "manager_id", "is_active")},
+        after={key: updated.get(key) for key in ("name", "email", "role", "manager_type", "manager_id", "is_active")},
         owner_id=target.get("manager_id"), actor=actor,
     )
     return UserPublic(**as_public_user(updated))
@@ -647,7 +655,7 @@ async def reset_user_password(user_id: str, body: PasswordReset, actor: dict = D
 async def delete_user(user_id: str, user: dict = Depends(current_user)):
     if user_id == user["id"]:
         raise HTTPException(status_code=409, detail="You cannot delete your own account")
-    target = await db.users.find_one({"id": user_id}, {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "manager_id": 1, "is_active": 1})
+    target = await db.users.find_one({"id": user_id}, {"_id": 0})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     if user["role"] != "admin" and not (user["role"] == "manager" and target.get("role") == "coordinator" and target.get("manager_id") == user["id"]):
@@ -658,7 +666,9 @@ async def delete_user(user_id: str, user: dict = Depends(current_user)):
         remaining = await db.users.count_documents({"role": "admin", "is_active": True, "id": {"$ne": user_id}})
         if remaining < 1:
             raise HTTPException(status_code=409, detail="At least one active administrator must remain")
-    await db.users.delete_one({"id": user_id})
+    from lib.recycle_bin import move_to_recycle_bin
+    await move_to_recycle_bin("users", user_id, before=target, label=f"{target.get('name', user_id)} · {target.get('email', '')}", actor=user)
     await db.sessions.delete_many({"user_id": user_id})
-    await record_audit("deleted", "users", user_id, target.get("name", user_id), before={key: target.get(key) for key in ("name", "email", "role", "manager_id", "is_active")}, owner_id=target.get("manager_id"), actor=user)
+    await db.activation_tokens.delete_many({"user_id": user_id})
+    await db.password_reset_tokens.delete_many({"user_id": user_id})
     return OkResult(ok=True)

@@ -87,7 +87,7 @@ async def get_settings(user: dict = Depends(current_user)):
     return SettingsOut(**s.model_dump())
 
 
-@router.get("/operational-settings", response_model=SettingsOut, response_model_exclude={"notify_email", "monthly_sales_targets"})
+@router.get("/operational-settings", response_model=SettingsOut, response_model_exclude={"notify_email", "monthly_sales_targets", "recycle_bin_retention_days"})
 async def get_operational_settings():
     """Read-only company and pricing details needed to create and print CRM documents."""
     return await load_settings()
@@ -103,11 +103,12 @@ async def put_settings(body: CompanySettings, user: dict = Depends(current_user)
         # Shared company and quotation preferences are editable from the common
         # Settings page. Team-wide automation, mail routing and other users'
         # monthly targets remain outside this employee update.
-        payload = body.model_dump(exclude={"task_automation_rules", "monthly_sales_targets", "notify_email", "sales_email"})
+        payload = body.model_dump(exclude={"task_automation_rules", "monthly_sales_targets", "notify_email", "sales_email", "recycle_bin_retention_days"})
         payload.update({
             "task_automation_rules": before.task_automation_rules,
             "notify_email": before.notify_email,
             "sales_email": before.sales_email,
+            "recycle_bin_retention_days": before.recycle_bin_retention_days,
             "monthly_sales_targets": [target.model_dump() for target in before.monthly_sales_targets if target.manager_id != user["id"]],
         })
         if user.get("role") == "manager":

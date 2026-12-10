@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BarChart3, Bell, BellRing, BookOpen, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, ShoppingBag, Truck, UserCheck, UsersRound, Wrench, X,
+  BarChart3, Bell, BellRing, BookOpen, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, ShoppingBag, Trash2, Truck, UserCheck, UsersRound, Wrench, X,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
@@ -15,6 +15,7 @@ import { DailyFocusDialog } from "@/components/DailyFocusDialog";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { CRM_PRODUCT_NAME, CRM_PRODUCT_TITLE } from "@/lib/branding";
 import { useTheme } from "@/lib/theme";
+import { toast } from "sonner";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 
 const NAV = [
@@ -32,6 +33,7 @@ const NAV = [
   { name: "RMA", path: "/rmas", icon: Wrench, id: "rmas" },
   { name: "Deliveries", path: "/deliveries", icon: Truck, id: "deliveries" },
   { name: "Reminders", path: "/reminders", icon: BellRing, id: "reminders" },
+  { name: "Recycle bin", path: "/recycle-bin", icon: Trash2, id: "recycle-bin" },
   { name: "User Guide", path: "/user-guide", icon: BookOpen, id: "user-guide" },
   { name: "Settings", path: "/settings", icon: Settings2, id: "settings" },
 ];
@@ -41,7 +43,7 @@ const NAV_SECTIONS = [
   { name: "Sales", ids: ["leads", "customers", "quotes"] },
   { name: "Execution", ids: ["projects", "pi", "po", "rmas", "deliveries"] },
   { name: "Catalog & reports", ids: ["product-master", "brand-report", "lost-report"] },
-  { name: "Tools & help", ids: ["reminders", "user-guide"] },
+  { name: "Tools & help", ids: ["reminders", "recycle-bin", "user-guide"] },
   { name: "Administration", ids: ["settings", "users"] },
 ];
 
@@ -65,7 +67,7 @@ export default function AppShell() {
   const userMenuRef = useRef<HTMLDivElement>(null);
   const nav = [
     ...NAV,
-    ...(user.role === "admin" || user.role === "manager" ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
+    ...(user.role === "admin" || (user.role === "manager" && (user.manager_type ?? "sales") === "sales") ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
   ];
   const activePage = nav.find((item) => item.path === "/" ? pathname === "/" : pathname === item.path || pathname.startsWith(`${item.path}/`));
   useEffect(() => { try { window.localStorage.setItem("ezycrm-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the layout usable when storage is unavailable. */ } }, [sidebarCollapsed]);
@@ -85,6 +87,11 @@ export default function AppShell() {
   const readAllNotifications = useMutation({
     mutationFn: () => apiPost<{ ok: boolean }>("/notifications/read-all", {}),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["task-notifications", user.id] }),
+  });
+  const claimLead = useMutation({
+    mutationFn: (leadId: string) => apiPost(`/leads/${leadId}/claim`, {}),
+    onSuccess: () => { toast.success("Lead claimed. You’re now responsible for the customer follow-up."); void queryClient.invalidateQueries(); navigate("/leads"); },
+    onError: () => { toast.error("Another teammate may have claimed this lead. Refresh the lead list to check."); void queryClient.invalidateQueries(); },
   });
   useEffect(() => {
     const rows = notifications.data;
@@ -113,10 +120,17 @@ export default function AppShell() {
     };
   }, [userMenuOpen]);
   const openNotification = (item: TaskNotification) => {
+    if (item.notification_type === "lead_available" && item.lead_id) {
+      setNotificationsOpen(false);
+      setAssignmentToasts((current) => current.filter((row) => row.id !== item.id));
+      claimLead.mutate(item.lead_id);
+      return;
+    }
     readNotification.mutate(item.id);
     setNotificationsOpen(false);
     setAssignmentToasts((current) => current.filter((row) => row.id !== item.id));
     if (item.notification_type === "project_assigned" && item.project_id) navigate(`/projects/${item.project_id}`);
+    else if (item.notification_type === "lead_available" && item.lead_id) navigate(`/leads?claim=${encodeURIComponent(item.lead_id)}`);
     else navigate("/reminders");
   };
   const settings = useQuery({ queryKey: ["settings"], queryFn: () => apiGet<SettingsOut>("/settings"), enabled: user.role === "admin" });
@@ -213,15 +227,16 @@ export default function AppShell() {
               <SheetContent side="right" className="w-[min(100vw,26rem)] max-w-md gap-0 p-0" data-testid="notifications-panel">
                 <SheetHeader className="border-b border-border pr-12">
                   <div className="flex items-center justify-between gap-3"><SheetTitle>Notifications</SheetTitle>{unreadNotifications > 0 && <Button variant="ghost" size="sm" className="h-8 text-xs" disabled={readAllNotifications.isPending} onClick={() => readAllNotifications.mutate()}><CheckCheck className="size-3.5" />Mark all read</Button>}</div>
-                  <p className="text-xs text-muted-foreground">Task assignments and project team updates for you.</p>
+                  <p className="text-xs text-muted-foreground">New leads, task assignments, and project team updates for you.</p>
                 </SheetHeader>
                 <div className="min-h-0 flex-1 overflow-y-auto p-3">
                   {notifications.isLoading ? <p className="p-5 text-center text-sm text-muted-foreground">Loading notifications…</p>
                     : notifications.data?.length ? <div className="space-y-2">{notifications.data.map((item) => {
                       const projectAssigned = item.notification_type === "project_assigned";
+                      const leadAvailable = item.notification_type === "lead_available";
                       const projectLabel = [item.project_name, item.project_number].filter(Boolean).join(" · ");
                       return <button key={item.id} type="button" onClick={() => openNotification(item)} data-testid={`notification-${item.id}`} className={cn("w-full rounded-xl border p-3 text-left transition-colors hover:bg-secondary/70", item.read_at ? "border-border bg-background" : "border-sky-500/30 bg-sky-500/5")}>
-                      <div className="flex items-start gap-3"><span className={cn("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg", item.read_at ? "bg-secondary text-muted-foreground" : "bg-sky-500/10 text-sky-500")}><BellRing className="size-4" /></span><span className="min-w-0 flex-1"><span className="flex items-start justify-between gap-2"><strong className="text-sm">{projectAssigned ? "Added to project team" : "Task assigned to you"}</strong>{!projectAssigned && item.task_priority && <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium capitalize", item.task_priority === "urgent" || item.task_priority === "high" ? "bg-red-500/10 text-red-500" : "bg-secondary text-muted-foreground")}>{item.task_priority}</span>}</span><span className="mt-1 block break-words text-sm">{projectAssigned ? projectLabel || "Project" : item.task_title}</span><span className="mt-1 block text-xs text-muted-foreground">{item.assigned_by_name ? `${projectAssigned ? "Added by" : "Assigned by"} ${item.assigned_by_name}` : ""}{!projectAssigned && item.task_due_date ? `${item.assigned_by_name ? " · " : ""}Due ${item.task_due_date}` : ""}</span>{!projectAssigned && item.task_entity_label && <span className="mt-1 block truncate text-xs text-muted-foreground">{item.task_entity_label}</span>}<span className="mt-1 block text-[10px] text-muted-foreground">{new Date(item.created_at).toLocaleString()}</span></span></div>
+                      <div className="flex items-start gap-3"><span className={cn("mt-0.5 flex size-8 shrink-0 items-center justify-center rounded-lg", item.read_at ? "bg-secondary text-muted-foreground" : "bg-sky-500/10 text-sky-500")}><BellRing className="size-4" /></span><span className="min-w-0 flex-1"><span className="flex items-start justify-between gap-2"><strong className="text-sm">{leadAvailable ? "New website lead available" : projectAssigned ? "Added to project team" : "Task assigned to you"}</strong>{!projectAssigned && !leadAvailable && item.task_priority && <span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium capitalize", item.task_priority === "urgent" || item.task_priority === "high" ? "bg-red-500/10 text-red-500" : "bg-secondary text-muted-foreground")}>{item.task_priority}</span>}</span><span className="mt-1 block break-words text-sm">{leadAvailable ? item.lead_company || "Website enquiry" : projectAssigned ? projectLabel || "Project" : item.task_title}</span>{leadAvailable && item.lead_requirement && <span className="mt-1 block line-clamp-2 text-xs text-muted-foreground">{item.lead_requirement}</span>}<span className="mt-1 block text-xs text-muted-foreground">{item.assigned_by_name ? `${projectAssigned ? "Added by" : "Assigned by"} ${item.assigned_by_name}` : leadAvailable ? "First teammate to claim it will take ownership" : ""}{!projectAssigned && !leadAvailable && item.task_due_date ? `${item.assigned_by_name ? " · " : ""}Due ${item.task_due_date}` : ""}</span>{!projectAssigned && !leadAvailable && item.task_entity_label && <span className="mt-1 block truncate text-xs text-muted-foreground">{item.task_entity_label}</span>}<span className="mt-1 block text-[10px] text-muted-foreground">{new Date(item.created_at).toLocaleString()}</span></span></div>
                       </button>;
                     })}</div>
                     : <div className="px-5 py-12 text-center"><Bell className="mx-auto mb-3 size-8 text-muted-foreground/60" /><p className="text-sm font-medium">You’re all caught up</p><p className="mt-1 text-xs text-muted-foreground">New task and project team updates will appear here.</p></div>}
@@ -233,14 +248,14 @@ export default function AppShell() {
             <div className="relative" ref={userMenuRef}>
               <button type="button" className="ml-0.5 flex h-9 min-w-9 items-center justify-center gap-2 rounded-lg px-1.5 text-left transition-colors hover:bg-muted lg:ml-1 lg:px-2" aria-label={`User menu for ${user.name}`} aria-haspopup="menu" aria-expanded={userMenuOpen} title={user.name} data-testid="user-menu-trigger" onClick={() => setUserMenuOpen((open) => !open)}>
                 <span className="grid size-8 shrink-0 place-items-center rounded-full bg-primary/10 text-[11px] font-semibold text-primary">{user.name.trim().split(/\s+/).slice(0, 2).map((part) => part[0]?.toUpperCase()).join("")}</span>
-                <span className="hidden max-w-36 leading-tight lg:grid"><span className="truncate text-xs font-semibold text-foreground">{user.name}</span><span className="truncate text-[10px] text-muted-foreground">{user.role === "admin" ? "Director" : user.role === "manager" ? "Sales / Product Manager" : user.role === "coordinator" ? "Sales Co-Ordinator" : "Team member"}</span></span>
+                <span className="hidden max-w-36 leading-tight lg:grid"><span className="truncate text-xs font-semibold text-foreground">{user.name}</span><span className="truncate text-[10px] text-muted-foreground">{user.role === "admin" ? "Director" : user.role === "manager" ? (user.manager_type === "product" ? "Product Manager" : "Sales Manager") : user.role === "coordinator" ? "Sales Co-Ordinator" : "Team member"}</span></span>
                 <ChevronDown className="hidden size-3.5 text-muted-foreground lg:block" />
               </button>
               {userMenuOpen && <div role="menu" aria-label="User account" className="absolute right-0 top-full z-50 mt-2 w-60 rounded-xl border border-border bg-popover p-2 text-popover-foreground shadow-xl">
                 <div className="grid gap-0.5 border-b border-border px-3 py-2.5">
                   <span className="truncate text-sm font-semibold">{user.name}</span>
                   <span className="truncate text-xs text-muted-foreground">{user.email}</span>
-                  <span className="mt-0.5 text-[10px] text-muted-foreground">{user.role === "admin" ? "Director" : user.role === "manager" ? "Sales / Product Manager" : user.role === "coordinator" ? "Sales Co-Ordinator" : "Team member"}</span>
+                  <span className="mt-0.5 text-[10px] text-muted-foreground">{user.role === "admin" ? "Director" : user.role === "manager" ? (user.manager_type === "product" ? "Product Manager" : "Sales Manager") : user.role === "coordinator" ? "Sales Co-Ordinator" : "Team member"}</span>
                 </div>
                 <button type="button" role="menuitem" onClick={() => { setUserMenuOpen(false); void signOut(); }} data-testid="sign-out-button" className="mt-1 flex w-full items-center gap-2 rounded-lg px-3 py-2 text-left text-sm text-destructive transition-colors hover:bg-destructive/10 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"><LogOut className="size-4" />Sign out</button>
               </div>}
@@ -284,9 +299,10 @@ export default function AppShell() {
       <div aria-live="polite" aria-relevant="additions" className="pointer-events-none fixed bottom-20 right-3 z-[60] flex w-[min(24rem,calc(100vw-1.5rem))] flex-col gap-2 md:bottom-4 md:right-5">
         {assignmentToasts.map((item) => {
           const projectAssigned = item.notification_type === "project_assigned";
+          const leadAvailable = item.notification_type === "lead_available";
           const projectLabel = [item.project_name, item.project_number].filter(Boolean).join(" · ");
           return <article key={item.id} role="status" data-testid={`assignment-toast-${item.id}`} className="pointer-events-auto rounded-xl border border-sky-500/30 bg-popover p-4 text-popover-foreground shadow-xl shadow-black/10">
-          <div className="flex items-start gap-3"><span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-500"><BellRing className="size-4" /></span><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold text-sky-500">{projectAssigned ? "Added to a project team" : "New task assigned"}</p><p className="mt-1 break-words text-sm font-semibold">{projectAssigned ? projectLabel || "Project" : item.task_title}</p></div><Button variant="ghost" size="icon-sm" aria-label="Dismiss notification card" onClick={() => setAssignmentToasts((current) => current.filter((row) => row.id !== item.id))}><X className="size-4" /></Button></div><p className="mt-1 text-xs text-muted-foreground">{item.assigned_by_name ? `${projectAssigned ? "Added by" : "Assigned by"} ${item.assigned_by_name}${!projectAssigned && item.task_due_date ? ` · Due ${item.task_due_date}` : ""}` : !projectAssigned && item.task_due_date ? `Due ${item.task_due_date}` : ""}</p>{!projectAssigned && item.task_entity_label && <p className="mt-1 truncate text-xs text-muted-foreground">{item.task_entity_label}</p>}<div className="mt-3 flex items-center justify-between">{!projectAssigned && item.task_priority ? <span className="inline-flex items-center gap-1 text-[11px] capitalize text-muted-foreground"><CalendarClock className="size-3.5" />{item.task_priority} priority</span> : <span /> }<Button size="sm" className="h-7" onClick={() => openNotification(item)}>{projectAssigned ? "View project" : "View task"}</Button></div></div></div>
+          <div className="flex items-start gap-3"><span className="flex size-9 shrink-0 items-center justify-center rounded-lg bg-sky-500/10 text-sky-500"><BellRing className="size-4" /></span><div className="min-w-0 flex-1"><div className="flex items-start justify-between gap-3"><div><p className="text-xs font-semibold text-sky-500">{leadAvailable ? "New website lead · first come, first served" : projectAssigned ? "Added to a project team" : "New task assigned"}</p><p className="mt-1 break-words text-sm font-semibold">{leadAvailable ? item.lead_company || "Website enquiry" : projectAssigned ? projectLabel || "Project" : item.task_title}</p></div><Button variant="ghost" size="icon-sm" aria-label="Dismiss notification card" onClick={() => setAssignmentToasts((current) => current.filter((row) => row.id !== item.id))}><X className="size-4" /></Button></div>{leadAvailable && item.lead_requirement && <p className="mt-1 line-clamp-2 text-xs text-muted-foreground">{item.lead_requirement}</p>}<p className="mt-1 text-xs text-muted-foreground">{leadAvailable ? "Claim this lead to take ownership and follow up with the customer." : item.assigned_by_name ? `${projectAssigned ? "Added by" : "Assigned by"} ${item.assigned_by_name}${!projectAssigned && item.task_due_date ? ` · Due ${item.task_due_date}` : ""}` : !projectAssigned && item.task_due_date ? `Due ${item.task_due_date}` : ""}</p>{!projectAssigned && !leadAvailable && item.task_entity_label && <p className="mt-1 truncate text-xs text-muted-foreground">{item.task_entity_label}</p>}<div className="mt-3 flex items-center justify-between">{!projectAssigned && !leadAvailable && item.task_priority ? <span className="inline-flex items-center gap-1 text-[11px] capitalize text-muted-foreground"><CalendarClock className="size-3.5" />{item.task_priority} priority</span> : <span /> }<Button size="sm" className="h-7" onClick={() => openNotification(item)}>{leadAvailable ? "Claim lead" : projectAssigned ? "View project" : "View task"}</Button></div></div></div>
           </article>;
         })}
       </div>

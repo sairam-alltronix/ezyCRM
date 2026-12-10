@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowRightLeft, Building2, ChevronDown, ExternalLink, Pencil, Plus, FileSpreadsheet, Printer } from "lucide-react";
+import { ArrowRightLeft, Building2, ChevronDown, ExternalLink, Pencil, Plus, FileSpreadsheet, Printer, UserCheck } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -22,6 +22,7 @@ import { useAuth } from "@/lib/auth";
 export default function Leads() {
   const { user } = useAuth();
   const isDirector = user.role === "admin";
+  const canClaimWebsiteLeads = user.role === "manager" || user.role === "coordinator";
   const nav = useNavigate();
   const [searchParams] = useSearchParams();
   const q = useQuery({ queryKey: ["leads"], queryFn: () => apiGet<Lead[]>("/leads") });
@@ -35,6 +36,7 @@ export default function Leads() {
     success: "Lead saved as a customer record",
     onSuccess: (customer) => nav(`/customers/${customer.id}`),
   });
+  const claim = useCrmMutation(({ id }: { id: string }) => apiPost<Lead>(`/leads/${id}/claim`, {}), { success: "Lead claimed. You’re now responsible for the customer follow-up." });
   const leads = q.isError ? [] : q.data ?? [];
   const quotesQuery = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes") });
   const quotesByLead = new Map<string, Quote[]>();
@@ -96,6 +98,7 @@ export default function Leads() {
             </dl>
             {l.lost_reason && <p className="text-xs text-destructive">{l.lost_reason}{l.lost_remarks ? ` · ${l.lost_remarks}` : ""}</p>}
             <div className="flex flex-wrap items-center gap-2" aria-label={`Actions for ${l.company}`}>
+              {canClaimWebsiteLeads && l.external_source && !l.owner_id && <Button size="sm" disabled={claim.isPending} onClick={() => claim.mutate({ id: l.id })}>Claim lead</Button>}
               {l.project_id ? <Link to={`/projects/${l.project_id}`} data-testid={`lead-open-project-mobile-${l.id}`} aria-label="Open project" title="Open project" className={buttonVariants({ variant: "outline", size: "icon" })}><ExternalLink className="size-4" /></Link> : <DropdownMenu>
                 <DropdownMenuTrigger render={<Button size="icon" variant="outline" aria-label="Create project" title="Create project" data-testid={`lead-convert-project-mobile-${l.id}`} disabled={convert.isPending || l.status === "lost"}><ArrowRightLeft className="size-4" /></Button>} />
                 <DropdownMenuContent align="start"><DropdownMenuItem data-testid={`lead-convert-trading-mobile-${l.id}`} onClick={() => convert.mutate({ id: l.id, business_type: "trading" })}>Trading project</DropdownMenuItem><DropdownMenuItem data-testid={`lead-convert-manufacturing-mobile-${l.id}`} onClick={() => convert.mutate({ id: l.id, business_type: "manufacturing" })}>Manufacturing project</DropdownMenuItem></DropdownMenuContent>
@@ -146,6 +149,7 @@ export default function Leads() {
                 <TableCell className="w-[190px]">
                   <div className="flex w-full flex-col items-end gap-1.5">
                     <div className="flex w-full flex-wrap items-center justify-end gap-1">
+                    {canClaimWebsiteLeads && l.external_source && !l.owner_id && <Button size="icon-sm" variant="outline" aria-label="Claim website lead" title="Claim website lead" disabled={claim.isPending} onClick={() => claim.mutate({ id: l.id })}><UserCheck className="size-4" /></Button>}
                     {l.project_id ? (
                       <Link to={`/projects/${l.project_id}`} data-testid={`lead-open-project-${l.id}`} aria-label="Open project" title="Open project" className="grid size-8 place-items-center rounded text-emerald-600 hover:bg-emerald-500/10">
                         <ExternalLink className="size-4" />

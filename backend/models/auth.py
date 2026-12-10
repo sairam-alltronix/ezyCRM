@@ -6,6 +6,7 @@ from typing import Literal
 from pydantic import BaseModel, EmailStr, Field, field_validator
 
 UserRole = Literal["admin", "staff", "manager", "coordinator"]
+ManagerType = Literal["sales", "product"]
 
 
 def normalize_email(value: str) -> str:
@@ -85,6 +86,7 @@ class UserCreate(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: EmailStr
     role: UserRole = "staff"
+    manager_type: ManagerType = "sales"
     manager_id: str | None = None
     temporary_password: str | None = Field(default=None, min_length=12, max_length=72)
 
@@ -106,6 +108,7 @@ class UserUpdate(BaseModel):
     name: str | None = Field(default=None, min_length=1, max_length=100)
     email: EmailStr | None = None
     role: UserRole | None = None
+    manager_type: ManagerType | None = None
     manager_id: str | None = None
     is_active: bool | None = None
     daily_focus_popup_enabled: bool | None = None
@@ -140,6 +143,7 @@ class UserPublic(BaseModel):
     name: str
     email: EmailStr
     role: UserRole
+    manager_type: ManagerType = "sales"
     manager_id: str | None = None
     created_by_id: str | None = None
     created_by_name: str | None = None

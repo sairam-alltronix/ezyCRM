@@ -19,12 +19,13 @@ function message(error: unknown): string {
 
 const ROLE_OPTIONS: { value: UserRole; label: string }[] = [
   { value: "admin", label: "Director" },
-  { value: "manager", label: "Sales / Product Manager" },
+  { value: "manager", label: "Sales Manager" },
   { value: "coordinator", label: "Sales Co-Ordinator" },
   { value: "staff", label: "Staff" },
 ];
 
-function roleLabel(role: UserRole) {
+function roleLabel(role: UserRole, managerType: "sales" | "product" = "sales") {
+  if (role === "manager") return managerType === "product" ? "Product Manager" : "Sales Manager";
   return ROLE_OPTIONS.find((option) => option.value === role)?.label ?? role;
 }
 
@@ -40,6 +41,7 @@ function UserRow({ user, currentUserId, currentUserName, isDirector, managers, m
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
   const [role, setRole] = useState<UserRole>(user.role);
+  const [managerType, setManagerType] = useState<"sales" | "product">(user.manager_type ?? "sales");
   const [managerId, setManagerId] = useState(user.manager_id ?? "");
   const [resetOpen, setResetOpen] = useState(false);
   const [password, setPassword] = useState("");
@@ -63,7 +65,7 @@ function UserRow({ user, currentUserId, currentUserName, isDirector, managers, m
   });
   const remove = useMutation({
     mutationFn: () => apiDelete(`/auth/users/${user.id}`),
-    onSuccess: () => { toast.success("User deleted"); void refresh(); },
+    onSuccess: () => { toast.success("User moved to Recycle bin"); void refresh(); },
     onError: (error) => toast.error(message(error)),
   });
 
@@ -71,18 +73,18 @@ function UserRow({ user, currentUserId, currentUserName, isDirector, managers, m
     <div className="grid gap-3 border-t border-border py-4 lg:grid-cols-[1fr_1fr_1.15fr_1fr_auto] lg:items-end">
       <Field label="Name"><Input value={name} maxLength={100} onChange={(event) => setName(event.target.value)} /></Field>
       <Field label="Email"><Input type="email" value={email} onChange={(event) => setEmail(event.target.value)} /></Field>
-      <Field label="Role">{isDirector ? <Select value={role} onValueChange={(value) => setRole(value as UserRole)} disabled={user.id === currentUserId}>
-        <SelectTrigger className="w-full" aria-label={`Role for ${user.email}`}><SelectValue>{(value: string | null) => roleLabel((value ?? "") as UserRole)}</SelectValue></SelectTrigger>
-        <SelectContent>{ROLE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
-      </Select> : <div className="h-8 pt-1 text-sm">{roleLabel(user.role)}</div>}</Field>
+      <Field label="Role">{isDirector ? <Select value={role === "manager" ? managerType === "product" ? "product_manager" : "sales_manager" : role} onValueChange={(value) => { const selected = value ?? "staff"; setRole(selected === "product_manager" || selected === "sales_manager" ? "manager" : selected as UserRole); if (selected === "product_manager" || selected === "sales_manager") setManagerType(selected === "product_manager" ? "product" : "sales"); }} disabled={user.id === currentUserId}>
+        <SelectTrigger className="w-full" aria-label={`Role for ${user.email}`}><SelectValue>{(value: string | null) => value === "product_manager" ? "Product Manager" : value === "sales_manager" ? "Sales Manager" : roleLabel((value ?? "") as UserRole, managerType)}</SelectValue></SelectTrigger>
+        <SelectContent><SelectItem value="sales_manager">Sales Manager</SelectItem><SelectItem value="product_manager">Product Manager</SelectItem><SelectItem value="coordinator">Sales Co-Ordinator</SelectItem><SelectItem value="staff">Staff</SelectItem>{user.role === "admin" && <SelectItem value="admin">Director</SelectItem>}</SelectContent>
+      </Select> : <div className="h-8 pt-1 text-sm">{roleLabel(user.role, user.manager_type ?? "sales")}</div>}</Field>
       <Field label="Reports to">{role === "coordinator" ? isDirector ? <Select value={managerId} onValueChange={setManagerId}>
         <SelectTrigger className="w-full" aria-label={`Manager for ${user.email}`}><SelectValue>{(value: string | null) => managers.find((manager) => manager.id === value)?.name ?? "Select manager"}</SelectValue></SelectTrigger>
         <SelectContent>{managerOptions.map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent>
       </Select> : <div className="h-8 truncate pt-1 text-sm">{managers.find((manager) => manager.id === user.manager_id)?.name ?? (user.manager_id === currentUserId ? currentUserName : "Manager not assigned")}</div>
         : <div className="h-8 pt-1 text-sm text-muted-foreground">{role === "manager" ? "Director" : "—"}</div>}</Field>
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" disabled={update.isPending || (name === user.name && email === user.email && role === user.role && managerId === (user.manager_id ?? "")) || (role === "coordinator" && !managerId)}
-          onClick={() => update.mutate({ id: user.id, body: { name, email, ...(isDirector ? { role, manager_id: role === "coordinator" ? managerId : null } : {}) } })} aria-label={`Save ${user.email}`}><Save className="size-3.5" />Save</Button>
+        <Button size="sm" variant="outline" disabled={update.isPending || (name === user.name && email === user.email && role === user.role && managerType === (user.manager_type ?? "sales") && managerId === (user.manager_id ?? "")) || (role === "coordinator" && !managerId)}
+          onClick={() => update.mutate({ id: user.id, body: { name, email, ...(isDirector ? { role, manager_type: managerType, manager_id: role === "coordinator" ? managerId : null } : {}) } })} aria-label={`Save ${user.email}`}><Save className="size-3.5" />Save</Button>
         {user.must_set_password ? <><span className="rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-600">Invite pending</span><Button size="sm" variant="outline" disabled={invite.isPending} onClick={() => invite.mutate()}>Resend setup email</Button></> : <Button size="sm" variant={user.is_active ? "secondary" : "outline"} disabled={update.isPending}
           onClick={() => update.mutate({ id: user.id, body: { is_active: !user.is_active } })}>
           {user.is_active ? "Active" : "Disabled"}
@@ -90,7 +92,7 @@ function UserRow({ user, currentUserId, currentUserName, isDirector, managers, m
         {!user.must_set_password && user.must_change_password && <span className="rounded-md bg-amber-500/10 px-2 py-1 text-xs text-amber-600">Password change required</span>}
         <Button size="sm" variant="ghost" disabled={user.id === currentUserId} onClick={() => { setResetOpen(!resetOpen); setPassword(""); setIssuedPassword(""); }} aria-label={`${user.must_set_password ? "Set temporary" : "Reset"} password for ${user.email}`} title={user.must_set_password ? "Set a temporary password without email" : "Reset password"}><RefreshCw className="size-3.5" /></Button>
         <Button size="sm" variant="ghost" className="text-destructive" disabled={remove.isPending || user.id === currentUserId}
-          onClick={() => { if (window.confirm(`Delete ${user.email}?`)) remove.mutate(); }} aria-label={`Delete ${user.email}`}><Trash2 className="size-3.5" /></Button>
+          onClick={() => { if (window.confirm(`Move ${user.email} to Recycle bin? They can be restored until the retention period expires.`)) remove.mutate(); }} aria-label={`Move ${user.email} to Recycle bin`}><Trash2 className="size-3.5" /></Button>
       </div>
       <p className="text-xs text-muted-foreground lg:col-span-5">Added by: <span className="text-foreground">{user.created_by_name || creatorName || "Unknown (created before creator tracking)"}</span>{user.role === "coordinator" && <> · Assigned to: <span className="text-foreground">{managers.find((manager) => manager.id === (role === "coordinator" ? managerId : user.manager_id))?.name ?? ((role === "coordinator" ? managerId : user.manager_id) === currentUserId ? currentUserName : "Manager not assigned")}</span></>}</p>
       {issuedPassword && <div className="flex flex-wrap items-end gap-2 rounded-md border border-amber-500/30 bg-amber-500/5 p-3 lg:col-span-5"><Field label={`Temporary login for ${user.email}`}><Input readOnly value={issuedPassword} className="font-mono"/></Field><Button type="button" size="sm" variant="outline" onClick={() => { void navigator.clipboard.writeText(`Login email: ${user.email}\nTemporary password: ${issuedPassword}`).then(() => toast.success("Temporary login copied"), () => toast.error("Could not copy login details")); }}><Copy className="size-3.5"/>Copy login</Button><Button type="button" size="sm" variant="ghost" onClick={() => setIssuedPassword("")}>Dismiss</Button><p className="w-full text-xs text-muted-foreground">Share this securely. The user will be required to set a new password at first sign-in.</p></div>}
@@ -107,12 +109,12 @@ export default function Users() {
   const isDirector = currentUser.role === "admin";
   const newRole: UserRole = isDirector ? "manager" : "coordinator";
   const queryClient = useQueryClient();
-  const [form, setForm] = useState<UserCreate>({ name: "", email: "", role: newRole, manager_id: "" });
+  const [form, setForm] = useState<UserCreate>({ name: "", email: "", role: newRole, manager_type: "sales", manager_id: "" });
   const [createdCredentials, setCreatedCredentials] = useState<{ email: string; password: string } | null>(null);
   const users = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users") });
   const audit = useQuery({ queryKey: ["audit-logs"], queryFn: () => apiGet<AuditLogEntry[]>("/audit-logs?limit=200") });
   const signupRequests = useQuery({ queryKey: ["signup-requests"], queryFn: () => apiGet<SignupRequest[]>("/auth/signup-requests"), enabled: isDirector });
-  const managers = (users.data ?? []).filter((account) => account.role === "manager");
+  const managers = (users.data ?? []).filter((account) => account.role === "manager" && (account.manager_type ?? "sales") === "sales");
   const managerOptions = managers.filter((manager) => manager.is_active);
   const [approvalRoles, setApprovalRoles] = useState<Record<string, "manager" | "coordinator" | "staff">>({});
   const [approvalManagers, setApprovalManagers] = useState<Record<string, string>>({});
@@ -124,7 +126,7 @@ export default function Users() {
         setCreatedCredentials({ email: createdUser.email, password: submitted.temporary_password });
         toast.success("Account created with a temporary password");
       } else toast.success("User created; password setup email sent");
-      setForm({ name: "", email: "", role: newRole, manager_id: "", temporary_password: "" });
+      setForm({ name: "", email: "", role: newRole, manager_type: "sales", manager_id: "", temporary_password: "" });
       void queryClient.invalidateQueries({ queryKey: ["users"] });
     },
     onError: (error) => toast.error(message(error)),
@@ -153,15 +155,15 @@ export default function Users() {
 
   return (
     <div>
-      <PageHeader eyebrow="Access control" title="Team access" subtitle={isDirector ? "Create Sales / Product Manager accounts and review all employees." : "Invite coordinators who can work in your workspace without access to settings."} />
+      <PageHeader eyebrow="Access control" title="Team access" subtitle={isDirector ? "Create Sales Managers, Product Managers, and coordinators; assign brand responsibilities separately." : "Invite coordinators who can work in your workspace without access to settings."} />
       <Panel className="mb-6 p-5">
         <h2 className="mb-4 flex items-center gap-2 font-semibold"><Plus className="size-4" />Add a user</h2>
         <form className="grid min-w-0 gap-x-4 gap-y-3 md:grid-cols-2 xl:grid-cols-4" onSubmit={submit}>
           <Field label="Name"><Input required maxLength={100} value={form.name} onChange={(event) => setForm({ ...form, name: event.target.value })} /></Field>
           <Field label="Email"><Input required type="email" autoComplete="off" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></Field>
-          <Field label="Role">{isDirector ? <Select value={form.role} onValueChange={(value) => setForm({ ...form, role: value as UserRole, manager_id: value === "coordinator" ? (form.manager_id || managerOptions[0]?.id || "") : "" })}>
-            <SelectTrigger className="w-full" aria-label="New employee role"><SelectValue>{(value: string | null) => roleLabel((value ?? "") as UserRole)}</SelectValue></SelectTrigger>
-            <SelectContent>{ROLE_OPTIONS.map((option) => <SelectItem key={option.value} value={option.value}>{option.label}</SelectItem>)}</SelectContent>
+          <Field label="Role">{isDirector ? <Select value={form.role === "manager" ? form.manager_type === "product" ? "product_manager" : "sales_manager" : form.role} onValueChange={(value) => { const selected = value ?? "staff"; setForm({ ...form, role: selected === "product_manager" || selected === "sales_manager" ? "manager" : selected as UserRole, manager_type: selected === "product_manager" ? "product" : "sales", manager_id: selected === "coordinator" ? (form.manager_id || managerOptions[0]?.id || "") : "" }); }}>
+            <SelectTrigger className="w-full" aria-label="New employee role"><SelectValue>{(value: string | null) => value === "product_manager" ? "Product Manager" : value === "sales_manager" ? "Sales Manager" : roleLabel((value ?? "") as UserRole)}</SelectValue></SelectTrigger>
+            <SelectContent><SelectItem value="sales_manager">Sales Manager</SelectItem><SelectItem value="product_manager">Product Manager</SelectItem><SelectItem value="coordinator">Sales Co-Ordinator</SelectItem><SelectItem value="staff">Staff</SelectItem></SelectContent>
           </Select> : <div className="h-8 pt-1 text-sm">Sales Co-Ordinator</div>}</Field>
           {!isDirector && <Field label="Reports to"><div className="h-8 truncate pt-1 text-sm">{currentUser.name} (you)</div></Field>}
           {form.role === "coordinator" && isDirector && <Field label="Reports to"><Select value={form.manager_id || ""} onValueChange={(value) => setForm({ ...form, manager_id: value })}>
@@ -171,7 +173,7 @@ export default function Users() {
           <Field label="Temporary password (optional)" className="min-w-0"><div className="flex min-w-0 gap-2"><Input className="min-w-0 flex-1" type="text" autoComplete="new-password" minLength={12} maxLength={72} value={form.temporary_password ?? ""} onChange={(event) => setForm({ ...form, temporary_password: event.target.value })} placeholder="Leave blank to email setup link"/><Button className="shrink-0" type="button" variant="outline" size="icon" aria-label="Generate temporary password" title="Generate temporary password" onClick={() => setForm({ ...form, temporary_password: makeTemporaryPassword() })}><WandSparkles className="size-4"/></Button></div></Field>
           <div className="flex justify-end md:col-span-2 xl:col-span-4"><Button type="submit" disabled={create.isPending || (form.role === "coordinator" && isDirector && !form.manager_id)} className="whitespace-nowrap"><UserRoundCog className="size-4" />Create account</Button></div>
         </form>
-        {isDirector && form.role === "coordinator" && managerOptions.length === 0 && <p className="mt-2 text-xs text-muted-foreground">Create an active Sales / Product Manager before adding a coordinator.</p>}
+        {isDirector && form.role === "coordinator" && managerOptions.length === 0 && <p className="mt-2 text-xs text-muted-foreground">Create an active Sales Manager before adding a coordinator.</p>}
         <p className="mt-3 text-xs text-muted-foreground">Leave the temporary password blank to email a one-time setup link. If email is unavailable, enter or generate a password; share it securely. They must replace it on first sign-in. Coordinators work only with their assigned manager’s workspace and cannot access Settings.</p>
       </Panel>
       {createdCredentials && <Panel className="mb-6 border-amber-500/40 bg-amber-500/5 p-5" testId="temporary-credentials-panel">

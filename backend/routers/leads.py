@@ -1,9 +1,11 @@
 from datetime import datetime, timezone
 
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, Depends, HTTPException
+from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
 from lib.crud import audit_created, audit_updated, backfill_creator_names, delete_or_404, get_or_404, list_docs, next_number, resolve_customer_id, set_status, stamp_creator, stamp_owner, scoped_query, record_audit
+from lib.auth import current_user, record_owner_id
 from lib.db import db
 from models.crm import LEAD_STATUSES, LOST_REASONS, HistoryEvent, Lead, LeadInput, Project, ProjectConversionInput, StatusUpdate
 from models.customers import Company, Customer
@@ -12,10 +14,49 @@ router = APIRouter(tags=["leads"])
 
 
 @router.get("/leads", response_model=list[Lead])
-async def list_leads():
+async def list_leads(user: dict = Depends(current_user)):
     docs = await list_docs("leads")
+    if user.get("role") in {"manager", "coordinator"}:
+        unclaimed = await db.leads.find(
+            {"external_source": {"$type": "string"}, "$or": [{"owner_id": None}, {"owner_id": {"$exists": False}}]},
+            {"_id": 0},
+        ).sort("created_at", -1).to_list(1000)
+        known = {doc.get("id") for doc in docs}
+        docs.extend(doc for doc in unclaimed if doc.get("id") not in known)
+        docs.sort(key=lambda doc: doc.get("created_at", datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
     await backfill_creator_names("leads", docs)
     return [Lead(**d) for d in docs]
+
+
+@router.post("/leads/{id}/claim", response_model=Lead)
+async def claim_website_lead(id: str, user: dict = Depends(current_user)):
+    if user.get("role") not in {"manager", "coordinator"}:
+        raise HTTPException(status_code=403, detail="Only Sales/Product Managers and Sales Co-Ordinators can claim new website leads")
+    if user.get("role") == "coordinator" and not user.get("manager_id"):
+        raise HTTPException(status_code=403, detail="Ask your administrator to assign you to a Sales Manager before claiming leads")
+    workspace_owner = record_owner_id(user)
+    now = datetime.now(timezone.utc)
+    claimed = await db.leads.find_one_and_update(
+        {"id": id, "external_source": {"$type": "string"}, "$or": [{"owner_id": None}, {"owner_id": {"$exists": False}}]},
+        {"$set": {"owner_id": workspace_owner, "claimed_by_id": user["id"], "claimed_by_name": user["name"]},
+         "$push": {"history": HistoryEvent(status="new", note=f"Claimed by {user['name']} for customer follow-up", at=now).model_dump()}},
+        return_document=ReturnDocument.AFTER,
+        projection={"_id": 0},
+    )
+    if not claimed:
+        current = await db.leads.find_one({"id": id}, {"_id": 0, "owner_id": 1})
+        if not current:
+            raise HTTPException(status_code=404, detail="Lead not found")
+        raise HTTPException(status_code=409, detail="Another teammate has already claimed this lead")
+    customer_id = await resolve_customer_id(claimed["company"], workspace_owner)
+    await db.leads.update_one({"id": id}, {"$set": {"customer_id": customer_id}})
+    claimed["customer_id"] = customer_id
+    await db.task_notifications.update_many(
+        {"notification_type": "lead_available", "lead_id": id},
+        {"$set": {"dismissed": True, "read_at": now}},
+    )
+    await record_audit("lead_claimed", "leads", id, f"{claimed['company']} · {claimed['contact_name']}", after=claimed, owner_id=workspace_owner, actor=user)
+    return Lead(**claimed)
 
 
 @router.post("/leads", response_model=Lead)
@@ -165,10 +206,12 @@ async def convert_lead(id: str, body: ProjectConversionInput = ProjectConversion
 async def delete_lead(id: str):
     # Preserve project records when a lead is removed, but don't leave a broken
     # relationship that would prevent quotes from being created for that project.
-    await get_or_404("leads", id, "Lead")
+    lead = await get_or_404("leads", id, "Lead")
     linked_projects = await list_docs("projects", {"lead_id": id})
+    from lib.recycle_bin import move_to_recycle_bin
+    result = await move_to_recycle_bin("leads", id, before=lead, extra={"linked_project_ids": [project["id"] for project in linked_projects]}, linked_reminders=True)
     await db.projects.update_many(scoped_query({"lead_id": id}), {"$unset": {"lead_id": ""}})
     for project in linked_projects:
         updated_project = await get_or_404("projects", project["id"])
         await audit_updated("projects", project, updated_project, "source_lead_unlinked")
-    return await delete_or_404("leads", id)
+    return result

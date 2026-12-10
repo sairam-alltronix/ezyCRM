@@ -363,13 +363,13 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
       {(user.role === "admin" || user.role === "manager") && <Field label="Project team members">
         <div className="grid gap-2 rounded-md border border-border p-3 sm:grid-cols-2" data-testid="project-team-picker">
           {[
-            ...(user.role === "manager" ? [{ id: user.id, name: user.name, role: "manager" as const, is_active: true }] : []),
+            ...(user.role === "manager" ? [{ id: user.id, name: user.name, role: "manager" as const, manager_type: user.manager_type ?? "sales", is_active: true }] : []),
             ...(team.data ?? []).filter((account) => account.is_active && (account.role === "manager" || account.role === "coordinator")),
           ].filter((account, index, all) => all.findIndex((candidate) => candidate.id === account.id) === index).map((account) => {
             const selected = f.team_member_ids.includes(account.id);
             return <label key={account.id} className="flex min-w-0 items-center gap-2 text-xs">
               <Checkbox checked={selected} onCheckedChange={(checked) => setF((current) => ({ ...current, team_member_ids: checked ? [...new Set([...current.team_member_ids, account.id])] : current.team_member_ids.filter((id) => id !== account.id) }))} />
-              <span className="truncate">{account.name} <span className="text-muted-foreground">· {account.role === "manager" ? "Sales / Product Manager" : account.role === "coordinator" ? "Sales Co-Ordinator" : "Staff"}</span></span>
+              <span className="truncate">{account.name} <span className="text-muted-foreground">· {account.role === "manager" ? account.manager_type === "product" ? "Product Manager" : "Sales Manager" : account.role === "coordinator" ? "Sales Co-Ordinator" : "Staff"}</span></span>
             </label>;
           })}
           {(team.isLoading || (team.data ?? []).filter((account) => account.is_active && (account.role === "manager" || account.role === "coordinator")).length === 0) && user.role === "admin" && <p className="text-xs text-muted-foreground">{team.isLoading ? "Loading team members…" : "No active team members available."}</p>}

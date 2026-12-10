@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Combobox } from "@base-ui/react/combobox";
-import { ArrowLeft, FileSpreadsheet, Search } from "lucide-react";
+import { ArrowLeft, Copy, FileSpreadsheet, Search } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -48,30 +48,35 @@ export default function NewQuote() {
   const [params] = useSearchParams();
   const leadId = params.get("leadId") ?? "";
   const requestedProjectId = params.get("projectId") ?? "";
-  const initKey = `${leadId}:${requestedProjectId}`;
+  const duplicateQuoteId = params.get("duplicateId") ?? "";
+  const initKey = `${leadId}:${requestedProjectId}:${duplicateQuoteId}`;
   const initialized = useRef("");
   const settings = useSettings();
   const projects = useProjects();
   const customers = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers") });
   const leads = useQuery({ queryKey: ["leads"], queryFn: () => apiGet<Lead[]>("/leads"), enabled: !!leadId });
+  const duplicateQuote = useQuery({ queryKey: ["quote", duplicateQuoteId], queryFn: () => apiGet<Quote>(`/quotes/${encodeURIComponent(duplicateQuoteId)}`), enabled: !!duplicateQuoteId });
   const [customerMasterId, setCustomerMasterId] = useState("");
   const [customerSearch, setCustomerSearch] = useState("");
   const [f, setF] = useState<QuoteInput | null>(null);
 
   useEffect(() => {
-    if (initialized.current === initKey || settings.isLoading || projects.isLoading || (leadId && leads.isLoading)) return;
+    if (initialized.current === initKey || settings.isLoading || projects.isLoading || (leadId && leads.isLoading) || (duplicateQuoteId && duplicateQuote.isLoading)) return;
+    const sourceQuote = duplicateQuote.data;
     const lead = leads.data?.find((item) => item.id === leadId);
-    const resolvedProjectId = requestedProjectId || lead?.project_id || null;
+    const resolvedProjectId = duplicateQuoteId ? null : requestedProjectId || lead?.project_id || null;
     const project = projects.data?.find((item) => item.id === resolvedProjectId);
     const margin = settings.data?.default_margin_percent ?? 0;
     setF({
-      project_id: resolvedProjectId, lead_id: leadId || null, customer_id: project?.customer_id ?? lead?.customer_id ?? null,
-      customer: project ? projectCustomer(project) : lead ? leadCustomer(lead) : blankCustomer(),
-      subject: "", valid_until: dateAfterDays(5), follow_up_date: null, terms: settings.data?.quote_terms ?? "",
-      usd_rate: settings.data?.default_usd_rate ?? 0, eur_rate: settings.data?.default_eur_rate ?? 0,
-      freight_percent: settings.data?.default_freight_percent ?? 0,
-      duty_percent: settings.data?.default_duty_percent ?? 0, clearing_percent: settings.data?.default_clearing_percent ?? 0,
-      items: project?.items?.length
+      project_id: resolvedProjectId, lead_id: duplicateQuoteId ? null : leadId || null, customer_id: duplicateQuoteId ? null : project?.customer_id ?? lead?.customer_id ?? null,
+      customer: duplicateQuoteId ? blankCustomer() : project ? projectCustomer(project) : lead ? leadCustomer(lead) : blankCustomer(),
+      subject: sourceQuote?.subject ?? "", valid_until: dateAfterDays(5), follow_up_date: null, terms: sourceQuote?.terms ?? settings.data?.quote_terms ?? "",
+      usd_rate: sourceQuote?.usd_rate ?? settings.data?.default_usd_rate ?? 0, eur_rate: sourceQuote?.eur_rate ?? settings.data?.default_eur_rate ?? 0,
+      freight_percent: sourceQuote?.freight_percent ?? settings.data?.default_freight_percent ?? 0,
+      duty_percent: sourceQuote?.duty_percent ?? settings.data?.default_duty_percent ?? 0, clearing_percent: sourceQuote?.clearing_percent ?? settings.data?.default_clearing_percent ?? 0,
+      items: sourceQuote?.items?.length
+        ? sourceQuote.items.map((item) => ({ ...item, bom_components: item.bom_components.map((component) => ({ ...component })) }))
+        : project?.items?.length
         ? repriceItems(project.items, settings.data?.default_usd_rate ?? 0, landedFactor({
           freight_percent: settings.data?.default_freight_percent ?? 0,
           duty_percent: settings.data?.default_duty_percent ?? 0,
@@ -80,7 +85,7 @@ export default function NewQuote() {
         : [emptyItem(18, margin)],
     });
     initialized.current = initKey;
-  }, [initKey, leadId, leads.data, leads.isLoading, projects.data, projects.isLoading, requestedProjectId, settings.data, settings.isLoading]);
+  }, [duplicateQuote.data, duplicateQuote.isLoading, duplicateQuoteId, initKey, leadId, leads.data, leads.isLoading, projects.data, projects.isLoading, requestedProjectId, settings.data, settings.isLoading]);
 
   const minMargin = settings.data?.min_margin_percent ?? 0;
   const create = useCrmMutation((body: QuoteInput) => apiPost<Quote>("/quotes", body), {
@@ -96,6 +101,7 @@ export default function NewQuote() {
     setF({ ...f, customer: { ...(f.customer ?? blankCustomer()), ...patch } });
   };
 
+  if (duplicateQuoteId && duplicateQuote.isError) return <Panel className="mx-auto max-w-5xl p-8 text-center text-sm text-muted-foreground">The source quote could not be loaded. Return to Quotes and try duplicating it again.</Panel>;
   if (!f) return <Panel className="mx-auto max-w-5xl p-8 text-center text-sm text-muted-foreground">Preparing quote form…</Panel>;
 
   return (
@@ -104,6 +110,10 @@ export default function NewQuote() {
         <Button type="button" variant="ghost" size="sm" onClick={back} data-testid="new-quote-back-button"><ArrowLeft className="size-4" /> Back</Button>
       </div>
       <PageHeader eyebrow="Customer quotation · INR" title="New quote" subtitle="Enter customer details, build the quote and review pricing before creating it." />
+
+      {duplicateQuoteId && duplicateQuote.data && <Panel className="border-sky-500/30 bg-sky-500/5 p-4" testId="quote-duplicate-source-notice">
+        <div className="flex items-start gap-3"><Copy className="mt-0.5 size-4 shrink-0 text-sky-500" /><div className="text-sm"><div className="font-semibold">Duplicating {duplicateQuote.data.number}</div><p className="mt-1 text-xs text-muted-foreground">Line items, costs, pricing and terms were copied. Customer and project details were cleared. Select the new customer, enter the opportunity, and review pricing before creating the quote.</p></div></div>
+      </Panel>}
 
       <form className="grid min-w-0 gap-5" onSubmit={(event) => { event.preventDefault(); create.mutate(f); }}>
         <Panel className="grid gap-4 p-5" testId="new-quote-details-section">

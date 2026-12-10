@@ -12,6 +12,8 @@ import { DeleteButton } from "@/components/DeleteButton";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { money, useCrmMutation } from "@/lib/format";
 import type { Brand, OperationalSettings, Product, ProductInput } from "@/lib/types";
+import { useAuth } from "@/lib/auth";
+import type { UserPublic } from "@/lib/types";
 
 const blankProduct = (brand_id = ""): ProductInput => ({
   brand_id, model_no: "", part_no: "", description: "", hsn: "", unit: "Nos", cost_currency: "INR", cost_price: 0, bom_components: [],
@@ -26,9 +28,13 @@ export default function ProductMaster() {
   const [brandOpen, setBrandOpen] = useState(false);
   const [editingBrand, setEditingBrand] = useState<Brand | null>(null);
   const [brandName, setBrandName] = useState("");
+  const [brandManagerId, setBrandManagerId] = useState("");
+  const { user } = useAuth();
   const brandsQuery = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands") });
   const productsQuery = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
   const settingsQuery = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
+  const teamQuery = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
+  const productManagers = (teamQuery.data ?? []).filter((account) => account.role === "manager" && account.manager_type === "product" && account.is_active);
   const brands = brandsQuery.data ?? [];
   const products = productsQuery.data ?? [];
   const unitOptions = Array.from(new Set([...(settingsQuery.data?.unit_options?.length ? settingsQuery.data.unit_options : ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"]), productForm.unit].filter(Boolean)));
@@ -37,10 +43,10 @@ export default function ProductMaster() {
     success: editingProduct ? "Product updated" : "Product added to master",
     onSuccess: () => setProductOpen(false),
   });
-  const saveBrand = useCrmMutation(({ id, name }: { id?: string; name: string }) =>
-    id ? apiPut<Brand>(`/brands/${id}`, { name }) : apiPost<Brand>("/brands", { name }), {
+  const saveBrand = useCrmMutation(({ id, name, product_manager_id }: { id?: string; name: string; product_manager_id: string | null }) =>
+    id ? apiPut<Brand>(`/brands/${id}`, { name, product_manager_id }) : apiPost<Brand>("/brands", { name, product_manager_id }), {
     success: editingBrand ? "Brand updated" : "Brand added",
-    onSuccess: () => setBrandOpen(false),
+    onSuccess: () => { setBrandOpen(false); void brandsQuery.refetch(); },
   });
   const rows = useMemo(() => {
     const term = search.trim().toLowerCase();
@@ -60,11 +66,13 @@ export default function ProductMaster() {
   const newBrand = () => {
     setEditingBrand(null);
     setBrandName("");
+    setBrandManagerId("");
     setBrandOpen(true);
   };
   const editBrand = (brand: Brand) => {
     setEditingBrand(brand);
     setBrandName(brand.name);
+    setBrandManagerId(brand.product_manager_id ?? "");
     setBrandOpen(true);
   };
 
@@ -103,7 +111,7 @@ export default function ProductMaster() {
             <div className="border-b border-border px-4 py-3 text-sm text-muted-foreground">Brands used by products in the catalog.</div>
             <div className="divide-y divide-border">
               {brands.map((brand) => <div key={brand.id} className="flex items-center justify-between gap-3 px-5 py-4" data-testid={`brand-row-${brand.id}`}>
-                <span className="font-medium">{brand.name}</span>
+                <div><span className="font-medium">{brand.name}</span><p className="mt-0.5 text-xs text-muted-foreground">Product Manager: {brand.product_manager_name || "Unassigned"}</p></div>
                 <div className="flex items-center gap-1"><Button variant="ghost" size="icon-sm" title="Edit brand" data-testid={`edit-brand-${brand.id}`} onClick={() => editBrand(brand)}><Pencil className="size-3.5" /></Button><DeleteButton path={`/brands/${brand.id}`} label="Brand" testId={`delete-brand-${brand.id}`} /></div>
               </div>)}
             </div>
@@ -129,8 +137,9 @@ export default function ProductMaster() {
       <Dialog open={brandOpen} onOpenChange={setBrandOpen}>
         <DialogContent className="sm:max-w-md">
           <DialogHeader><DialogTitle>{editingBrand ? "Edit brand" : "Add brand"}</DialogTitle><DialogDescription>Brand names are shared across catalog products.</DialogDescription></DialogHeader>
-          <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); saveBrand.mutate({ id: editingBrand?.id, name: brandName }); }}>
+          <form className="grid gap-4" onSubmit={(e) => { e.preventDefault(); saveBrand.mutate({ id: editingBrand?.id, name: brandName, product_manager_id: brandManagerId || null }); }}>
             <Field label="Brand name *"><Input required autoFocus maxLength={100} value={brandName} onChange={(e) => setBrandName(e.target.value)} data-testid="brand-name-input" /></Field>
+            {user.role === "admin" && <Field label="Responsible Product Manager"><Select value={brandManagerId || "none"} onValueChange={(value) => setBrandManagerId(value === "none" ? "" : value ?? "")}><SelectTrigger className="w-full" data-testid="brand-product-manager-select"><SelectValue placeholder="Unassigned" /></SelectTrigger><SelectContent><SelectItem value="none">Unassigned</SelectItem>{productManagers.map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent></Select></Field>}
             <DialogFooter><Button type="button" variant="outline" onClick={() => setBrandOpen(false)}>Cancel</Button><Button type="submit" disabled={saveBrand.isPending} data-testid="save-brand-button">{editingBrand ? "Save brand" : "Add brand"}</Button></DialogFooter>
           </form>
         </DialogContent>

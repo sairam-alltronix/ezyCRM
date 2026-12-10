@@ -30,6 +30,7 @@ BACKUP_COLLECTIONS = (
     "brands",
     "products",
     "attachments",
+    "recycle_bin",
     "audit_logs",
     "settings",
     "counters",
@@ -52,6 +53,17 @@ async def _export_collection(name: str) -> list[dict[str, Any]]:
             if file_id:
                 stream = await _gridfs_bucket().open_download_stream(ObjectId(file_id))
                 record["content_base64"] = base64.b64encode(await stream.read()).decode("ascii")
+        elif name == "recycle_bin":
+            snapshot = record.get("snapshot") or {}
+            if record.get("record_type") == "attachments":
+                file_id = snapshot.pop("file_id", None)
+                if file_id:
+                    stream = await _gridfs_bucket().open_download_stream(ObjectId(file_id))
+                    snapshot["_recycle_content_base64"] = base64.b64encode(await stream.read()).decode("ascii")
+            elif record.get("record_type") == "users":
+                # Portable backups must not contain user password hashes, including deleted accounts.
+                snapshot.pop("password_hash", None)
+                snapshot["_password_hash_redacted"] = True
         # Preserve the string keys used by settings and sequence counters without
         # including Mongo's ObjectId implementation details in the export.
         if name in {"settings", "counters"} and isinstance(mongo_id, str):
@@ -93,10 +105,11 @@ async def _read_backup(backup_file: UploadFile) -> dict[str, Any]:
         raise HTTPException(status_code=400, detail="Backup format version is not supported")
     collections = data["collections"]
     # New collections are optional for format v1 so older exports remain restorable.
-    required = set(BACKUP_COLLECTIONS) - {"attachments", "invoices"}
+    required = set(BACKUP_COLLECTIONS) - {"attachments", "invoices", "recycle_bin"}
     if not required.issubset(collections):
         raise HTTPException(status_code=400, detail="Backup is missing one or more required CRM collections")
     collections.setdefault("invoices", [])
+    collections.setdefault("recycle_bin", [])
     for name, rows in collections.items():
         if name not in {*BACKUP_COLLECTIONS, "users"} or not isinstance(rows, list) or any(not isinstance(row, dict) for row in rows):
             raise HTTPException(status_code=400, detail=f"Backup collection '{name}' is invalid")
@@ -107,6 +120,15 @@ async def _read_backup(backup_file: UploadFile) -> dict[str, Any]:
             raise HTTPException(status_code=400, detail="Backup contains invalid attachment data") from exc
         if len(content) > 15 * 1024 * 1024 or not attachment.get("filename"):
             raise HTTPException(status_code=400, detail="Backup contains an invalid or oversized attachment")
+    for item in collections.get("recycle_bin", []):
+        snapshot = item.get("snapshot") or {}
+        if item.get("record_type") == "attachments" and snapshot.get("_recycle_content_base64"):
+            try:
+                content = base64.b64decode(snapshot["_recycle_content_base64"], validate=True)
+            except (binascii.Error, ValueError) as exc:
+                raise HTTPException(status_code=400, detail="Backup contains invalid recycled attachment data") from exc
+            if len(content) > 15 * 1024 * 1024 or not snapshot.get("filename"):
+                raise HTTPException(status_code=400, detail="Backup contains an invalid or oversized recycled attachment")
     return data
 
 
@@ -123,7 +145,7 @@ async def validate_backup(backup_file: UploadFile = File(...)):
 
 
 def _restore_dates(value: Any, key: str = "") -> Any:
-    datetime_keys = {"created_at", "updated_at", "last_login_at", "done_at", "sent_to_customer_at", "at"}
+    datetime_keys = {"created_at", "updated_at", "last_login_at", "done_at", "sent_to_customer_at", "at", "deleted_at", "expires_at"}
     if isinstance(value, dict):
         return {name: _restore_dates(child, name) for name, child in value.items()}
     if isinstance(value, list):
@@ -158,6 +180,28 @@ async def restore_backup(
                 row["file_id"] = str(await _gridfs_bucket().upload_from_stream(filename, content, metadata={"content_type": row.get("content_type", "application/octet-stream")}))
                 row.pop("_id", None)
                 await db.attachments.insert_one(row)
+            continue
+        if collection == "recycle_bin":
+            rows = []
+            for source in collections.get(collection, []):
+                row = _restore_dates(dict(source))
+                snapshot = row.get("snapshot") or {}
+                recycled_content = snapshot.pop("_recycle_content_base64", None)
+                if recycled_content:
+                    content = base64.b64decode(recycled_content)
+                    snapshot["file_id"] = str(await _gridfs_bucket().upload_from_stream(
+                        snapshot.get("filename", "recycled-file"), content,
+                        metadata={"content_type": snapshot.get("content_type", "application/octet-stream")},
+                    ))
+                if row.get("record_type") == "users" and snapshot.pop("_password_hash_redacted", False):
+                    snapshot["password_hash"] = ""
+                    snapshot["is_active"] = False
+                    snapshot["must_set_password"] = True
+                row.pop("_id", None)
+                rows.append(row)
+            await db[collection].delete_many({})
+            if rows:
+                await db[collection].insert_many(rows)
             continue
         rows = []
         for source in collections.get(collection, []):

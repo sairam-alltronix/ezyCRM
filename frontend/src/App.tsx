@@ -32,13 +32,14 @@ const CompanyDetail = lazy(() => import("@/pages/CompanyDetail"));
 const PrintCustomerReport = lazy(() => import("@/pages/PrintCustomerReport"));
 const PrintCompanyReport = lazy(() => import("@/pages/PrintCompanyReport"));
 const PrintRMA = lazy(() => import("@/pages/PrintRMA"));
+const RecycleBin = lazy(() => import("@/pages/RecycleBin"));
 import { AuthProvider } from "@/lib/auth";
 import { ThemeProvider } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
 
 function TeamRoute({ children }: { children: ReactNode }) {
   const { user } = useAuth();
-  return user.role === "admin" || user.role === "manager" ? <>{children}</> : <Navigate to="/" replace />;
+  return user.role === "admin" || (user.role === "manager" && (user.manager_type ?? "sales") === "sales") ? <>{children}</> : <Navigate to="/" replace />;
 }
 
 // One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
@@ -69,6 +70,7 @@ export default function App() {
           <Route path="/rmas" element={<RMAs />} />
           <Route path="/rmas/:id" element={<RMADetail />} />
           <Route path="/reminders" element={<Reminders />} />
+          <Route path="/recycle-bin" element={<RecycleBin />} />
           <Route path="/user-guide" element={<UserGuide />} />
           <Route path="/settings" element={<Settings />} />
           <Route path="/users" element={<TeamRoute><Users /></TeamRoute>} />

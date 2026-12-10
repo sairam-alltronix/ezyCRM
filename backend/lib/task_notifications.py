@@ -10,6 +10,21 @@ from lib.email import send_email
 logger = logging.getLogger(__name__)
 
 
+async def notify_lead_available(lead: dict) -> None:
+    """Broadcast an unclaimed website lead to active sales and product teams."""
+    recipients = await db.users.find(
+        {"role": {"$in": ["manager", "coordinator"]}, "is_active": True},
+        {"_id": 0, "id": 1},
+    ).to_list(5000)
+    for recipient in recipients:
+        await db.task_notifications.insert_one(TaskNotification(
+            recipient_id=recipient["id"], notification_type="lead_available",
+            lead_id=lead["id"], lead_company=lead.get("company", "Website enquiry"),
+            lead_requirement=lead.get("requirement", ""),
+            assigned_by_name="Website enquiry", task_title="New website enquiry",
+        ).model_dump())
+
+
 async def notify_task_assigned(reminder: dict | Reminder, recipient_id: str, assigned_by_name: str) -> None:
     task = reminder.model_dump() if isinstance(reminder, Reminder) else reminder
     await db.task_notifications.insert_one(TaskNotification(

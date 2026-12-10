@@ -207,4 +207,13 @@ async def automation_loop():
         except Exception:
             import logging
             logging.getLogger(__name__).exception("Scheduled task automation failed")
+        try:
+            from lib.recycle_bin import purge_expired_items
+            purged = await purge_expired_items()
+            if purged:
+                import logging
+                logging.getLogger(__name__).info("Recycle bin purged %s expired item(s)", purged)
+        except Exception:
+            import logging
+            logging.getLogger(__name__).exception("Recycle bin cleanup failed")
         await asyncio.sleep(15 * 60)

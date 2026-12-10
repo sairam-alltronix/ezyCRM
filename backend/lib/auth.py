@@ -66,6 +66,7 @@ def as_public_user(user: dict[str, Any]) -> dict[str, Any]:
         "name": user["name"],
         "email": user["email"],
         "role": user["role"],
+        "manager_type": user.get("manager_type", "sales"),
         "manager_id": user.get("manager_id"),
         "created_by_id": user.get("created_by_id"),
         "created_by_name": user.get("created_by_name"),

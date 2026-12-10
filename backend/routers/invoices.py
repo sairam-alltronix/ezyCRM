@@ -113,6 +113,5 @@ async def delete_draft_invoice(invoice_id: str, user: dict = Depends(current_use
     before = await get_or_404("invoices", invoice_id, "Invoice")
     if before["status"] != "draft":
         raise HTTPException(status_code=409, detail="Posted or cancelled financial documents cannot be deleted")
-    await db.invoices.delete_one(scoped_query({"id": invoice_id}))
-    await record_audit("deleted", "invoices", invoice_id, before["number"], before=before)
-    return {"ok": True}
+    from lib.recycle_bin import move_to_recycle_bin
+    return await move_to_recycle_bin("invoices", invoice_id, before=before, label=before["number"])

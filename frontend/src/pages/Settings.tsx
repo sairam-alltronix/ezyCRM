@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, ChevronDown, Database, Download, Mail, PlugZap, Plus, Save, SlidersHorizontal, Trash2 } from "lucide-react";
+import { Building2, Database, Download, Mail, PlugZap, Plus, Save, SlidersHorizontal, Trash2, Bell, Archive } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -14,26 +14,22 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { IntegrationSettings } from "@/components/IntegrationSettings";
 import { TaskAutomationSettings } from "@/components/TaskAutomationSettings";
 
-function SettingsSection({ title, description, icon, children, defaultOpen = false, testId }: {
+function SettingsSection({ title, description, icon, children, testId, id }: {
   title: string;
   description: string;
   icon: ReactNode;
   children: ReactNode;
-  defaultOpen?: boolean;
   testId: string;
+  id: string;
 }) {
   return (
-    <details open={defaultOpen || undefined} className="group w-full min-w-0 overflow-hidden rounded-xl border border-border bg-card" data-testid={testId}>
-      <summary className="flex cursor-pointer list-none items-center gap-3 p-4 transition-colors hover:bg-accent/40 sm:p-5 [&::-webkit-details-marker]:hidden">
+    <section id={id} className="w-full min-w-0 overflow-hidden rounded-xl border border-border bg-card" data-testid={testId}>
+      <header className="flex items-start gap-3 border-b border-border bg-muted/20 p-4 sm:p-5">
         <span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary">{icon}</span>
-        <span className="grid min-w-0 flex-1 gap-0.5">
-          <span className="text-sm font-semibold">{title}</span>
-          <span className="text-xs text-muted-foreground">{description}</span>
-        </span>
-        <ChevronDown className="size-4 shrink-0 text-muted-foreground transition-transform group-open:rotate-180" />
-      </summary>
-      <div className="border-t border-border p-4 sm:p-5">{children}</div>
-    </details>
+        <span className="grid min-w-0 flex-1 gap-1"><span className="text-sm font-semibold">{title}</span><span className="text-xs leading-relaxed text-muted-foreground">{description}</span></span>
+      </header>
+      <div className="min-w-0 p-4 sm:p-5">{children}</div>
+    </section>
   );
 }
 
@@ -52,8 +48,21 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
   const [restoreConfirmation, setRestoreConfirmation] = useState("");
   const [restorePreview, setRestorePreview] = useState<{ counts: Record<string, number>; exported_at?: string } | null>(null);
   const [restorePending, setRestorePending] = useState(false);
+  const [activeSection, setActiveSection] = useState("company");
   const isDirector = user.role === "admin";
   const isManager = user.role === "manager";
+  const sections = [
+    { id: "company", label: "Company & bank", detail: "Branding and quotation details", icon: <Building2 className="size-4" />, subsections: [{ id: "company-profile", label: "Company profile" }, { id: "company-bank", label: "Bank details" }] },
+    { id: "sales", label: "Sales & pricing", detail: "Targets, quote defaults and terms", icon: <SlidersHorizontal className="size-4" />, subsections: [{ id: "sales-quote-defaults", label: "Quotation defaults" }, { id: "sales-fiscal-year", label: "Fiscal year" }, { id: "sales-payment-terms", label: "Payment terms" }, { id: "sales-despatch-modes", label: "Modes of despatch" }, { id: "sales-units", label: "Units of measure" }, ...(isDirector || isManager ? [{ id: "sales-targets", label: "Monthly targets" }] : [])] },
+    { id: "automation", label: "Task automation", detail: "Rules and task priorities", icon: <SlidersHorizontal className="size-4" />, subsections: [{ id: "automation-rules", label: "Automation rules" }, { id: "automation-availability", label: "Rule availability" }] },
+    { id: "notifications", label: "Notifications", detail: "Daily focus and email preferences", icon: <Bell className="size-4" />, subsections: [{ id: "notification-focus", label: "Daily focus" }, { id: "notification-address", label: "Notification address" }] },
+    ...(isDirector ? [
+      { id: "integrations", label: "Integrations", detail: "SMTP, Calendar and website leads", icon: <PlugZap className="size-4" />, subsections: [{ id: "integration-smtp", label: "SMTP email" }, { id: "integration-elementor", label: "Website enquiries" }, { id: "integration-calendar", label: "Google Calendar" }] },
+      { id: "recycle-bin", label: "Recycle bin", detail: "Deleted record retention", icon: <Archive className="size-4" />, subsections: [{ id: "recycle-retention", label: "Retention period" }] },
+      { id: "backup", label: "Backup & recovery", detail: "Download or restore CRM data", icon: <Database className="size-4" />, subsections: [{ id: "backup-download", label: "Download backup" }, { id: "backup-restore", label: "Restore backup" }] },
+    ] : []),
+  ];
+  const jumpToSubsection = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: "smooth", block: "start" });
   const managersQ = useQuery({ queryKey: ["settings-target-managers"], queryFn: async () => (await apiGet<UserPublic[]>("/auth/users")).filter((employee) => employee.role === "manager"), enabled: isDirector });
   const m = useCrmMutation((b: CompanySettings) => apiPut("/settings", b), { success: "Settings saved" });
   const focusPreference = useCrmMutation((enabled: boolean) => apiPatch<UserPublic>(`/auth/users/${user.id}`, { daily_focus_popup_enabled: enabled }), {
@@ -151,6 +160,18 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
   );
   return (
     <>
+    <div className="grid min-w-0 gap-4 lg:grid-cols-[235px_minmax(0,1fr)] lg:items-start" data-testid="settings-workspace">
+    <nav aria-label="Settings categories" className="grid min-w-0 grid-cols-2 gap-1 rounded-xl border border-border bg-card p-2 sm:grid-cols-3 lg:sticky lg:top-20 lg:grid-cols-1" data-testid="settings-section-navigation">
+      {sections.map((section) => <div key={section.id} className="min-w-0">
+        <button type="button" aria-current={activeSection === section.id ? "page" : undefined} onClick={() => setActiveSection(section.id)} className={`flex w-full min-w-0 items-center gap-3 rounded-lg px-3 py-2.5 text-left transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring ${activeSection === section.id ? "bg-primary/10 text-primary" : "text-muted-foreground hover:bg-accent hover:text-foreground"}`}>
+          <span className="grid size-8 shrink-0 place-items-center rounded-md bg-background">{section.icon}</span><span className="min-w-0"><span className="block truncate text-xs font-semibold">{section.label}</span><span className="hidden truncate text-[10px] text-muted-foreground xl:block">{section.detail}</span></span>
+        </button>
+        {activeSection === section.id && section.subsections && <div className="ml-7 mt-1 grid gap-0.5 border-l border-border py-1 pl-2" aria-label={`${section.label} subsections`}>
+          {section.subsections.map((subsection) => <button key={subsection.id} type="button" onClick={() => jumpToSubsection(subsection.id)} className="rounded-md px-2 py-1.5 text-left text-[11px] leading-tight text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring">{subsection.label}</button>)}
+        </div>}
+      </div>)}
+    </nav>
+    <div className="min-w-0">
     <form
       className="flex w-full min-w-0 flex-col gap-5"
       onSubmit={(e) => {
@@ -158,9 +179,9 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
         m.mutate(f);
       }}
     >
-      <SettingsSection title="Company and bank details" description="Company identity, branding, address, and quotation bank information." icon={<Building2 className="size-4" />} defaultOpen testId="settings-section-company">
+      {activeSection === "company" && <SettingsSection id="settings-section-company" title="Company and bank details" description="Company identity, branding, address, and quotation bank information." icon={<Building2 className="size-4" />} testId="settings-section-company">
       <div className="grid min-w-0 gap-5 2xl:grid-cols-2">
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
+      <Panel id="company-profile" className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
         <h2 className="text-base font-semibold">Company details (printed on quotations & reports)</h2>
         <div className="flex items-center gap-4 rounded-lg border border-dashed border-border p-3" data-testid="settings-logo">
           <div className="grid h-16 w-32 place-items-center rounded bg-white">
@@ -193,7 +214,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
         </div>
         {area("address", "Address")}
       </Panel>
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
+      <Panel id="company-bank" className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
         <div><h2 className="text-base font-semibold">Bank details</h2><p className="mt-1 text-xs text-muted-foreground">Printed on customer quotations.</p></div>
         <div className="grid gap-3 sm:grid-cols-2">
           {text("bank_name", "Bank name")}
@@ -203,10 +224,10 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
         </div>
       </Panel>
       </div>
-      </SettingsSection>
-      <SettingsSection title="Sales and pricing" description="Quotation defaults, customer payment terms, and manager targets." icon={<SlidersHorizontal className="size-4" />} testId="settings-section-sales">
+      </SettingsSection>}
+      {activeSection === "sales" && <SettingsSection id="settings-section-sales" title="Sales and pricing" description="Quotation defaults, customer payment terms, and manager targets." icon={<SlidersHorizontal className="size-4" />} testId="settings-section-sales">
       <div className="grid gap-5 2xl:grid-cols-2">
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
+      <Panel id="sales-quote-defaults" className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
           <h2 className="text-base font-semibold">Quotation defaults</h2>
           {area("quote_terms", "Pre-filled on every new quote (editable per quote)", 7)}
           <div className="grid gap-3 sm:grid-cols-2">
@@ -219,13 +240,13 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
             {numf("default_clearing_percent", "Default clearing % (USD lines)")}
           </div>
         </Panel>
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-fiscal-year">
+      <Panel id="sales-fiscal-year" className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-fiscal-year">
         <div><h2 className="text-base font-semibold">Fiscal year configuration</h2><p className="mt-1 text-xs text-muted-foreground">Set the start month and how many fiscal years are available in YoY and QoQ release schedules.</p></div>
         <Field label="Fiscal year starts in"><select data-testid="settings-fiscal-year-start-month" className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.fiscal_year_start_month} onChange={(event) => setF({ ...f, fiscal_year_start_month: Number(event.target.value) })}>{["January", "February", "March", "April", "May", "June", "July", "August", "September", "October", "November", "December"].map((month, index) => <option key={month} value={index + 1}>{month}</option>)}</select></Field>
         <Field label="Fiscal years available in release dropdowns"><Input data-testid="settings-fiscal-year-dropdown-years" type="number" min={5} max={100} step={1} value={f.fiscal_year_dropdown_years} onChange={(event) => setF({ ...f, fiscal_year_dropdown_years: Math.min(100, Math.max(5, Number(event.target.value || 5))) })} /></Field>
         <p className="text-xs text-muted-foreground">The list moves forward with the current fiscal year. Increase this value to plan farther ahead. Periods are labeled with start and end years, for example FY 2027-28. Existing project releases are retained.</p>
       </Panel>
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-payment-terms">
+      <Panel id="sales-payment-terms" className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-payment-terms">
         <div><h2 className="text-base font-semibold">Customer payment terms</h2><p className="mt-1 text-xs text-muted-foreground">Manage the choices shown when recording a customer PI or Sales Order / OA. Terms containing an advance require a PI; credit, net-day, PDC, and against-delivery terms select Sales Order / OA.</p></div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input data-testid="settings-payment-term-new" maxLength={160} placeholder="e.g. 25% advance, balance on dispatch" value={paymentTermDraft} onChange={(event) => setPaymentTermDraft(event.target.value)} />
@@ -245,7 +266,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
         </div>
         <p className="text-xs text-muted-foreground">Save settings to apply changes. Existing PI and order records keep their saved payment terms.</p>
       </Panel>
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-despatch-modes">
+      <Panel id="sales-despatch-modes" className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-despatch-modes">
         <div><h2 className="text-base font-semibold">Modes of despatch</h2><p className="mt-1 text-xs text-muted-foreground">Manage the choices shown when recording an OEM purchase order. Existing purchase orders keep their saved mode.</p></div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input data-testid="settings-despatch-mode-new" maxLength={80} placeholder="e.g. By Courier, Customer Pickup" value={despatchModeDraft} onChange={(event) => setDespatchModeDraft(event.target.value)} />
@@ -262,7 +283,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
         </div>
         <p className="text-xs text-muted-foreground">Save settings to apply changes. Options are shared across the CRM.</p>
       </Panel>
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-uom-options">
+      <Panel id="sales-units" className="grid min-w-0 content-start gap-4 p-5 sm:p-6" data-testid="settings-uom-options">
         <div><h2 className="text-base font-semibold">Units of measure (UOM)</h2><p className="mt-1 text-xs text-muted-foreground">These choices appear in Product Master and quote line items. Existing records keep their saved unit.</p></div>
         <div className="flex flex-col gap-2 sm:flex-row">
           <Input data-testid="settings-uom-new" maxLength={40} placeholder="e.g. Nos, Set, Kg" value={unitDraft} onChange={(event) => setUnitDraft(event.target.value)} />
@@ -278,7 +299,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           {f.unit_options.length ? f.unit_options.map((unit) => <div key={unit} className="flex items-center justify-between gap-3 px-3 py-2 text-sm"><span>{unit}</span><Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${unit}`} onClick={() => setF((current) => ({ ...current, unit_options: current.unit_options.filter((item) => item !== unit) }))}><Trash2 className="size-4" /></Button></div>) : <div className="p-3 text-sm text-muted-foreground">No units configured. Add a unit before saving product details.</div>}
         </div>
       </Panel>
-      {(isDirector || isManager) && <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6 2xl:col-span-2" data-testid="settings-sales-targets">
+      {(isDirector || isManager) && <Panel id="sales-targets" className="grid min-w-0 content-start gap-4 p-5 sm:p-6 2xl:col-span-2" data-testid="settings-sales-targets">
         <div><h2 className="text-base font-semibold">Monthly sales targets</h2><p className="mt-1 text-xs text-muted-foreground">Set one INR target per manager and month. Targets are compared with posted invoices excluding GST.</p></div>
         {isDirector ? <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr_1fr_auto] sm:items-end">
           <Field label="Sales / Product Manager"><select className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm" value={targetManagerId} onChange={(event) => setTargetManagerId(event.target.value)}><option value="">Select manager</option>{(managersQ.data ?? []).map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}</select></Field>
@@ -305,13 +326,20 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
         <p className="text-xs text-muted-foreground">Save settings to apply target changes. {isDirector ? "A target for a manager and month replaces any previous value for that same period." : "Only your own monthly target is shown and changed here."}</p>
       </Panel>}
       </div>
-      </SettingsSection>
-      <SettingsSection title="Task automation" description="Configure follow-up rules, priorities, and employee assignments." icon={<SlidersHorizontal className="size-4" />} testId="settings-section-task-automation">
+      </SettingsSection>}
+      {activeSection === "recycle-bin" && isDirector && <SettingsSection id="settings-section-recycle-bin" title="Recycle bin and retention" description="Set how long deleted CRM records remain available for restoration." icon={<Archive className="size-4" />} testId="settings-section-recycle-bin">
+        <Panel id="recycle-retention" className="grid min-w-0 gap-4 p-5 sm:p-6" data-testid="settings-recycle-bin-retention">
+          <div><h2 className="text-base font-semibold">Recycle bin retention period</h2><p className="mt-1 text-xs text-muted-foreground">Deleted records and attachments can be restored until this period expires. Expired items are permanently removed automatically.</p></div>
+          <Field label="Keep deleted items for (days)"><Input data-testid="settings-recycle-bin-retention-days" type="number" min={1} max={3650} step={1} value={f.recycle_bin_retention_days} onChange={(event) => setF({ ...f, recycle_bin_retention_days: Math.min(3650, Math.max(1, Number(event.target.value || 1))) })} /></Field>
+          <p className="text-xs text-muted-foreground">Default: 60 days. Changes apply to items deleted after you save these settings.</p>
+        </Panel>
+      </SettingsSection>}
+      {activeSection === "automation" && <SettingsSection id="settings-section-task-automation" title="Task automation" description="Configure follow-up rules, priorities, and employee assignments." icon={<SlidersHorizontal className="size-4" />} testId="settings-section-task-automation">
         <TaskAutomationSettings />
-      </SettingsSection>
-      <SettingsSection title="Email and notifications" description="Notifications go to your EzyCRM account email using the company's shared SMTP service." icon={<Mail className="size-4" />} testId="settings-section-email">
+      </SettingsSection>}
+      {activeSection === "notifications" && <SettingsSection id="settings-section-email" title="Email and notifications" description="Notifications go to your EzyCRM account email using the company's shared SMTP service." icon={<Mail className="size-4" />} testId="settings-section-email">
       <div className="grid min-w-0 gap-5">
-      <Panel className="grid min-w-0 gap-3 p-5 sm:p-6" data-testid="settings-daily-focus">
+      <Panel id="notification-focus" className="grid min-w-0 gap-3 p-5 sm:p-6" data-testid="settings-daily-focus">
         <label className="flex items-start gap-3">
           <Checkbox checked={dailyFocusEnabled} disabled={focusPreference.isPending} onCheckedChange={(checked) => {
             const enabled = checked === true;
@@ -320,7 +348,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           <span className="grid gap-1"><span className="text-sm font-semibold">Show my Daily Focus popup after login</span><span className="text-xs text-muted-foreground">A positive, personalized shortlist of urgent tasks and high-priority sales or project actions. You can still review all actions on Overview.</span></span>
         </label>
       </Panel>
-      <Panel className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
+      <Panel id="notification-address" className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
         <div><h2 className="text-base font-semibold">Your notification address</h2><p className="mt-1 text-xs text-muted-foreground">Task assignment alerts and reminder digests are sent individually to the email on your user account.</p></div>
         <div className="rounded-lg border border-border bg-muted/30 px-3 py-2.5 text-sm" data-testid="settings-account-email">{user.email}</div>
         <p className="text-xs text-muted-foreground">To change this address, ask an administrator to update your user account. Outbound mail uses shared company SMTP credentials, which only administrators can configure.</p>
@@ -330,9 +358,9 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
         </div>}
       </Panel>
       </div>
-      </SettingsSection>
-      {isDirector && <SettingsSection title="Backup and recovery" description="Download a backup or validate and restore CRM data." icon={<Database className="size-4" />} testId="settings-section-backup">
-      <Panel className="grid min-w-0 gap-4 p-5 sm:p-6" testId="settings-backup-panel">
+      </SettingsSection>}
+      {activeSection === "backup" && isDirector && <SettingsSection id="settings-section-backup" title="Backup and recovery" description="Download a backup or validate and restore CRM data." icon={<Database className="size-4" />} testId="settings-section-backup">
+      <Panel id="backup-download" className="grid min-w-0 gap-4 p-5 sm:p-6" testId="settings-backup-panel">
           <div className="flex items-center gap-2"><Database className="size-4 text-sky-500" /><h2 className="text-base font-semibold">CRM backup</h2></div>
           <p className="text-sm text-muted-foreground">Download all CRM records, product and customer masters, company settings, and numbering counters as a versioned JSON file.</p>
           <p className="text-xs text-muted-foreground">User passwords and active login sessions are excluded. Store the downloaded file securely; it contains customer and commercial data.</p>
@@ -341,7 +369,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           </Button>
           {user.role !== "admin" && <p className="text-xs text-muted-foreground">Administrator access is required to download a backup.</p>}
           <div className="my-1 border-t border-border" />
-          <div><h3 className="text-sm font-semibold">Restore from a backup</h3><p className="mt-1 text-xs text-muted-foreground">This replaces CRM records, company settings, numbering, and audit history. User accounts and sessions are kept. Validate the file and review its record counts before confirming.</p></div>
+          <div id="backup-restore" className="scroll-mt-24"><h3 className="text-sm font-semibold">Restore from a backup</h3><p className="mt-1 text-xs text-muted-foreground">This replaces CRM records, company settings, numbering, and audit history. User accounts and sessions are kept. Validate the file and review its record counts before confirming.</p></div>
           <Field label="EzyCRM JSON backup">
             <Input type="file" accept=".json,application/json" disabled={restorePending || user.role !== "admin"} onChange={(event) => void selectRestoreFile(event.target.files?.[0])} data-testid="settings-backup-restore-file" />
           </Field>
@@ -356,24 +384,26 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           </>}
         </Panel>
       </SettingsSection>}
-      <div className="sticky bottom-2 z-20 flex justify-end rounded-xl border border-border bg-background/95 p-3 shadow-lg backdrop-blur lg:col-span-2">
+      <div className={`sticky bottom-0 z-10 flex justify-between gap-3 rounded-xl border border-border bg-background/95 p-3 pr-14 shadow-lg backdrop-blur ${activeSection === "integrations" ? "hidden" : ""}`}>
+        <span className="hidden self-center text-xs text-muted-foreground sm:block">Changes apply across your EzyCRM workspace.</span>
         <Button type="submit" data-testid="settings-save-button" disabled={m.isPending}>
           <Save className="size-4" /> {m.isPending ? "Saving…" : "Save settings"}
         </Button>
       </div>
     </form>
-    {isDirector && <div className="mt-5">
-      <SettingsSection title="Service integrations" description="Shared SMTP email delivery and Google Calendar OAuth." icon={<PlugZap className="size-4" />} testId="settings-section-integrations">
+    {isDirector && <div className={activeSection === "integrations" ? "" : "hidden"}>
+      <SettingsSection id="settings-section-integrations" title="Service integrations" description="Shared SMTP email delivery and Google Calendar OAuth." icon={<PlugZap className="size-4" />} testId="settings-section-integrations">
         <IntegrationSettings />
       </SettingsSection>
     </div>}
+    </div></div>
     </>
   );
 }
 
 export default function Settings() {
   const { user } = useAuth();
-  const q = useQuery({ queryKey: ["settings"], queryFn: () => apiGet<SettingsOut>("/settings") });
+  const q = useQuery({ queryKey: ["settings"], queryFn: () => apiGet<SettingsOut>("/settings"), staleTime: 5 * 60 * 1000, refetchOnWindowFocus: false, retry: false });
   return (
     <div>
       <PageHeader eyebrow="Configuration" title="Settings" subtitle={user.role === "admin" ? "Manage company information, sales workflows, automation, notifications, integrations, and backups." : "Manage shared company and sales settings, task automation, and your email notifications."} />

@@ -17,6 +17,9 @@ class IntegrationConfigurationInput(BaseModel):
     google_client_secret: str = Field(default="", max_length=1000)
     google_redirect_uri: str = Field(default="", max_length=1000, pattern=r"^$|^https?://[^\s]+$")
     clear_google_client_secret: bool = False
+    woocommerce_webhook_secret: str = Field(default="", max_length=1000)
+    clear_woocommerce_webhook_secret: bool = False
+    woocommerce_lead_owner_id: str = Field(default="", max_length=100)
 
 
 class IntegrationConfigurationOut(BaseModel):
@@ -34,6 +37,8 @@ class IntegrationConfigurationOut(BaseModel):
     encryption_key_configured: bool
     smtp_configured: bool
     google_oauth_configured: bool
+    woocommerce_webhook_secret_configured: bool
+    woocommerce_lead_owner_id: str
 
 
 class ConfigurationTestResult(BaseModel):

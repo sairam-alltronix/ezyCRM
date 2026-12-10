@@ -22,6 +22,7 @@ def normalized(value: str) -> str:
 
 class BrandInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
+    product_manager_id: str | None = None
 
     @field_validator("name")
     @classmethod
@@ -34,6 +35,7 @@ class BrandInput(BaseModel):
 
 class Brand(BrandInput):
     id: str = Field(default_factory=_id)
+    product_manager_name: str = ""
     created_at: datetime = Field(default_factory=_now)
 
 

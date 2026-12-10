@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronDown, FileInput, GitBranch, Printer, Save, Send } from "lucide-react";
+import { ArrowLeft, ChevronDown, Copy, FileInput, GitBranch, Printer, Save, Send } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -107,6 +107,9 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           <div className="flex min-w-0 flex-wrap items-center gap-2">
           <ReminderDialog entityType="quote" entityId={quote.id} entityLabel={`${quote.number} · ${quote.customer_company}`} defaultTitle={`Follow up on ${quote.number}`} triggerTestId="quote-reminder-button" />
           <WhatsAppFollowUp phone={quote.customer?.contact_phone ?? ""} contactName={quote.customer?.contact_name ?? ""} companyName={quote.customer_company} recordLabel={`${quote.number}${quote.subject ? ` (${quote.subject})` : ""}`} updates={quote.history} fallbackUpdate={quote.subject} testId="quote-whatsapp-followup" />
+          <Link to={`/quotes/new?duplicateId=${encodeURIComponent(quote.id)}`} data-testid="quote-duplicate-button" className={buttonVariants({ variant: "outline", size: "sm" })}>
+            <Copy className="size-3.5" /> Duplicate quote
+          </Link>
           <Link to={`/print/quote/${quote.id}`} target="_blank" data-testid="quote-print-button" className={buttonVariants({ variant: "default", size: "sm" })}>
             <Printer className="size-3.5" /> Print quotation
           </Link>

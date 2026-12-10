@@ -24,9 +24,9 @@ export function PageHeader({ eyebrow, title, subtitle, actions }: { eyebrow: str
   );
 }
 
-export function Panel({ children, className, testId }: { children: ReactNode; className?: string; testId?: string }) {
+export function Panel({ children, className, testId, id }: { children: ReactNode; className?: string; testId?: string; id?: string }) {
   return (
-    <section data-testid={testId} className={cn("min-w-0 rounded-xl border border-border bg-card animate-rise", className)}>
+    <section id={id} data-testid={testId} className={cn("min-w-0 scroll-mt-24 rounded-xl border border-border bg-card animate-rise", className)}>
       {children}
     </section>
   );
