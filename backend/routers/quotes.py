@@ -1,27 +1,69 @@
 from datetime import date, datetime, timedelta, timezone
 from html import escape
 import re
+import uuid
 from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 
 from lib.auth import current_user
-from lib.crud import add_note, audit_created, audit_updated, current_record_owner_id, delete_or_404, get_or_404, list_docs, next_number, next_quote_number, project_or_400, resolve_customer_id, set_status, stamp_owner, scoped_query, record_audit
+from lib.crud import audit_created, audit_updated, current_record_owner_id, delete_or_404, get_or_404, list_docs, next_number, next_quote_number, project_or_400, resolve_customer_id, set_status, stamp_owner, scoped_query, record_audit
 from lib.dates import today_iso
 from lib.order_values import customer_order_amounts_by_quote
 from lib.db import db
 from lib.email import send_email
 from lib.quotation_pdf import build_quote_pdf
 from models.crm import (
-    QUOTE_STATUSES, HistoryEvent, Quote, QuoteInput, QuoteRevise,
+    QUOTE_STATUSES, HistoryEvent, Quote, QuoteFollowUpInput, QuoteFollowUpUpdate, QuoteInput, QuoteReplyInput, QuoteConversationReply, QuoteRevise,
     LOST_REASONS, LineItem, MarginReport, MarginRow, NoteInput, Project, ProjectConversionInput, Reminder, QuoteRevision, StatusUpdate, QuotePricingIntelligence, QuotePriceHistoryItem, compute_totals, landed_factor, price_items,
     unit_cost_inr, SendResult,
 )
+from models.auth import UserPublic
 from routers.overview import selected_manager_owner, load_settings
 from routers.google_calendar import sync_reminder_calendar
+from lib.task_notifications import notify_task_assigned
 
 
 router = APIRouter(tags=["quotes"])
+
+
+async def _quote_conversation_members(doc: dict) -> list[dict]:
+    """Active people attached to this quote's project or already participating in it."""
+    ids = {value for value in (doc.get("owner_id"),) if value}
+    if doc.get("project_id"):
+        project = await db.projects.find_one({"id": doc["project_id"]}, {"_id": 0, "team_member_ids": 1, "owner_id": 1})
+        if project:
+            ids.update(project.get("team_member_ids", []))
+            if project.get("owner_id"):
+                ids.add(project["owner_id"])
+    for update in doc.get("updates", []):
+        ids.update(value for value in (update.get("user_id"), update.get("assigned_to_id")) if value)
+        for reply in update.get("replies", []):
+            if reply.get("user_id"):
+                ids.add(reply["user_id"])
+    for event in doc.get("history", []):
+        if event.get("user_id"):
+            ids.add(event["user_id"])
+        for reply in event.get("replies", []):
+            if reply.get("user_id"):
+                ids.add(reply["user_id"])
+    if not ids:
+        return []
+    return await db.users.find({"id": {"$in": list(ids)}, "is_active": True}, {"_id": 0}).to_list(500)
+
+
+async def _notify_quote_mentions(doc: dict, update_id: str, mention_ids: list[str], actor: dict, message: str) -> None:
+    valid_ids = {member["id"] for member in await _quote_conversation_members(doc)}
+    recipients = set(mention_ids) & valid_ids - {actor.get("id")}
+    for recipient_id in recipients:
+        await db.task_notifications.insert_one({
+            "id": str(uuid.uuid4()), "recipient_id": recipient_id,
+            "notification_type": "quote_mentioned", "quote_id": doc["id"],
+            "quote_number": doc.get("number", ""), "quote_company": doc.get("customer_company", ""),
+            "quote_update_id": update_id, "task_title": (message or "").strip()[:180],
+            "assigned_by_name": actor.get("name", "A teammate"),
+            "created_at": datetime.now(timezone.utc), "read_at": None, "dismissed": False,
+        })
 
 
 def _same_company(left: str, right: str) -> bool:
@@ -496,13 +538,6 @@ async def update_quote(id: str, body: QuoteInput):
         body.customer_id or inherited_customer_id,
     )
     update["customer_id"] = body.customer_id
-    priced_items = [item.model_dump() for item in body.items]
-    current_items = current.get("items", [])
-    pricing_fields = ("usd_rate", "eur_rate", "freight_percent", "duty_percent", "clearing_percent")
-    prices_changed = priced_items != current_items or any(
-        float(getattr(body, field, 0) or 0) != float(current.get(field, 0) or 0)
-        for field in pricing_fields
-    )
     now = datetime.now(timezone.utc)
     set_values = {
         **update,
@@ -511,20 +546,7 @@ async def update_quote(id: str, body: QuoteInput):
         "totals": compute_totals(body.items).model_dump(),
         "updated_at": now,
     }
-    update_ops: dict[str, Any] = {"$set": set_values}
-    if prices_changed:
-        next_revision = int(current.get("revision", 1)) + 1
-        snapshot = QuoteRevision(
-            revision=current.get("revision", 1), items=current_items, totals=current["totals"],
-            usd_rate=current.get("usd_rate", 0), eur_rate=current.get("eur_rate", 0),
-            freight_percent=current.get("freight_percent", 0), duty_percent=current.get("duty_percent", 0),
-            clearing_percent=current.get("clearing_percent", 0),
-            note=f"Price snapshot before Rev {next_revision}", created_at=current.get("updated_at", now),
-        )
-        set_values["revision"] = next_revision
-        event = HistoryEvent(status=current.get("status", "draft"), note=f"Pricing updated · saved as Rev {next_revision}", at=now)
-        update_ops["$push"] = {"revisions": snapshot.model_dump(), "history": event.model_dump()}
-    await db.quotes.update_one({"id": id}, update_ops)
+    await db.quotes.update_one({"id": id}, {"$set": set_values})
     updated = await get_or_404("quotes", id)
     await audit_updated("quotes", current, updated)
     return Quote(**updated)
@@ -592,15 +614,37 @@ async def convert_quote_to_project(id: str, body: ProjectConversionInput = Proje
     return Quote(**updated_quote)
 
 
+@router.get("/quotes/{id}/conversation-members", response_model=list[UserPublic])
+async def quote_conversation_members(id: str, user: dict = Depends(current_user)):
+    doc = await get_or_404("quotes", id, "Quote")
+    members = await _quote_conversation_members(doc)
+    if user.get("id") not in {member["id"] for member in members}:
+        members.append(await db.users.find_one({"id": user["id"]}, {"_id": 0}))
+    return [UserPublic(**member) for member in members if member]
+
+
 @router.post("/quotes/{id}/updates", response_model=Quote)
-async def add_quote_update(id: str, body: NoteInput, user: dict = Depends(current_user)):
-    """Follow-up note on the quote timeline (status unchanged). Optional next follow-up date
-    updates the quote and replaces its open follow-up reminder."""
-    note = body.note.strip() + (f" · next follow-up {body.follow_up_date}" if body.follow_up_date else "")
-    doc = await add_note("quotes", id, note, "Quote", actor=user)
+async def add_quote_update(id: str, body: QuoteFollowUpInput, user: dict = Depends(current_user)):
+    """Add a separate, editable quote follow-up post without changing the tracking timeline."""
+    doc = await get_or_404("quotes", id, "Quote")
+    target_id = body.assigned_to_id or user["id"]
+    target = await db.users.find_one({"id": target_id, "is_active": True}, {"_id": 0, "id": 1, "name": 1, "role": 1, "manager_id": 1})
+    if not target:
+        raise HTTPException(status_code=422, detail="Select an active employee")
+    if user.get("role") == "manager" and target_id != user["id"] and (target.get("role") != "coordinator" or target.get("manager_id") != user["id"]):
+        raise HTTPException(status_code=403, detail="Managers can assign follow-ups only to their own coordinators")
+    if user.get("role") == "coordinator" and target_id != user["id"]:
+        raise HTTPException(status_code=403, detail="Coordinators can assign follow-ups only to themselves")
+    if user.get("role") not in {"admin", "manager", "coordinator"} and target_id != user["id"]:
+        raise HTTPException(status_code=403, detail="You can assign follow-ups only to yourself")
+    member_ids = {member["id"] for member in await _quote_conversation_members(doc)} | {user["id"], target_id}
+    mentions = list(dict.fromkeys(value for value in body.mentions if value in member_ids))
+    update = QuoteFollowUpUpdate(note=body.note.strip(), user_id=user.get("id"), user_name=user.get("name", ""), assigned_to_id=target_id, assigned_to_name=target.get("name", ""), mentions=mentions).model_dump()
+    await db.quotes.update_one(scoped_query({"id": id}), {"$push": {"updates": update}})
+    await _notify_quote_mentions(doc, update["id"], mentions, user, body.note)
     if body.follow_up_date:
         title = f"Follow up on {doc['number']}"
-        await db.quotes.update_one({"id": id}, {"$set": {"follow_up_date": body.follow_up_date}})
+        await db.quotes.update_one(scoped_query({"id": id}), {"$set": {"follow_up_date": body.follow_up_date}})
         old_reminders = await db.reminders.find(
             scoped_query({"entity_id": id, "done": False, "title": title}), {"_id": 0}
         ).to_list(2000)
@@ -610,15 +654,93 @@ async def add_quote_update(id: str, body: NoteInput, user: dict = Depends(curren
                 scoped_query({"id": old["id"]}),
                 {"$set": {"done": True, "done_at": datetime.now(timezone.utc), **sync_updates}},
             )
+        owner_id = user.get("manager_id") if user.get("role") == "coordinator" else user.get("id")
+        if user.get("role") == "admin":
+            owner_id = target.get("manager_id") if target.get("role") == "coordinator" else target_id if target.get("role") == "manager" else None
         r = Reminder(title=title, due_date=body.follow_up_date, due_time=body.follow_up_time, entity_type="quote", entity_id=id,
-                     entity_label=f"{doc['number']} · {doc['customer_company']}", notes=body.note.strip()[:300])
+                     entity_label=f"{doc['number']} · {doc['customer_company']}", notes=body.note.strip()[:300], assigned_to_id=target_id, assigned_to_name=target.get("name", ""), owner_id=owner_id)
         stored_reminder = stamp_owner(r.model_dump())
         stored_reminder.update(await sync_reminder_calendar(stored_reminder, user["id"]))
         await db.reminders.insert_one(stored_reminder)
-        updated = await get_or_404("quotes", id)
-        await audit_updated("quotes", doc, updated, "follow_up_scheduled")
-        doc = updated
-    return Quote(**doc)
+        if target_id != user["id"]:
+            await notify_task_assigned(stored_reminder, target_id, user.get("name", "A teammate"))
+    return Quote(**await get_or_404("quotes", id))
+
+
+@router.post("/quotes/{id}/updates/{update_id}/replies", response_model=Quote)
+async def reply_to_quote_update(id: str, update_id: str, body: QuoteReplyInput, user: dict = Depends(current_user)):
+    doc = await get_or_404("quotes", id, "Quote")
+    members = await _quote_conversation_members(doc)
+    member_ids = {member["id"] for member in members} | {user["id"]}
+    mentions = list(dict.fromkeys(value for value in body.mentions if value in member_ids))
+    reply = QuoteConversationReply(note=body.note.strip(), user_id=user.get("id"), user_name=user.get("name", ""), mentions=mentions).model_dump()
+    updates = doc.get("updates", [])
+    match = next((entry for entry in updates if entry.get("id") == update_id), None)
+    if match:
+        match.setdefault("replies", []).append(reply)
+        changes = {"updates": updates}
+    elif update_id.startswith("legacy-") and update_id.removeprefix("legacy-").isdigit():
+        history = doc.get("history", [])
+        index = int(update_id.removeprefix("legacy-"))
+        if index >= len(history) or not (history[index].get("user_id") or history[index].get("user_name")):
+            raise HTTPException(status_code=404, detail="Quote update not found")
+        history[index].setdefault("replies", []).append(reply)
+        changes = {"history": history}
+    else:
+        raise HTTPException(status_code=404, detail="Quote update not found")
+    await db.quotes.update_one(scoped_query({"id": id}), {"$set": changes})
+    await _notify_quote_mentions(doc, update_id, mentions, user, body.note)
+    return Quote(**await get_or_404("quotes", id))
+
+
+@router.patch("/quotes/{id}/updates/{update_id}", response_model=Quote)
+async def edit_quote_update(id: str, update_id: str, body: NoteInput, user: dict = Depends(current_user)):
+    """Edit a posted quote follow-up without adding an event to quote tracking."""
+    doc = await get_or_404("quotes", id, "Quote")
+    updates = doc.get("updates", [])
+    match = next((entry for entry in updates if entry.get("id") == update_id), None)
+    if match:
+        if match.get("user_id") != user.get("id"):
+            raise HTTPException(status_code=403, detail="You can edit only messages you posted")
+        match["note"] = body.note.strip()
+        changes = {"updates": updates}
+    elif update_id.startswith("legacy-") and update_id.removeprefix("legacy-").isdigit():
+        history = doc.get("history", [])
+        index = int(update_id.removeprefix("legacy-"))
+        if index >= len(history) or not (history[index].get("user_id") or history[index].get("user_name")):
+            raise HTTPException(status_code=404, detail="Quote update not found")
+        if history[index].get("user_id") != user.get("id"):
+            raise HTTPException(status_code=403, detail="You can edit only messages you posted")
+        history[index]["note"] = body.note.strip()
+        changes = {"history": history}
+    else:
+        raise HTTPException(status_code=404, detail="Quote update not found")
+    await db.quotes.update_one(scoped_query({"id": id}), {"$set": changes})
+    return Quote(**await get_or_404("quotes", id))
+
+
+@router.delete("/quotes/{id}/updates/{update_id}", response_model=Quote)
+async def delete_quote_update(id: str, update_id: str, user: dict = Depends(current_user)):
+    """Delete a quote follow-up post without changing quote status tracking."""
+    doc = await get_or_404("quotes", id, "Quote")
+    updates = doc.get("updates", [])
+    match = next((entry for entry in updates if entry.get("id") == update_id), None)
+    if match:
+        if match.get("user_id") != user.get("id"):
+            raise HTTPException(status_code=403, detail="You can delete only messages you posted")
+        changes = {"updates": [entry for entry in updates if entry.get("id") != update_id]}
+    elif update_id.startswith("legacy-") and update_id.removeprefix("legacy-").isdigit():
+        history = doc.get("history", [])
+        index = int(update_id.removeprefix("legacy-"))
+        if index >= len(history) or not (history[index].get("user_id") or history[index].get("user_name")):
+            raise HTTPException(status_code=404, detail="Quote update not found")
+        if history[index].get("user_id") != user.get("id"):
+            raise HTTPException(status_code=403, detail="You can delete only messages you posted")
+        changes = {"history": [entry for row_index, entry in enumerate(history) if row_index != index]}
+    else:
+        raise HTTPException(status_code=404, detail="Quote update not found")
+    await db.quotes.update_one(scoped_query({"id": id}), {"$set": changes})
+    return Quote(**await get_or_404("quotes", id))
 
 
 @router.post("/quotes/{id}/revise", response_model=Quote)

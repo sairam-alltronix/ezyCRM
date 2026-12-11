@@ -62,12 +62,22 @@ class Totals(BaseModel):
     total: float
 
 
+class QuoteConversationReply(BaseModel):
+    id: str = Field(default_factory=_id)
+    note: str = Field(min_length=1, max_length=2000)
+    user_id: Optional[str] = None
+    user_name: str = ""
+    mentions: list[str] = Field(default_factory=list)
+    at: datetime = Field(default_factory=_now)
+
+
 class HistoryEvent(BaseModel):
     status: str
     note: str = ""
     at: datetime = Field(default_factory=_now)
     user_id: str | None = None
     user_name: str | None = None
+    replies: list[QuoteConversationReply] = Field(default_factory=list)
 
 
 class NoteInput(BaseModel):
@@ -363,6 +373,28 @@ class QuoteRevision(BaseModel):
     created_at: datetime = Field(default_factory=_now)
 
 
+class QuoteFollowUpInput(NoteInput):
+    assigned_to_id: Optional[str] = None
+    mentions: list[str] = Field(default_factory=list)
+
+
+class QuoteReplyInput(BaseModel):
+    note: str = Field(min_length=1, max_length=2000)
+    mentions: list[str] = Field(default_factory=list)
+
+
+class QuoteFollowUpUpdate(BaseModel):
+    id: str = Field(default_factory=_id)
+    note: str = Field(min_length=1, max_length=2000)
+    user_id: Optional[str] = None
+    user_name: str = ""
+    assigned_to_id: Optional[str] = None
+    assigned_to_name: str = ""
+    mentions: list[str] = Field(default_factory=list)
+    replies: list[QuoteConversationReply] = Field(default_factory=list)
+    at: datetime = Field(default_factory=_now)
+
+
 class Quote(QuoteInput):
     id: str = Field(default_factory=_id)
     number: str = ""
@@ -378,6 +410,7 @@ class Quote(QuoteInput):
     lost_competitor_currency: Literal["INR", "USD", "EUR"] = "INR"
     totals: Totals
     revisions: list[QuoteRevision] = []
+    updates: list[QuoteFollowUpUpdate] = Field(default_factory=list)
     created_at: datetime = Field(default_factory=_now)
     updated_at: datetime = Field(default_factory=_now)
     history: list[HistoryEvent] = []
@@ -607,7 +640,7 @@ class ReminderOut(Reminder):
 class TaskNotification(BaseModel):
     id: str = Field(default_factory=_id)
     recipient_id: str
-    notification_type: Literal["task_assigned", "project_assigned", "lead_available"] = "task_assigned"
+    notification_type: Literal["task_assigned", "project_assigned", "lead_available", "quote_mentioned"] = "task_assigned"
     lead_id: Optional[str] = None
     lead_company: str = ""
     lead_requirement: str = ""
@@ -619,6 +652,10 @@ class TaskNotification(BaseModel):
     project_id: Optional[str] = None
     project_number: str = ""
     project_name: str = ""
+    quote_id: Optional[str] = None
+    quote_number: str = ""
+    quote_company: str = ""
+    quote_update_id: Optional[str] = None
     assigned_by_name: str = ""
     created_at: datetime = Field(default_factory=_now)
     read_at: Optional[datetime] = None

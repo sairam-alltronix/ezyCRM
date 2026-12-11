@@ -37,12 +37,15 @@ async def create_pi(body: PIInput):
         raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected project")
     if not project and quote and quote.get("project_id"):
         project = await project_or_400(quote["project_id"])
+    selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
+    if body.customer_id and not selected_customer:
+        raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
     reference = f"PI {body.number}" if body.document_type == "pi" else f"Sales Order / OA {body.oa_number}"
     note = reference + (f", OA {body.oa_number}" if body.document_type == "pi" and body.oa_number else "")
     pi = ProformaInvoice(
         **{**body.model_dump(), "project_id": project["id"] if project else None,
-           "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id")},
-        customer_company=(project or {}).get("customer_company") or (quote or {}).get("customer_company", ""),
+           "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id") or (selected_customer or {}).get("id")},
+        customer_company=(project or {}).get("customer_company") or (quote or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
         project_name=(project or {}).get("name") or (quote or {}).get("project_name", ""),
         history=[HistoryEvent(status="sent", note=note)],
     )
@@ -69,10 +72,13 @@ async def update_pi(id: str, body: PIInput):
         raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected project")
     if not project and quote and quote.get("project_id"):
         project = await project_or_400(quote["project_id"])
+    selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
+    if body.customer_id and not selected_customer:
+        raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
     await db.proforma_invoices.update_one({"id": id}, {"$set": {
         **body.model_dump(), "project_id": project["id"] if project else None,
-        "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id"),
-        "customer_company": (project or {}).get("customer_company") or (quote or {}).get("customer_company", ""),
+        "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id") or (selected_customer or {}).get("id"),
+        "customer_company": (project or {}).get("customer_company") or (quote or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
         "project_name": (project or {}).get("name") or (quote or {}).get("project_name", ""),
     }})
     await _mark_quote_won(body.quote_id, body.number if body.document_type == "pi" else body.oa_number)

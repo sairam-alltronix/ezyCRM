@@ -223,6 +223,32 @@ async def add_project_update(id: str, body: NoteInput, user: dict = Depends(curr
     return Project(**await add_note("projects", id, body.note, "Project", actor=user))
 
 
+@router.patch("/projects/{id}/updates/{update_index}", response_model=Project)
+async def edit_project_update(id: str, update_index: int, body: NoteInput, user: dict = Depends(current_user)):
+    project = await get_or_404("projects", id, "Project")
+    history = project.get("history", [])
+    if update_index < 0 or update_index >= len(history) or not (history[update_index].get("user_id") or history[update_index].get("user_name")):
+        raise HTTPException(status_code=404, detail="Project update not found")
+    if history[update_index].get("user_id") != user.get("id"):
+        raise HTTPException(status_code=403, detail="You can edit only project updates you posted")
+    history[update_index]["note"] = body.note.strip()
+    await db.projects.update_one(scoped_query({"id": id}), {"$set": {"history": history}})
+    return Project(**await get_or_404("projects", id, "Project"))
+
+
+@router.delete("/projects/{id}/updates/{update_index}", response_model=Project)
+async def delete_project_update(id: str, update_index: int, user: dict = Depends(current_user)):
+    project = await get_or_404("projects", id, "Project")
+    history = project.get("history", [])
+    if update_index < 0 or update_index >= len(history) or not (history[update_index].get("user_id") or history[update_index].get("user_name")):
+        raise HTTPException(status_code=404, detail="Project update not found")
+    if history[update_index].get("user_id") != user.get("id"):
+        raise HTTPException(status_code=403, detail="You can delete only project updates you posted")
+    history.pop(update_index)
+    await db.projects.update_one(scoped_query({"id": id}), {"$set": {"history": history}})
+    return Project(**await get_or_404("projects", id, "Project"))
+
+
 @router.delete("/projects/{id}")
 async def delete_project(id: str):
     if await db.invoices.find_one(scoped_query({"project_id": id, "status": {"$in": ["posted", "cancelled"]}}), {"_id": 1}):

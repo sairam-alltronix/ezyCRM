@@ -14,7 +14,7 @@ import { AuditTimeline, HistoryTimeline } from "@/components/Execution";
 import { StatusMenu } from "@/components/StatusBadge";
 import { ReminderDialog } from "@/components/ReminderDialog";
 import { DeleteButton } from "@/components/DeleteButton";
-import { UpdateBox } from "@/components/UpdateBox";
+import { QuoteFollowUpBox } from "@/components/UpdateBox";
 import { PIDialog, useSettings } from "@/components/forms";
 import { MarginWarning, PricingFields } from "@/components/QuotePricing";
 import { cn } from "@/lib/utils";
@@ -30,6 +30,10 @@ import type { Customer } from "@/lib/types";
 function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string }) {
   const nav = useNavigate();
   const { user } = useAuth();
+  const quoteUpdates = [
+    ...quote.history.flatMap((entry, index) => entry.user_id || entry.user_name ? [{ id: `legacy-${index}`, note: entry.note, user_id: entry.user_id, user_name: entry.user_name ?? "", at: entry.at, replies: entry.replies ?? [], legacy: true }] : []),
+    ...(quote.updates ?? []),
+  ].sort((left, right) => left.at.localeCompare(right.at));
   const audit = useQuery({
     queryKey: ["audit-logs", "quotes", quote.id],
     queryFn: () => apiGet<AuditLogEntry[]>(`/audit-logs?entity_type=quotes&entity_id=${encodeURIComponent(quote.id)}&limit=100`),
@@ -70,8 +74,9 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
     });
   }, [customers.data, quote.customer_company, quote.customer_id, quote.project_name]);
   const [openRev, setOpenRev] = useState<number | null>(null);
+  const [showMoreRevisions, setShowMoreRevisions] = useState(false);
   const save = useCrmMutation((b: QuoteInput) => apiPut<Quote>(`/quotes/${quote.id}`, b), {
-    onSuccess: (updated) => toast.success(updated.revision > quote.revision ? `Price changes saved as Rev ${updated.revision}` : "Quote saved"),
+    success: "Changes saved to current revision",
   });
   const sendQuote = useCrmMutation(() => apiPost<SendResult>(`/quotes/${quote.id}/email`), {
     onSuccess: (result) => toast.success(`Quotation emailed to ${result.recipient}`),
@@ -199,17 +204,18 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
               </Button>
             </div>
           </div>
-          <p className="-mt-2 text-xs text-muted-foreground">Changes to prices, quantities, or pricing rates automatically create a new revision and retain the previous version.</p>
+          <p className="-mt-2 text-xs text-muted-foreground">Save changes updates this revision. Use Save as Rev to create a new revision and keep this version in history.</p>
         </Panel>
 
         <div className="grid content-start gap-6 md:grid-cols-3 xl:col-span-12">
-          <Panel testId="quote-revisions">
+          <Panel className="flex h-[390px] min-h-0 flex-col overflow-hidden" testId="quote-revisions">
             <div className="border-b border-border px-5 py-3 text-sm font-semibold">Revision history</div>
             <div className="flex items-center justify-between border-b border-border/60 bg-sky-500/5 px-5 py-3 text-sm">
               <span><span className="font-mono text-sky-300">Rev {quote.revision}</span> <span className="text-xs text-muted-foreground">current · {fmtDateTime(quote.updated_at)}</span></span>
               <span className="font-mono text-inr">{inr(quote.totals.total)}</span>
             </div>
-            {[...quote.revisions].reverse().map((r) => (
+            <div className="min-h-0 flex-1 overflow-y-auto">
+            {[...quote.revisions].reverse().slice(0, showMoreRevisions ? quote.revisions.length : 3).map((r) => (
               <div key={r.revision} className="border-b border-border/60 last:border-0">
                 <button type="button" data-testid={`quote-rev-${r.revision}`} onClick={() => setOpenRev(openRev === r.revision ? null : r.revision)}
                   className="flex w-full items-center justify-between px-5 py-3 text-left text-sm transition-colors duration-150 hover:bg-white/[0.02]">
@@ -233,19 +239,24 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
               </div>
             ))}
             {quote.revisions.length === 0 && <EmptyState text="No earlier revisions." />}
+            {quote.revisions.length > 3 && <div className="border-t border-border/60 px-5 py-2"><button type="button" className="text-xs font-medium text-sky-500 hover:underline" onClick={() => setShowMoreRevisions((value) => !value)}>{showMoreRevisions ? "View less" : "View more"}</button></div>}
+            </div>
           </Panel>
-          <UpdateBox withFollowUp path={`/quotes/${quote.id}`} title="Post a quote follow-up update" testId="quote-update"
-            placeholder="e.g. Called Arjun, comparing with competitor, decision by Friday" />
-          <Panel className="px-5 py-4" testId="quote-history">
+          <Panel className="flex h-[390px] min-h-0 flex-col overflow-hidden px-5 py-4" testId="quote-history">
             <div className="mb-3 text-sm font-semibold">Quote tracking</div>
-            <HistoryTimeline history={quote.history} testId="quote-timeline" />
+            <div className="min-h-0 flex-1 overflow-y-auto pr-1">
+            <HistoryTimeline history={quote.history.filter((entry) => !entry.user_id && !entry.user_name)} testId="quote-timeline" maxItems={3} />
             {(user.role === "admin" || user.role === "manager") && <>
               <div className="my-4 border-t border-border" />
               <div className="mb-3 text-sm font-semibold">Who changed this quote</div>
-              {audit.isError ? <p className="text-xs text-muted-foreground">Change history could not be loaded.</p> : <AuditTimeline entries={audit.data ?? []} testId="quote-audit-timeline" />}
+              {audit.isError ? <p className="text-xs text-muted-foreground">Change history could not be loaded.</p> : <AuditTimeline entries={audit.data ?? []} testId="quote-audit-timeline" maxItems={3} />}
             </>}
+            </div>
           </Panel>
           <AttachmentsPanel entityType="quote" entityId={quote.id} title={`${quote.number} · Rev ${quote.revision}`} />
+          <div className="md:col-span-3">
+            <QuoteFollowUpBox quoteId={quote.id} updates={quoteUpdates} testId="quote-update" />
+          </div>
         </div>
       </div>
       <QuotePriceHistoryDialog

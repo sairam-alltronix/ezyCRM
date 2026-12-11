@@ -264,7 +264,7 @@ export default function ProjectDetail() {
 
             <div className="grid content-start gap-6 xl:col-span-4">
               <UpdateBox path={`/projects/${p.id}`} title="Post a progress update" testId="project-update"
-                placeholder="What's going on? e.g. Customer approved drawings, material expected next week" />
+                placeholder="What's going on? e.g. Customer approved drawings, material expected next week" history={p.history} />
               <Panel testId="project-reminders">
                 <div className="border-b border-border px-5 py-3 text-sm font-semibold">Reminders</div>
                 <ul>

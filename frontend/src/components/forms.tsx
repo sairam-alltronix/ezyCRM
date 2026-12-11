@@ -398,6 +398,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
 export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaInvoice; projectId?: string; fromQuote?: Quote; trigger: ReactElement }) {
   const [open, setOpen] = useState(false);
   const quotes = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes"), enabled: open });
+  const customers = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers"), enabled: open });
   const settings = useSettings();
   const blank = (): PIInput => ({
     document_type: "pi", project_id: fromQuote?.project_id ?? projectId ?? "", quote_id: fromQuote?.id ?? null, number: "", pi_date: today(),
@@ -455,14 +456,15 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
       onOpen={() => setF(pi ? { ...pi, document_type: pi.document_type ?? "pi", oa_amount: pi.oa_amount ?? (pi.document_type === "oa" ? pi.amount : 0) } : blank())} onSubmit={() => (!!f.payment_terms.trim() && (documentType === "pi" ? !!f.number.trim() && !!f.pi_date && (!(f.oa_amount > 0) || (!!f.oa_number.trim() && !!f.oa_date)) : !!f.oa_number.trim() && !!f.oa_date && f.oa_amount > 0) ? m.mutate({ ...f, project_id: f.project_id || null, amount: documentType === "oa" ? f.oa_amount : f.amount }) : void 0)}
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Project (optional)"><ProjectSelect optional testId="pi-project-select" value={f.project_id ?? ""} onChange={(v) => setF({ ...f, project_id: v || null, quote_id: null })} /></Field>
+        <Field label="Project (optional)"><ProjectSelect optional testId="pi-project-select" value={f.project_id ?? ""} onChange={(v, project) => setF({ ...f, project_id: v || null, customer_id: v ? project?.customer_id ?? null : null, quote_id: null })} /></Field>
+        {!f.project_id && !f.quote_id && <Field label="Customer (optional)"><OptionSelect testId="pi-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null }))} /></Field>}
         <Field label="Against quote">
           <OptionSelect
             testId="pi-quote-select" allowNone placeholder="No quote" value={f.quote_id ?? ""}
             options={availableQuotes.map((q) => ({ value: q.id, label: `${q.number} Rev ${q.revision} · ${q.customer_company} · ${inr(q.totals.total)}` }))}
             onChange={(v) => {
               const q = availableQuotes.find((x) => x.id === v);
-              setF({ ...f, quote_id: v || null, project_id: q?.project_id ?? f.project_id, amount: q && !f.amount ? Math.round(q.totals.total) : f.amount });
+              setF({ ...f, quote_id: v || null, project_id: q?.project_id ?? f.project_id, customer_id: q?.customer_id ?? f.customer_id, amount: q && !f.amount ? Math.round(q.totals.total) : f.amount });
             }}
           />
         </Field>

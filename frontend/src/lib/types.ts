@@ -106,6 +106,7 @@ export interface HistoryEvent {
   at: string;
   user_id?: string | null;
   user_name?: string | null;
+  replies?: QuoteConversationReply[];
 }
 
 export type UserRole = "admin" | "staff" | "manager" | "coordinator";
@@ -222,6 +223,7 @@ export interface NoteInput {
   note: string;
   follow_up_date?: string | null;
   follow_up_time?: string;
+  assigned_to_id?: string | null;
 }
 
 export type EntityType = "general" | "lead" | "project" | "quote" | "pi" | "po" | "delivery" | "rma";
@@ -376,6 +378,28 @@ export interface QuoteRevision {
   created_at: string;
 }
 
+export interface QuoteFollowUpUpdate {
+  id: string;
+  note: string;
+  user_id?: string | null;
+  user_name: string;
+  assigned_to_id?: string | null;
+  assigned_to_name?: string;
+  mentions?: string[];
+  replies?: QuoteConversationReply[];
+  at: string;
+  legacy?: boolean;
+}
+
+export interface QuoteConversationReply {
+  id: string;
+  note: string;
+  user_id?: string | null;
+  user_name: string;
+  mentions?: string[];
+  at: string;
+}
+
 export interface Quote extends QuoteInput {
   id: string;
   number: string;
@@ -391,6 +415,7 @@ export interface Quote extends QuoteInput {
   lost_competitor_currency?: "INR" | "USD" | "EUR";
   totals: Totals;
   revisions: QuoteRevision[];
+  updates: QuoteFollowUpUpdate[];
   created_at: string;
   updated_at: string;
   history: HistoryEvent[];
@@ -543,7 +568,7 @@ export interface Reminder extends ReminderInput {
 
 export interface TaskNotification {
   id: string;
-  notification_type: "task_assigned" | "project_assigned" | "lead_available";
+  notification_type: "task_assigned" | "project_assigned" | "lead_available" | "quote_mentioned";
   lead_id?: string | null;
   lead_company?: string;
   lead_requirement?: string;
@@ -555,6 +580,10 @@ export interface TaskNotification {
   project_id?: string | null;
   project_number?: string;
   project_name?: string;
+  quote_id?: string | null;
+  quote_number?: string;
+  quote_company?: string;
+  quote_update_id?: string | null;
   assigned_by_name: string;
   created_at: string;
   read_at: string | null;
