@@ -1,4 +1,4 @@
-import { Boxes, Check, PackagePlus, Pencil, Plus, Search, Trash2 } from "lucide-react";
+import { Boxes, Check, PackagePlus, Pencil, Plus, Search, Trash2, Undo2 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -147,6 +147,33 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
     onChange(next);
     setSelectedRows(new Set());
     setBomOpen(false);
+  };
+  const revertBomToLineItems = () => {
+    if (editingBomIndex === null || !bomComponents.length) return;
+    const bomQuantity = bomForm.qty;
+    if (!window.confirm(`Replace this BOM with ${bomComponents.length} component line${bomComponents.length === 1 ? "" : "s"}? Component quantities will be multiplied by ${bomQuantity} BOM set${bomQuantity === 1 ? "" : "s"}.`)) return;
+    const expandedItems = bomComponents.map((component) => priceItem({
+      ...emptyItem(bomForm.tax_percent, bomForm.margin_percent),
+      product_id: component.product_id,
+      brand: component.brand,
+      model_no: component.model_no,
+      part_number: component.part_number,
+      product: component.product,
+      lead_time: component.lead_time,
+      qty: component.qty * bomQuantity,
+      unit: component.unit,
+      cost_currency: component.cost_currency,
+      cost_price: component.cost_price,
+      margin_percent: bomForm.margin_percent,
+      tax_percent: bomForm.tax_percent,
+      bom_components: [],
+    }, usdRate, landedFactor, eurRate));
+    const next = [...items];
+    next.splice(editingBomIndex, 1, ...expandedItems);
+    onChange(next);
+    setSelectedRows(new Set());
+    setBomOpen(false);
+    setEditingBomIndex(null);
   };
   const low = (it: LineItem) => minMargin > 0 && !!(it.part_number?.trim() || it.product?.trim()) && (it.margin_percent || 0) < minMargin;
   const num = (v: string) => (v === "" ? 0 : Number(v));
@@ -352,15 +379,26 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
             <div className="rounded-lg border border-border">
               <div className="border-b border-border px-3 py-2 text-xs font-semibold">BOM components</div>
               <div className="divide-y divide-border">
-                {editingBomIndex !== null ? bomComponents.map((component, index) => <div key={`${component.product_id ?? component.part_number}-${index}`} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[1fr_110px_auto]">
+                {editingBomIndex !== null ? bomComponents.map((component, index) => {
+                  const componentLine = priceItem({
+                    ...emptyItem(bomForm.tax_percent, bomForm.margin_percent),
+                    product_id: component.product_id, brand: component.brand, model_no: component.model_no,
+                    part_number: component.part_number, product: component.product, lead_time: component.lead_time,
+                    qty: component.qty, unit: component.unit, cost_currency: component.cost_currency,
+                    cost_price: component.cost_price, margin_percent: bomForm.margin_percent,
+                    tax_percent: bomForm.tax_percent, bom_components: [],
+                  }, usdRate, landedFactor, eurRate);
+                  return <div key={`${component.product_id ?? component.part_number}-${index}`} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_150px_110px_auto]">
                   <div className="min-w-0"><div className="truncate text-xs font-medium">{component.part_number || component.model_no || component.product}</div><div className="truncate text-[11px] text-muted-foreground">{component.brand} · {component.product}</div></div>
+                  <div className="text-[11px] tabular-nums"><div className="text-muted-foreground">Purchase / unit</div><div>{money(component.cost_price, component.cost_currency)}</div><div className="text-muted-foreground">Sell / unit: {inr(componentLine.unit_price)}</div><div className="text-muted-foreground">Sell total: {inr(componentLine.unit_price * component.qty)}</div></div>
                   <Field label="Qty per BOM"><Input type="number" min={0.001} step="any" value={component.qty} onChange={(e) => setBomComponents((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, qty: num(e.target.value) } : row))} data-testid={`${testId}-bom-component-qty-${index}`} /></Field>
                   <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove BOM component" onClick={() => setBomComponents((current) => current.filter((_, rowIndex) => rowIndex !== index))}><Trash2 className="size-3.5" /></Button>
-                </div>) : [...selectedRows].sort((a, b) => a - b).map((index) => {
+                </div>}) : [...selectedRows].sort((a, b) => a - b).map((index) => {
                   const item = items[index];
                   if (!item) return null;
-                  return <div key={index} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[1fr_110px]">
+                  return <div key={index} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_150px_110px]">
                     <div className="min-w-0"><div className="truncate text-xs font-medium">{item.part_number || item.model_no || item.product}</div><div className="truncate text-[11px] text-muted-foreground">{item.brand ? `${item.brand} · ` : ""}{item.product}</div></div>
+                    <div className="text-[11px] tabular-nums"><div className="text-muted-foreground">Purchase / unit</div><div>{money(item.cost_price, item.cost_currency)}</div><div className="text-muted-foreground">Sell / unit: {inr(item.unit_price)}</div><div className="text-muted-foreground">Sell total: {inr(item.unit_price * (bomComponentQtys[index] ?? item.qty))}</div></div>
                     <Field label="Qty per BOM"><Input type="number" min={0.001} step="any" value={bomComponentQtys[index] ?? item.qty} onChange={(e) => setBomComponentQtys({ ...bomComponentQtys, [index]: num(e.target.value) })} data-testid={`${testId}-bom-component-qty-${index}`} /></Field>
                   </div>;
                 })}
@@ -376,6 +414,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
             </div>
           </div>
           <DialogFooter>
+            {editingBomIndex !== null && <Button type="button" variant="outline" className="mr-auto" onClick={revertBomToLineItems} disabled={!bomComponents.length} data-testid={`${testId}-bom-revert-to-lines`}><Undo2 className="size-3.5" /> Revert to line items</Button>}
             <Button type="button" variant="outline" onClick={() => setBomOpen(false)}>Cancel</Button>
             <Button type="button" disabled={!bomForm.model_no.trim() || !bomForm.part_number.trim() || !bomForm.product.trim() || !Number.isFinite(bomForm.qty) || bomForm.qty <= 0 || !Number.isFinite(bomForm.margin_percent) || bomForm.margin_percent < 0 || bomForm.margin_percent > 1000 || !Number.isFinite(bomForm.tax_percent) || bomForm.tax_percent < 0 || bomForm.tax_percent > 100 || !bomComponents.length || bomComponents.some((component) => !Number.isFinite(component.qty) || component.qty <= 0) || (editingBomIndex === null && (reserveBomPartNumber.isPending || selectedRows.size < 2))} onClick={createBomLine} data-testid={`${testId}-bom-create-button`}>{editingBomIndex === null ? "Bundle selected lines" : "Save BOM changes"}</Button>
           </DialogFooter>

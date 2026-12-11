@@ -11,7 +11,7 @@ import { EmptyState, Field, PageHeader, Panel } from "@/components/Field";
 import { DeleteButton } from "@/components/DeleteButton";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { money, useCrmMutation } from "@/lib/format";
-import type { Brand, OperationalSettings, Product, ProductInput } from "@/lib/types";
+import type { Brand, OperationalSettings, Product, ProductInput, ProjectSummary, Quote } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 import type { UserPublic } from "@/lib/types";
 
@@ -19,9 +19,20 @@ const blankProduct = (brand_id = ""): ProductInput => ({
   brand_id, model_no: "", part_no: "", description: "", hsn: "", unit: "Nos", cost_currency: "INR", cost_price: 0, bom_components: [],
 });
 
+type BomMasterRow = {
+  part_no: string;
+  model_no: string;
+  description: string;
+  unit: string;
+  brand: string;
+  components: string[];
+  sources: { label: string; href: string }[];
+};
+
 export default function ProductMaster() {
   const [tab, setTab] = useState("products");
   const [search, setSearch] = useState("");
+  const [bomSearch, setBomSearch] = useState("");
   const [productOpen, setProductOpen] = useState(false);
   const [editingProduct, setEditingProduct] = useState<Product | null>(null);
   const [productForm, setProductForm] = useState<ProductInput>(blankProduct());
@@ -32,6 +43,8 @@ export default function ProductMaster() {
   const { user } = useAuth();
   const brandsQuery = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands") });
   const productsQuery = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
+  const quotesQuery = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes") });
+  const projectsQuery = useQuery({ queryKey: ["projects"], queryFn: () => apiGet<ProjectSummary[]>("/projects") });
   const settingsQuery = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const teamQuery = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
   const productManagers = (teamQuery.data ?? []).filter((account) => account.role === "manager" && account.manager_type === "product" && account.is_active);
@@ -52,6 +65,44 @@ export default function ProductMaster() {
     const term = search.trim().toLowerCase();
     return products.filter((p) => !term || `${p.brand_name} ${p.model_no} ${p.part_no} ${p.description}`.toLowerCase().includes(term));
   }, [products, search]);
+  const bomRows = useMemo(() => {
+    const byPartNumber = new Map<string, BomMasterRow>();
+    const add = (item: { part_no?: string; part_number?: string; model_no?: string; description?: string; product?: string; unit?: string; brand?: string; bom_components?: { part_number: string; model_no: string; product: string; brand: string; qty: number; unit: string }[] }, source: { label: string; href: string }) => {
+      const partNumber = item.part_no?.trim() || item.part_number?.trim() || "";
+      if (!item.bom_components?.length || !partNumber) return;
+      const key = partNumber.toLocaleLowerCase();
+      const description = item.description || item.product || "";
+      const existing = byPartNumber.get(key);
+      const components = item.bom_components.map((component) => `${component.part_number || component.model_no || "Component"} · ${component.brand || "Brand not specified"} · ${component.qty} ${component.unit}`);
+      if (!existing) {
+        byPartNumber.set(key, {
+          part_no: partNumber,
+          model_no: item.model_no || "",
+          description,
+          unit: item.unit || "Set",
+          brand: item.brand || "",
+          components,
+          sources: [source],
+        });
+        return;
+      }
+      if (!existing.sources.some((entry) => entry.href === source.href)) existing.sources.push(source);
+      if (components.length > existing.components.length) existing.components = components;
+      if (!existing.model_no && item.model_no) existing.model_no = item.model_no;
+      if (!existing.description && description) existing.description = description;
+      if (!existing.brand && item.brand) existing.brand = item.brand;
+    };
+    for (const project of projectsQuery.data ?? []) {
+      for (const item of project.items ?? []) add(item, { label: project.number, href: `/projects/${project.id}` });
+    }
+    for (const quote of quotesQuery.data ?? []) {
+      for (const item of quote.items ?? []) add(item, { label: `${quote.number} Rev ${quote.revision}`, href: `/quotes/${quote.id}` });
+    }
+    const term = bomSearch.trim().toLocaleLowerCase();
+    return [...byPartNumber.values()]
+      .filter((row) => !term || `${row.part_no} ${row.model_no} ${row.description} ${row.brand} ${row.components.join(" ")}`.toLocaleLowerCase().includes(term))
+      .sort((a, b) => a.part_no.localeCompare(b.part_no));
+  }, [projectsQuery.data, quotesQuery.data, bomSearch]);
 
   const newProduct = () => {
     setEditingProduct(null);
@@ -78,11 +129,12 @@ export default function ProductMaster() {
 
   return (
     <div>
-      <PageHeader eyebrow="Shared catalog" title="Product Master" subtitle="One company-wide list of brands and products is available to every CRM user for quotes, BOMs, and projects. Catalog prices can be stored in INR, USD, or EUR." actions={<div className="flex flex-wrap gap-2"><Link to="/reports/brands" className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground"><FileBarChart className="size-4" /> Brand / OEM report</Link>{tab === "products" ? <Button onClick={newProduct} disabled={!brands.length} data-testid="new-product-button"><Plus className="size-4" /> Add product</Button> : <Button onClick={newBrand} data-testid="new-brand-button"><Plus className="size-4" /> Add brand</Button>}</div>} />
+      <PageHeader eyebrow="Shared catalog" title="Product Master" subtitle="One company-wide list of brands, products, and BOM part numbers is available to every CRM user for quotes and projects. Catalog prices can be stored in INR, USD, or EUR." actions={<div className="flex flex-wrap gap-2"><Link to="/reports/brands" className="inline-flex h-9 items-center justify-center gap-2 rounded-md border border-input bg-background px-3 text-sm font-medium shadow-sm transition-colors hover:bg-accent hover:text-accent-foreground"><FileBarChart className="size-4" /> Brand / OEM report</Link>{tab === "products" ? <Button onClick={newProduct} disabled={!brands.length} data-testid="new-product-button"><Plus className="size-4" /> Add product</Button> : tab === "brands" ? <Button onClick={newBrand} data-testid="new-brand-button"><Plus className="size-4" /> Add brand</Button> : null}</div>} />
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList>
           <TabsTrigger value="products" data-testid="product-master-products-tab">Products <span className="ml-1 font-mono text-xs">{products.length}</span></TabsTrigger>
           <TabsTrigger value="brands" data-testid="product-master-brands-tab">Brands <span className="ml-1 font-mono text-xs">{brands.length}</span></TabsTrigger>
+          <TabsTrigger value="boms" data-testid="product-master-bom-tab">BOM Part No <span className="ml-1 font-mono text-xs">{bomRows.length}</span></TabsTrigger>
         </TabsList>
         <TabsContent value="products" className="mt-4">
           <Panel>
@@ -116,6 +168,23 @@ export default function ProductMaster() {
               </div>)}
             </div>
             {brands.length === 0 && <EmptyState text={brandsQuery.isLoading ? "Loading brands..." : "No brands yet. Add a brand before adding catalog products."} testId="brands-empty" />}
+          </Panel>
+        </TabsContent>
+        <TabsContent value="boms" className="mt-4">
+          <Panel>
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
+              <div><p className="text-sm text-muted-foreground">Shared BOM part numbers created in quotes and projects. Each entry links to its saved source record.</p><p className="mt-1 text-xs text-muted-foreground">A BOM appears here after its quote or project is saved.</p></div>
+              <div className="relative w-full sm:w-72"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input className="pl-9" data-testid="bom-part-search-input" placeholder="Search BOM part numbers..." value={bomSearch} onChange={(event) => setBomSearch(event.target.value)} /></div>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full min-w-[1000px] text-left text-sm" data-testid="bom-parts-table">
+                <thead className="border-b border-border text-[11px] uppercase tracking-wider text-muted-foreground"><tr><th className="px-4 py-3">BOM Part No</th><th className="px-4 py-3">Model No</th><th className="px-4 py-3">Description</th><th className="px-4 py-3">Brand</th><th className="px-4 py-3">Components</th><th className="px-4 py-3">Source records</th></tr></thead>
+                <tbody className="divide-y divide-border">{bomRows.map((row) => <tr key={row.part_no} data-testid={`bom-part-row-${row.part_no}`}>
+                  <td className="whitespace-nowrap px-4 py-3 font-mono text-xs font-semibold">{row.part_no}</td><td className="px-4 py-3 font-mono text-xs">{row.model_no || "—"}</td><td className="max-w-md px-4 py-3">{row.description || "—"}</td><td className="px-4 py-3">{row.brand || "—"}</td><td className="px-4 py-3">{row.components.length}</td><td className="px-4 py-3"><div className="flex flex-wrap gap-x-3 gap-y-1">{row.sources.map((source) => <Link key={source.href} to={source.href} className="whitespace-nowrap text-primary hover:underline">{source.label}</Link>)}</div></td>
+                </tr>)}</tbody>
+              </table>
+            </div>
+            {bomRows.length === 0 && <EmptyState text={projectsQuery.isLoading || quotesQuery.isLoading ? "Loading BOM part numbers..." : projectsQuery.isError || quotesQuery.isError ? "BOM records are unavailable." : bomSearch ? "No matching BOM part numbers." : "No saved BOM part numbers yet. Create and save a BOM in a quote or project to list it here."} testId="bom-parts-empty" />}
           </Panel>
         </TabsContent>
       </Tabs>

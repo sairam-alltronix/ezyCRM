@@ -7,12 +7,6 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 
 type FocusItem = { id: string; title: string; detail: string; href: string; priority: number; source: string; action: string };
 
-function reminderHref(entityType: string, entityId: string | null) {
-  if (!entityId) return "/reminders";
-  const routes: Record<string, string> = { lead: "leads", project: "projects", quote: "quotes", pi: "proforma-invoices", po: "purchase-orders", delivery: "deliveries", rma: "rmas" };
-  const route = routes[entityType];
-  return route ? `/${route}/${entityId}` : "/reminders";
-}
 
 export function DailyFocusDialog({ user, dashboard }: { user: UserPublic; dashboard?: Dashboard }) {
   const [open, setOpen] = useState(false);
@@ -24,7 +18,7 @@ export function DailyFocusDialog({ user, dashboard }: { user: UserPublic; dashbo
         id: `reminder-${reminder.id}`,
         title: reminder.title,
         detail: [reminder.entity_label, reminder.due_date ? `${reminder.bucket === "overdue" ? "Overdue" : "Due"} ${reminder.due_date}` : "", reminder.notes].filter(Boolean).join(" · "),
-        href: reminderHref(reminder.entity_type, reminder.entity_id),
+        href: `/reminders?task=${encodeURIComponent(reminder.id)}` ,
         priority: reminder.priority === "urgent" ? 110 : reminder.priority === "high" ? 100 : reminder.bucket === "overdue" ? 95 : 85,
         source: "Assigned task",
         action: "Open task",

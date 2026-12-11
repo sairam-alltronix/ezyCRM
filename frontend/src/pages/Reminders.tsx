@@ -31,6 +31,7 @@ export default function Reminders() {
   const calendar = useQuery({ queryKey: ["google-calendar-status"], queryFn: () => apiGet<GoogleCalendarStatus>("/calendar/google/status") });
   const [view, setView] = useState<Reminder["bucket"] | "open">("open");
   const [entityView, setEntityView] = useState<(typeof ENTITY_FILTERS)[number]["key"]>("all");
+  const [focusedTaskId, setFocusedTaskId] = useState<string | null>(null);
   useEffect(() => {
     const query = new URLSearchParams(window.location.search);
     const result = query.get("calendar");
@@ -39,6 +40,16 @@ export default function Reminders() {
     else toast.error("Google Calendar could not be connected. Check the server configuration and try again.");
     window.history.replaceState(null, "", `${window.location.pathname}${window.location.hash}`);
   }, []);
+  useEffect(() => {
+    const taskId = new URLSearchParams(window.location.search).get("task");
+    if (!taskId || !q.data) return;
+    const reminder = q.data.find((item) => item.id === taskId);
+    if (!reminder) return;
+    setFocusedTaskId(taskId);
+    setView(reminder.done ? "done" : "open");
+    setEntityView("all");
+    window.setTimeout(() => document.querySelector(`[data-testid="reminder-row-${CSS.escape(taskId)}"]`)?.scrollIntoView({ behavior: "smooth", block: "center" }), 80);
+  }, [q.data]);
   const toggle = useCrmMutation((id: string) => apiPatch(`/reminders/${id}/toggle`));
   const disconnectCalendar = useCrmMutation(() => apiDelete("/calendar/google/disconnect"), { success: "Google Calendar disconnected" });
   const digest = useCrmMutation(() => apiPost<DigestResult>("/reminders/send-digest"), {
@@ -104,7 +115,7 @@ export default function Reminders() {
               </div>
               <ul>
                 {items.map((r) => (
-                  <li key={r.id} data-testid={`reminder-row-${r.id}`} className="flex items-center gap-4 border-b border-border/60 px-5 py-3 last:border-0">
+                  <li key={r.id} data-testid={`reminder-row-${r.id}`} className={cn("flex items-center gap-4 border-b border-border/60 px-5 py-3 last:border-0 transition-colors", focusedTaskId === r.id && "rounded-lg bg-primary/10 ring-1 ring-primary/30")}>
                     <Checkbox checked={r.done} onCheckedChange={() => toggle.mutate(r.id)} data-testid={`reminder-toggle-${r.id}`} />
                     <div className="min-w-0 flex-1">
                       <div className={cn("text-sm font-medium", r.done && "text-muted-foreground line-through")}>{r.title}</div>
