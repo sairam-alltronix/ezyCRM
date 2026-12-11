@@ -107,7 +107,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
       return {
         product_id: item.product_id ?? null, brand: item.brand ?? "", model_no: item.model_no ?? "",
         part_number: item.part_number, product: item.product, lead_time: item.lead_time ?? "",
-        qty: item.qty, unit: item.unit, cost_currency: item.cost_currency, cost_price: item.cost_price,
+        qty: item.qty, unit: item.unit, cost_currency: item.cost_currency, cost_price: item.cost_price, margin_percent: item.margin_percent,
       };
     }));
     setBomForm({ model_no: "", part_number: "", product: "", lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
@@ -117,7 +117,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
   const editBomLine = (index: number) => {
     const item = items[index];
     setEditingBomIndex(index);
-    setBomComponents((item.bom_components ?? []).map((component) => ({ ...component })));
+    setBomComponents((item.bom_components ?? []).map((component) => ({ ...component, margin_percent: component.margin_percent ?? item.margin_percent })));
     setBomComponentQtys({});
     setBomForm({ model_no: item.model_no, part_number: item.part_number, product: item.product, lead_time: item.lead_time ?? "", qty: item.qty, unit: item.unit || "Set", margin_percent: item.margin_percent, tax_percent: item.tax_percent });
     setBomOpen(true);
@@ -125,14 +125,18 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
   const createBomLine = () => {
     const indices = [...selectedRows].sort((a, b) => a - b);
     if (editingBomIndex === null && indices.length < 2) return;
-    const components = bomComponents;
-    if (components.some((component) => !Number.isFinite(component.qty) || component.qty <= 0)) return;
+    const components = editingBomIndex !== null ? bomComponents : [...selectedRows].sort((a, b) => a - b).map((itemIndex, componentIndex) => ({
+      ...bomComponents[componentIndex], qty: bomComponentQtys[itemIndex] ?? items[itemIndex].qty,
+    }));
+    if (components.some((component) => !Number.isFinite(component.qty) || component.qty <= 0 || !Number.isFinite(component.margin_percent ?? defaultMargin) || (component.margin_percent ?? defaultMargin) < 0 || (component.margin_percent ?? defaultMargin) > 1000)) return;
     const cost = components.reduce((sum, component) => sum + costInr(component, usdRate, landedFactor, eurRate) * component.qty, 0);
+    const sell = components.reduce((sum, component) => sum + costInr(component, usdRate, landedFactor, eurRate) * component.qty * (1 + (component.margin_percent ?? defaultMargin) / 100), 0);
+    const effectiveMargin = cost > 0 ? (sell / cost - 1) * 100 : defaultMargin;
     const bom = priceItem({
-      ...(editingBomIndex === null ? emptyItem(bomForm.tax_percent, bomForm.margin_percent) : items[editingBomIndex]),
+      ...(editingBomIndex === null ? emptyItem(bomForm.tax_percent, effectiveMargin) : items[editingBomIndex]),
       product_id: null, brand: companyName.trim() || "Your company", model_no: bomForm.model_no,
       part_number: bomForm.part_number, product: bomForm.product, lead_time: bomForm.lead_time,
-      qty: bomForm.qty, unit: bomForm.unit, cost_currency: "INR", cost_price: cost, margin_percent: bomForm.margin_percent,
+      qty: bomForm.qty, unit: bomForm.unit, cost_currency: "INR", cost_price: cost, margin_percent: effectiveMargin,
       tax_percent: bomForm.tax_percent, bom_components: components,
     }, usdRate, landedFactor, eurRate);
     if (editingBomIndex !== null) {
@@ -164,7 +168,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
       unit: component.unit,
       cost_currency: component.cost_currency,
       cost_price: component.cost_price,
-      margin_percent: bomForm.margin_percent,
+      margin_percent: component.margin_percent ?? bomForm.margin_percent,
       tax_percent: bomForm.tax_percent,
       bom_components: [],
     }, usdRate, landedFactor, eurRate));
@@ -363,7 +367,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>
             <DialogTitle>{editingBomIndex === null ? `Create ${companyName || "company"} BOM line` : "Edit BOM line"}</DialogTitle>
-            <DialogDescription>{editingBomIndex === null ? `The selected quote lines become components of one ${companyName || "company"} product. Component quantities are per BOM; their costs are combined using the quote currency settings.` : "Update BOM details and component quantities. The reserved Alltronix part number stays fixed."}</DialogDescription>
+            <DialogDescription>{editingBomIndex === null ? `The selected quote lines become components of one ${companyName || "company"} product. Set a margin for each component; its sell price contributes to the BOM price.` : "Update BOM details, quantities, and each component's margin. The BOM sell price is the sum of its component sell prices, and the reserved Alltronix part number stays fixed."}</DialogDescription>
           </DialogHeader>
           <div className="grid gap-4">
             <div className="grid gap-3 sm:grid-cols-2">
@@ -373,38 +377,44 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
               <Field label="Lead time"><Input value={bomForm.lead_time} onChange={(e) => setBomForm({ ...bomForm, lead_time: e.target.value })} placeholder="e.g. 4-6 weeks" data-testid={`${testId}-bom-lead-time`} /></Field>
               <Field label="Quantity of BOM sets"><Input required type="number" min={0.001} step="any" value={bomForm.qty} onChange={(e) => setBomForm({ ...bomForm, qty: num(e.target.value) })} data-testid={`${testId}-bom-quantity`} /></Field>
               <Field label="UOM *"><Select value={bomForm.unit} onValueChange={(unit) => setBomForm({ ...bomForm, unit })}><SelectTrigger className="w-full" data-testid={`${testId}-bom-uom`}><SelectValue /></SelectTrigger><SelectContent>{unitOptions.map((unit) => <SelectItem key={unit} value={unit}>{unit}</SelectItem>)}</SelectContent></Select></Field>
-              <Field label="Margin %"><Input type="number" min={0} step="0.1" value={bomForm.margin_percent} onChange={(e) => setBomForm({ ...bomForm, margin_percent: num(e.target.value) })} data-testid={`${testId}-bom-margin`} /></Field>
               <Field label="GST %"><Input type="number" min={0} max={100} value={bomForm.tax_percent} onChange={(e) => setBomForm({ ...bomForm, tax_percent: num(e.target.value) })} data-testid={`${testId}-bom-gst`} /></Field>
             </div>
             <div className="rounded-lg border border-border">
               <div className="border-b border-border px-3 py-2 text-xs font-semibold">BOM components</div>
               <div className="divide-y divide-border">
                 {editingBomIndex !== null ? bomComponents.map((component, index) => {
+                  const componentMargin = component.margin_percent ?? bomForm.margin_percent;
                   const componentLine = priceItem({
                     ...emptyItem(bomForm.tax_percent, bomForm.margin_percent),
                     product_id: component.product_id, brand: component.brand, model_no: component.model_no,
                     part_number: component.part_number, product: component.product, lead_time: component.lead_time,
                     qty: component.qty, unit: component.unit, cost_currency: component.cost_currency,
-                    cost_price: component.cost_price, margin_percent: bomForm.margin_percent,
+                    cost_price: component.cost_price, margin_percent: componentMargin,
                     tax_percent: bomForm.tax_percent, bom_components: [],
                   }, usdRate, landedFactor, eurRate);
-                  return <div key={`${component.product_id ?? component.part_number}-${index}`} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_150px_110px_auto]">
+                  return <div key={`${component.product_id ?? component.part_number}-${index}`} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_130px_90px_100px_auto]">
                   <div className="min-w-0"><div className="truncate text-xs font-medium">{component.part_number || component.model_no || component.product}</div><div className="truncate text-[11px] text-muted-foreground">{component.brand} · {component.product}</div></div>
                   <div className="text-[11px] tabular-nums"><div className="text-muted-foreground">Purchase / unit</div><div>{money(component.cost_price, component.cost_currency)}</div><div className="text-muted-foreground">Sell / unit: {inr(componentLine.unit_price)}</div><div className="text-muted-foreground">Sell total: {inr(componentLine.unit_price * component.qty)}</div></div>
+                  <Field label="Margin %"><Input type="number" min={0} max={1000} step="0.1" value={componentMargin} onChange={(e) => setBomComponents((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, margin_percent: num(e.target.value) } : row))} data-testid={`${testId}-bom-component-margin-${index}`} /></Field>
                   <Field label="Qty per BOM"><Input type="number" min={0.001} step="any" value={component.qty} onChange={(e) => setBomComponents((current) => current.map((row, rowIndex) => rowIndex === index ? { ...row, qty: num(e.target.value) } : row))} data-testid={`${testId}-bom-component-qty-${index}`} /></Field>
                   <Button type="button" size="icon-sm" variant="ghost" aria-label="Remove BOM component" onClick={() => setBomComponents((current) => current.filter((_, rowIndex) => rowIndex !== index))}><Trash2 className="size-3.5" /></Button>
-                </div>}) : [...selectedRows].sort((a, b) => a - b).map((index) => {
+                </div>}) : [...selectedRows].sort((a, b) => a - b).map((index, componentIndex) => {
                   const item = items[index];
                   if (!item) return null;
-                  return <div key={index} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_150px_110px]">
+                  const component = bomComponents[componentIndex] ?? { margin_percent: item.margin_percent };
+                  const componentQty = bomComponentQtys[index] ?? item.qty;
+                  const componentMargin = component.margin_percent ?? item.margin_percent;
+                  const componentLine = priceItem({ ...item, qty: componentQty, margin_percent: componentMargin }, usdRate, landedFactor, eurRate);
+                  return <div key={index} className="grid items-center gap-2 px-3 py-2 sm:grid-cols-[minmax(0,1fr)_130px_90px_100px]">
                     <div className="min-w-0"><div className="truncate text-xs font-medium">{item.part_number || item.model_no || item.product}</div><div className="truncate text-[11px] text-muted-foreground">{item.brand ? `${item.brand} · ` : ""}{item.product}</div></div>
-                    <div className="text-[11px] tabular-nums"><div className="text-muted-foreground">Purchase / unit</div><div>{money(item.cost_price, item.cost_currency)}</div><div className="text-muted-foreground">Sell / unit: {inr(item.unit_price)}</div><div className="text-muted-foreground">Sell total: {inr(item.unit_price * (bomComponentQtys[index] ?? item.qty))}</div></div>
+                    <div className="text-[11px] tabular-nums"><div className="text-muted-foreground">Purchase / unit</div><div>{money(item.cost_price, item.cost_currency)}</div><div className="text-muted-foreground">Sell / unit: {inr(componentLine.unit_price)}</div><div className="text-muted-foreground">Sell total: {inr(componentLine.unit_price * componentQty)}</div></div>
+                    <Field label="Margin %"><Input type="number" min={0} max={1000} step="0.1" value={componentMargin} onChange={(e) => setBomComponents((current) => current.map((row, rowIndex) => rowIndex === componentIndex ? { ...row, margin_percent: num(e.target.value) } : row))} data-testid={`${testId}-bom-component-margin-${componentIndex}`} /></Field>
                     <Field label="Qty per BOM"><Input type="number" min={0.001} step="any" value={bomComponentQtys[index] ?? item.qty} onChange={(e) => setBomComponentQtys({ ...bomComponentQtys, [index]: num(e.target.value) })} data-testid={`${testId}-bom-component-qty-${index}`} /></Field>
                   </div>;
                 })}
                 {editingBomIndex !== null && <div className="p-3">
                   <Combobox.Root<Product> items={products} value={null} inputValue="" onValueChange={(product) => {
-                    if (product) setBomComponents((current) => [...current, { product_id: product.id, brand: product.brand_name, model_no: product.model_no, part_number: product.part_no, product: product.description, lead_time: "", qty: 1, unit: "Nos", cost_currency: product.cost_currency, cost_price: product.cost_price }]);
+                    if (product) setBomComponents((current) => [...current, { product_id: product.id, brand: product.brand_name, model_no: product.model_no, part_number: product.part_no, product: product.description, lead_time: "", qty: 1, unit: "Nos", cost_currency: product.cost_currency, cost_price: product.cost_price, margin_percent: defaultMargin }]);
                   }} itemToStringLabel={(product) => `${product.part_no} - ${product.description}`} filter={(product, query) => `${product.part_no} ${product.model_no} ${product.brand_name} ${product.description}`.toLowerCase().includes(query.toLowerCase())}>
                     <Combobox.Input placeholder="Search Product Master to add a component..." autoComplete="off" data-testid={`${testId}-bom-add-component`} className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30" />
                     <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-64 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="px-3 py-2 text-xs text-muted-foreground">No matching products in Product Master.</div></Combobox.Empty><Combobox.List className="max-h-48 overflow-y-auto p-1">{(product: Product) => <Combobox.Item key={product.id} value={product} className="cursor-pointer rounded-md px-2.5 py-2 text-xs outline-none data-highlighted:bg-accent"><span className="font-mono font-semibold">{product.part_no}</span><span className="ml-2 text-muted-foreground">{product.brand_name} · {product.description}</span></Combobox.Item>}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
@@ -416,7 +426,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
           <DialogFooter>
             {editingBomIndex !== null && <Button type="button" variant="outline" className="mr-auto" onClick={revertBomToLineItems} disabled={!bomComponents.length} data-testid={`${testId}-bom-revert-to-lines`}><Undo2 className="size-3.5" /> Revert to line items</Button>}
             <Button type="button" variant="outline" onClick={() => setBomOpen(false)}>Cancel</Button>
-            <Button type="button" disabled={!bomForm.model_no.trim() || !bomForm.part_number.trim() || !bomForm.product.trim() || !Number.isFinite(bomForm.qty) || bomForm.qty <= 0 || !Number.isFinite(bomForm.margin_percent) || bomForm.margin_percent < 0 || bomForm.margin_percent > 1000 || !Number.isFinite(bomForm.tax_percent) || bomForm.tax_percent < 0 || bomForm.tax_percent > 100 || !bomComponents.length || bomComponents.some((component) => !Number.isFinite(component.qty) || component.qty <= 0) || (editingBomIndex === null && (reserveBomPartNumber.isPending || selectedRows.size < 2))} onClick={createBomLine} data-testid={`${testId}-bom-create-button`}>{editingBomIndex === null ? "Bundle selected lines" : "Save BOM changes"}</Button>
+            <Button type="button" disabled={!bomForm.model_no.trim() || !bomForm.part_number.trim() || !bomForm.product.trim() || !Number.isFinite(bomForm.qty) || bomForm.qty <= 0 || !Number.isFinite(bomForm.tax_percent) || bomForm.tax_percent < 0 || bomForm.tax_percent > 100 || !bomComponents.length || bomComponents.some((component) => !Number.isFinite(component.qty) || component.qty <= 0 || !Number.isFinite(component.margin_percent ?? defaultMargin) || (component.margin_percent ?? defaultMargin) < 0 || (component.margin_percent ?? defaultMargin) > 1000) || (editingBomIndex === null && (reserveBomPartNumber.isPending || selectedRows.size < 2))} onClick={createBomLine} data-testid={`${testId}-bom-create-button`}>{editingBomIndex === null ? "Bundle selected lines" : "Save BOM changes"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

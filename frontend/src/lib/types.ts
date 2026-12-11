@@ -30,6 +30,7 @@ export interface BOMComponent {
   unit: string;
   cost_currency: "INR" | "USD" | "EUR";
   cost_price: number;
+  margin_percent?: number | null;
 }
 
 export interface Brand {

@@ -28,6 +28,7 @@ class BOMComponent(BaseModel):
     unit: str = "Nos"
     cost_currency: Literal["INR", "USD", "EUR"] = "INR"
     cost_price: float = Field(default=0, ge=0)
+    margin_percent: Optional[float] = Field(default=None, ge=0, le=1000)
 
 
 class LineItem(BaseModel):
@@ -133,14 +134,23 @@ def price_items(items: list[LineItem], usd_rate: float, factor: float = 1, eur_r
     """Selling rate (INR) = landed cost in INR × (1 + markup %)."""
     priced = []
     for i in items:
-        cost = (
-            sum(unit_cost_inr(component, usd_rate, factor, eur_rate) * component.qty for component in i.bom_components)
-            if i.bom_components else unit_cost_inr(i, usd_rate, factor, eur_rate)
-        )
+        if i.bom_components:
+            cost = sum(unit_cost_inr(component, usd_rate, factor, eur_rate) * component.qty for component in i.bom_components)
+            sell = sum(
+                unit_cost_inr(component, usd_rate, factor, eur_rate) * component.qty
+                * (1 + (component.margin_percent if component.margin_percent is not None else i.margin_percent) / 100)
+                for component in i.bom_components
+            )
+            effective_margin = (sell / cost - 1) * 100 if cost else i.margin_percent
+        else:
+            cost = unit_cost_inr(i, usd_rate, factor, eur_rate)
+            sell = cost * (1 + i.margin_percent / 100)
+            effective_margin = i.margin_percent
         priced.append(i.model_copy(update={
             "cost_currency": "INR" if i.bom_components else i.cost_currency,
             "cost_price": round(cost, 2) if i.bom_components else i.cost_price,
-            "unit_price": round(cost * (1 + i.margin_percent / 100), 2),
+            "margin_percent": round(effective_margin, 4),
+            "unit_price": round(sell, 2),
         }))
     return priced
 

@@ -106,10 +106,15 @@ export const priceItem = (i: LineItem, usdRate: number, factor = 1, eurRate = 0)
     ? i.bom_components.reduce((sum, component) => sum + costInr(component, usdRate, factor, eurRate) * component.qty, 0)
     : null;
   const cost = bomCost ?? costInr(i, usdRate, factor, eurRate);
+  const bomSell = i.bom_components?.length
+    ? i.bom_components.reduce((sum, component) => sum + costInr(component, usdRate, factor, eurRate) * component.qty * (1 + (component.margin_percent ?? i.margin_percent ?? 0) / 100), 0)
+    : null;
+  const sell = bomSell ?? cost * (1 + (i.margin_percent || 0) / 100);
   return {
     ...i,
     ...(bomCost === null ? {} : { cost_currency: "INR" as const, cost_price: Math.round(cost * 100) / 100 }),
-    unit_price: Math.round(cost * (1 + (i.margin_percent || 0) / 100) * 100) / 100,
+    ...(bomCost === null || cost === 0 ? {} : { margin_percent: Math.round(((sell / cost) - 1) * 10000) / 100 }),
+    unit_price: Math.round(sell * 100) / 100,
   };
 };
 export const repriceItems = (items: LineItem[], usdRate: number, factor = 1, eurRate = 0) => items.map((i) => priceItem(i, usdRate, factor, eurRate));
