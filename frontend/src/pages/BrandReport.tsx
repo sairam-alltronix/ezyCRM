@@ -9,7 +9,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { EmptyState } from "@/components/Field";
 import { Letterhead } from "@/components/Letterhead";
 import { apiGet, downloadExcel } from "@/lib/api";
-import { errMsg, fmtDate, inr, PROJECT_STATUSES, statusLabel, usd } from "@/lib/format";
+import { costInr, errMsg, fmtDate, inr, landedFactor, PROJECT_STATUSES, statusLabel, usd } from "@/lib/format";
 import type { Brand, OperationalSettings, Product, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder, UserPublic } from "@/lib/types";
 import { useAuth } from "@/lib/auth";
 
@@ -23,6 +23,8 @@ type BrandProjectRow = {
   project_status: string;
   report_date: string;
   products: string;
+  poc_quantity: number;
+  mass_production_plan: string;
   quoted_value: number;
   quote_numbers: string;
   customer_order_value: number;
@@ -65,17 +67,34 @@ export default function BrandReport() {
     const byProjectBrand = new Map<string, BrandProjectRow>();
     const projectById = new Map(projects.map((project) => [project.id, project]));
     const catalogBrand = (partNumber: string) => catalogProducts.find((product) => normalize(product.part_no) === normalize(partNumber))?.brand_name ?? "";
-    const addProjectBrand = (project: ProjectSummary, brandValue: string, productText: string, quote?: Quote, quotedAmount = 0) => {
+    const productKeysByProjectBrand = new Map<string, Set<string>>();
+    const identityFor = (item: { part_number?: string; model_no?: string; product?: string }) => normalize(item.part_number || item.model_no || item.product || "");
+    const productionBasisLabels = { total: "Total quantity", yoy: "Year-on-year", mom: "Month-on-month", qoq: "Quarter-on-quarter" } as const;
+    const massProductionPlan = (project: ProjectSummary) => {
+      const basis = productionBasisLabels[project.mass_production_quantity_basis];
+      if (project.mass_production_quantity_basis === "total") return `${basis}: ${project.mass_production_total_quantity} units`;
+      const releases = (project.mass_production_releases ?? []).map((release) => `${release.period || basis}: ${release.quantity}`).join("; ");
+      return `${basis}: ${releases || "no releases recorded"}`;
+    };
+    const addProjectBrand = (project: ProjectSummary, brandValue: string, productText: string, quote?: Quote, quotedAmount = 0, productIdentity = "") => {
       const brand = productBrand(brandValue);
       const key = `${project.id}::${normalize(brand)}`;
       const row = byProjectBrand.get(key) ?? {
         brand, project_id: project.id, project_number: project.number, customer: project.customer_company,
         opportunity: project.name, project_type: project.business_type === "manufacturing" ? "Manufacturing" : "Trading",
-        project_status: statusLabel(project.status), report_date: project.created_at.slice(0, 10), products: "", quoted_value: 0, quote_numbers: "",
+        project_status: statusLabel(project.status), report_date: project.created_at.slice(0, 10), products: "", poc_quantity: project.poc_quantity, mass_production_plan: massProductionPlan(project), quoted_value: 0, quote_numbers: "",
         customer_order_value: 0, customer_pi_numbers: "", oem_po_value: 0, oem_po_numbers: "",
         manager: project.owner_id ? managers.get(project.owner_id) ?? "Unassigned" : "Unassigned",
       };
-      if (productText && !row.products.split("; ").includes(productText)) row.products = [row.products, productText].filter(Boolean).join("; ");
+      if (productText) {
+        const productKeys = productKeysByProjectBrand.get(key) ?? new Set<string>();
+        const productKey = productIdentity || normalize(productText);
+        if (!productKeys.has(productKey)) {
+          productKeys.add(productKey);
+          row.products = [row.products, productText].filter(Boolean).join("; ");
+          productKeysByProjectBrand.set(key, productKeys);
+        }
+      }
       row.quoted_value += quotedAmount;
       if (quote) {
         const quoteLabel = `${quote.number} Rev ${quote.revision} (${statusLabel(quote.status)})`;
@@ -86,25 +105,36 @@ export default function BrandReport() {
 
     for (const project of projects) {
       for (const item of project.items ?? []) {
-        const text = `${item.model_no || item.part_number || item.product} · PN ${item.part_number || "—"} · ${item.qty} ${item.unit}`;
-        addProjectBrand(project, item.brand || catalogBrand(item.part_number), text);
-        for (const component of item.bom_components ?? []) {
-          const componentText = `${component.model_no || component.part_number || component.product} · PN ${component.part_number || "—"} · ${component.qty} ${component.unit} (BOM)`;
-          addProjectBrand(project, component.brand, componentText);
+        if (item.bom_components?.length) {
+          for (const component of item.bom_components) {
+            const componentText = `${component.model_no || component.part_number || component.product} | PN ${component.part_number || "-"} | ${component.qty} ${component.unit} (BOM)`;
+            addProjectBrand(project, component.brand || catalogBrand(component.part_number), componentText, undefined, 0, identityFor(component));
+          }
+          continue;
         }
+        const text = `${item.model_no || item.part_number || item.product} | PN ${item.part_number || "-"} | ${item.qty} ${item.unit}`;
+        addProjectBrand(project, item.brand || catalogBrand(item.part_number), text, undefined, 0, identityFor(item));
       }
     }
 
     for (const quote of quotes) {
       const project = quote.project_id ? projectById.get(quote.project_id) : undefined;
       if (!project) continue;
+      const factor = landedFactor(quote);
       for (const item of quote.items ?? []) {
-        const text = `${item.model_no || item.part_number || item.product} · PN ${item.part_number || "—"} · ${item.qty} ${item.unit}`;
-        addProjectBrand(project, item.brand || catalogBrand(item.part_number), text, quote, item.qty * item.unit_price * (1 + item.tax_percent / 100));
-        for (const component of item.bom_components ?? []) {
-          const componentText = `${component.model_no || component.part_number || component.product} · PN ${component.part_number || "—"} · ${component.qty} ${component.unit} (BOM)`;
-          addProjectBrand(project, component.brand, componentText, quote, 0);
+        const lineValue = item.qty * item.unit_price * (1 + item.tax_percent / 100);
+        if (item.bom_components?.length) {
+          const componentCosts = item.bom_components.map((component) => costInr(component, quote.usd_rate, factor, quote.eur_rate) * component.qty);
+          const totalComponentCost = componentCosts.reduce((sum, cost) => sum + cost, 0);
+          item.bom_components.forEach((component, index) => {
+            const componentText = `${component.model_no || component.part_number || component.product} | PN ${component.part_number || "-"} | ${component.qty} ${component.unit} (BOM)`;
+            const share = totalComponentCost > 0 ? componentCosts[index] / totalComponentCost : 1 / item.bom_components.length;
+            addProjectBrand(project, component.brand || catalogBrand(component.part_number), componentText, quote, lineValue * share, identityFor(component));
+          });
+          continue;
         }
+        const text = `${item.model_no || item.part_number || item.product} | PN ${item.part_number || "-"} | ${item.qty} ${item.unit}`;
+        addProjectBrand(project, item.brand || catalogBrand(item.part_number), text, quote, lineValue, identityFor(item));
       }
     }
 
@@ -135,7 +165,7 @@ export default function BrandReport() {
       byProjectBrand.set(key, {
         brand, project_id: project?.id ?? "", project_number: project?.number ?? "—", customer: po.customer_company,
         opportunity: project?.name ?? po.project_name, project_type: project?.business_type === "manufacturing" ? "Manufacturing" : "Trading",
-        project_status: project ? statusLabel(project.status) : "—", report_date: project?.created_at.slice(0, 10) || po.po_date || "", products: "OEM purchase order", quoted_value: 0,
+        project_status: project ? statusLabel(project.status) : "—", report_date: project?.created_at.slice(0, 10) || po.po_date || "", products: "OEM purchase order", poc_quantity: project?.poc_quantity ?? 0, mass_production_plan: project ? massProductionPlan(project) : "—", quoted_value: 0,
         quote_numbers: "", customer_order_value: 0, customer_pi_numbers: "", oem_po_value: po.amount,
         oem_po_numbers: po.number, manager: project?.owner_id ? managers.get(project.owner_id) ?? "Unassigned" : "Unassigned",
       });
@@ -145,7 +175,7 @@ export default function BrandReport() {
       const hasBrandRow = [...byProjectBrand.values()].some((row) => matchesName(row.brand, brand.name));
       if (!hasBrandRow) byProjectBrand.set(`catalog::${brand.id}`, {
         brand: brand.name, project_id: "", project_number: "—", customer: "—", opportunity: "Catalog only",
-        project_type: "—", project_status: "—", report_date: "", products: "", quoted_value: 0, quote_numbers: "",
+        project_type: "—", project_status: "—", report_date: "", products: "", poc_quantity: 0, mass_production_plan: "—", quoted_value: 0, quote_numbers: "",
         customer_order_value: 0, customer_pi_numbers: "", oem_po_value: 0, oem_po_numbers: "", manager: "—",
       });
     }
@@ -205,6 +235,15 @@ export default function BrandReport() {
     return () => { document.title = previousTitle; };
   }, [settings?.company_name]);
 
+  const printReport = (oemShareable: boolean) => {
+    const className = "oem-shareable-print";
+    document.documentElement.classList.toggle(className, oemShareable);
+    const cleanup = () => document.documentElement.classList.remove(className);
+    window.addEventListener("afterprint", cleanup, { once: true });
+    window.print();
+    window.setTimeout(cleanup, 60000);
+  };
+
   return <div className="grid gap-4 pb-6 text-foreground print:block print:bg-white print:py-0">
     <div className="no-print flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
       <div className="min-w-0">
@@ -214,7 +253,8 @@ export default function BrandReport() {
       </div>
       <div className="flex shrink-0 flex-wrap gap-2">
         <Button variant="outline" onClick={() => void exportReport()} disabled={loading || failed}><Download className="size-4" /> Download Excel</Button>
-        <Button onClick={() => window.print()} disabled={loading || failed}><Printer className="size-4" /> Print / Save PDF</Button>
+        <Button variant="outline" onClick={() => printReport(false)} disabled={loading || failed} data-testid="brand-report-print-internal"><Printer className="size-4" /> Internal report</Button>
+        <Button onClick={() => printReport(true)} disabled={loading || failed} data-testid="brand-report-print-oem"><Printer className="size-4" /> OEM shareable copy</Button>
       </div>
     </div>
     <section aria-label="Report filters" className="no-print rounded-xl border border-border bg-card p-4 shadow-sm">
@@ -249,13 +289,21 @@ export default function BrandReport() {
       </section>
 
       <section className="grid gap-3">
-        <div><h2 className="font-semibold">Project and product details</h2><p className="mt-1 text-xs text-muted-foreground">Quoted values are calculated from matching quote lines. Customer PI values are project-level totals.</p></div>
+        <div><h2 className="font-semibold">Project and product details</h2><p className="mt-1 text-xs text-muted-foreground">Quoted values include GST. BOM quote value is allocated to component brands by their share of BOM cost. Customer PI values are project-level totals.</p></div>
         {loading ? <div className="rounded-xl border border-border bg-card p-8 text-center text-sm text-muted-foreground">Loading project details…</div> : failed ? <EmptyState text="Could not load all records for the brand report." /> : rows.length === 0 ? <EmptyState text="No matching brand or project details." /> : <div className="overflow-x-auto rounded-xl border border-border bg-card shadow-sm"><table className="w-full min-w-[1250px] text-left text-xs" data-testid="brand-report-details-screen"><thead className="border-b border-border bg-muted/40 text-[10px] uppercase tracking-wider text-muted-foreground"><tr>{["Brand / OEM", "Project / opportunity", "Customer", "Type", "Status", "Products used", "Quotes", "Quoted (INR)", "Customer PI / OA", "Order value (INR)", "OEM PO", "OEM PO (USD)", ...(isDirector ? ["Manager"] : [])].map((heading) => <th key={heading} className="px-3 py-3 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border">{rows.map((row, index) => <tr key={`${row.project_id}-${row.brand}-${index}`} className="align-top"><td className="px-3 py-3 font-medium">{row.brand}</td><td className="px-3 py-3">{row.project_id ? <Link to={`/projects/${row.project_id}`} className="font-mono text-primary hover:underline">{row.project_number}</Link> : row.project_number}<div className="mt-1 text-muted-foreground">{row.opportunity}</div></td><td className="px-3 py-3">{row.customer}</td><td className="px-3 py-3">{row.project_type}</td><td className="px-3 py-3">{row.project_status}</td><td className="max-w-72 whitespace-normal px-3 py-3">{row.products || "—"}</td><td className="max-w-48 whitespace-normal px-3 py-3">{row.quote_numbers || "—"}</td><td className="whitespace-nowrap px-3 py-3 text-right font-mono">{inr(row.quoted_value)}</td><td className="max-w-48 whitespace-normal px-3 py-3">{row.customer_pi_numbers || "—"}</td><td className="whitespace-nowrap px-3 py-3 text-right font-mono">{inr(row.customer_order_value)}</td><td className="px-3 py-3">{row.oem_po_numbers || "—"}</td><td className="whitespace-nowrap px-3 py-3 text-right font-mono">{usd(row.oem_po_value)}</td>{isDirector && <td className="px-3 py-3">{row.manager}</td>}</tr>)}</tbody></table></div>}
       </section>
       <p className="text-xs text-muted-foreground">Customer PI values are full project totals and may be associated with more than one brand when the project contains products from multiple brands. OEM purchase values are displayed separately in USD.</p>
     </section>
     <main className="print-sheet mx-auto hidden w-full max-w-[1100px] overflow-hidden border border-slate-300 bg-white p-3 text-[11px] shadow-sm sm:p-6 print:block print:border-0 print:p-0 print:shadow-none" data-testid="brand-report-sheet">
-      <style>{"@media print { @page { size: A4 landscape; margin: 0; } }"}</style>
+      <style>{`@media print {
+        @page { size: A4 landscape; margin: 8mm; }
+        html.oem-shareable-print [data-testid="brand-report-summary"] th:nth-child(n+5),
+        html.oem-shareable-print [data-testid="brand-report-summary"] td:nth-child(n+5) { display: none !important; }
+        html.oem-shareable-print [data-testid="brand-report-details"] th:nth-child(n+8),
+        html.oem-shareable-print [data-testid="brand-report-details"] td:nth-child(n+8) { display: none !important; }
+        [data-testid="brand-report-oem-copy-note"] { display: none !important; }
+        html.oem-shareable-print [data-testid="brand-report-oem-copy-note"] { display: block !important; }
+      }`}</style>
       <div className="border border-slate-500">
         <Letterhead s={settings} title="Brand / OEM Report" showCompanyName={false} right={<div className="mt-2 text-[10px] text-slate-600"><div>{fmtDate(generated.toISOString().slice(0, 10))}</div><div>{summaries.length} brands · {rows.length} brand-project records</div></div>} />
         <section className="grid grid-cols-2 divide-x divide-y divide-slate-400 border-b border-slate-500 sm:grid-cols-3 sm:divide-y-0">
@@ -265,14 +313,15 @@ export default function BrandReport() {
             ["Customers", new Set(rows.map((row) => row.customer).filter((name) => name && name !== "—")).size],
           ].map(([label, value]) => <div key={label} className="p-3"><div className="text-[9px] uppercase tracking-wide text-slate-500">{label}</div><div className="mt-1 font-mono text-lg font-semibold">{loading ? "—" : value}</div></div>)}
         </section>
-        <div className="border-b border-slate-500 px-3 py-2 text-[10px] text-slate-600">Quoted value is calculated from matching quotation lines including GST. Customer PI values are project-level totals and can appear under each brand used on a project. OEM PO values are shown in USD.</div>
+        <div className="border-b border-slate-500 px-3 py-2 text-[10px] text-slate-600">Quoted value includes GST. BOM quote value is allocated to component brands by their share of BOM cost. Customer PI values are project-level totals and can appear under each brand used on a project. OEM PO values are shown in USD.</div>
+        <div className="hidden border-b border-slate-500 px-3 py-2 text-[10px] text-slate-600" data-testid="brand-report-oem-copy-note">OEM shareable copy. Customer quote and order values, OEM PO values, quote references, and internal assignments are omitted.</div>
         <section>
           <h2 className="border-b border-slate-500 bg-slate-100 px-3 py-2 text-[10px] font-bold uppercase tracking-wide">Brand totals</h2>
           {loading ? <div className="p-8 text-center text-slate-500">Loading brand report…</div> : failed ? <div className="p-8 text-center text-slate-500">Could not load all records for the brand report.</div> : summaries.length === 0 ? <div className="p-8 text-center text-slate-500">No brands match these filters.</div> : <div className="overflow-x-auto print-report-scroll"><table className="w-full min-w-[900px] border-collapse text-[10px] print-report-table" data-testid="brand-report-summary"><thead><tr className="bg-slate-100 text-left uppercase tracking-wide text-slate-700">{["Brand / OEM", "Projects", "Customers", "Products used", "Quoted (INR incl. GST)", "Customer PI (INR)", "OEM PO (USD)"].map((heading) => <th key={heading} className="border border-slate-400 px-2 py-2 font-semibold">{heading}</th>)}</tr></thead><tbody>{summaries.map((summary) => <tr key={summary.brand}><td className="border border-slate-400 px-2 py-2 font-semibold">{summary.brand}</td><td className="border border-slate-400 px-2 py-2 text-right">{summary.projects.size}</td><td className="border border-slate-400 px-2 py-2 text-right">{summary.customers.size}</td><td className="border border-slate-400 px-2 py-2 text-right">{summary.products.size}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{inr(summary.quoted)}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{inr(summary.order)}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{usd(summary.oemPo)}</td></tr>)}</tbody></table></div>}
         </section>
         <section>
           <h2 className="border-b border-slate-500 bg-slate-100 px-3 py-2 text-[10px] font-bold uppercase tracking-wide">Project and product details</h2>
-          {loading ? <div className="p-8 text-center text-slate-500">Loading project details…</div> : rows.length === 0 ? <div className="p-8 text-center text-slate-500">No matching brand or project details.</div> : <div className="overflow-x-auto print-report-scroll"><table className="w-full min-w-[1400px] border-collapse text-[9px] print-report-table" data-testid="brand-report-details"><thead><tr className="bg-slate-100 text-left uppercase tracking-wide text-slate-700">{["Brand", "Project", "Customer", "Type / status", "Products used", "Quotes", "Quoted (INR)", "Customer PI", "PI value (INR)", "OEM POs", "OEM PO value (USD)", ...(isDirector ? ["Manager"] : [])].map((heading) => <th key={heading} className="border border-slate-400 px-2 py-2 font-semibold">{heading}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.project_id}-${row.brand}-${index}`}><td className="border border-slate-400 px-2 py-2 font-semibold">{row.brand}</td><td className="border border-slate-400 px-2 py-2">{row.project_id ? <Link to={`/projects/${row.project_id}`} className="font-mono">{row.project_number}</Link> : row.project_number}<div>{row.opportunity}</div></td><td className="border border-slate-400 px-2 py-2">{row.customer}</td><td className="border border-slate-400 px-2 py-2">{row.project_type}<div>{row.project_status}</div></td><td className="border border-slate-400 px-2 py-2">{row.products || "—"}</td><td className="border border-slate-400 px-2 py-2">{row.quote_numbers || "—"}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{inr(row.quoted_value)}</td><td className="border border-slate-400 px-2 py-2">{row.customer_pi_numbers || "—"}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{inr(row.customer_order_value)}</td><td className="border border-slate-400 px-2 py-2">{row.oem_po_numbers || "—"}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{usd(row.oem_po_value)}</td>{isDirector && <td className="border border-slate-400 px-2 py-2">{row.manager}</td>}</tr>)}</tbody></table></div>}
+          {loading ? <div className="p-8 text-center text-slate-500">Loading project details…</div> : rows.length === 0 ? <div className="p-8 text-center text-slate-500">No matching brand or project details.</div> : <div className="overflow-x-auto print-report-scroll"><table className="w-full min-w-[1400px] border-collapse text-[9px] print-report-table" data-testid="brand-report-details"><thead><tr className="bg-slate-100 text-left uppercase tracking-wide text-slate-700">{["Brand", "Project", "Customer", "Type / status", "Products used", "Initial PoC qty", "Mass production qty / basis", "Quotes", "Quoted (INR)", "Customer PI", "PI value (INR)", "OEM POs", "OEM PO value (USD)", ...(isDirector ? ["Manager"] : [])].map((heading) => <th key={heading} className="border border-slate-400 px-2 py-2 font-semibold">{heading}</th>)}</tr></thead><tbody>{rows.map((row, index) => <tr key={`${row.project_id}-${row.brand}-${index}`}><td className="border border-slate-400 px-2 py-2 font-semibold">{row.brand}</td><td className="border border-slate-400 px-2 py-2">{row.project_id ? <Link to={`/projects/${row.project_id}`} className="font-mono">{row.project_number}</Link> : row.project_number}<div>{row.opportunity}</div></td><td className="border border-slate-400 px-2 py-2">{row.customer}</td><td className="border border-slate-400 px-2 py-2">{row.project_type}<div>{row.project_status}</div></td><td className="border border-slate-400 px-2 py-2">{row.products || "—"}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{row.poc_quantity}</td><td className="max-w-56 whitespace-normal border border-slate-400 px-2 py-2">{row.mass_production_plan}</td><td className="border border-slate-400 px-2 py-2">{row.quote_numbers || "—"}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{inr(row.quoted_value)}</td><td className="border border-slate-400 px-2 py-2">{row.customer_pi_numbers || "—"}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{inr(row.customer_order_value)}</td><td className="border border-slate-400 px-2 py-2">{row.oem_po_numbers || "—"}</td><td className="border border-slate-400 px-2 py-2 text-right font-mono">{usd(row.oem_po_value)}</td>{isDirector && <td className="border border-slate-400 px-2 py-2">{row.manager}</td>}</tr>)}</tbody></table></div>}
         </section>
       </div>
     </main>

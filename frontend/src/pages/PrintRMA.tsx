@@ -28,7 +28,7 @@ export default function PrintRMA() {
     </div>
     <main className="print-sheet mx-auto max-w-[840px] bg-white p-4 text-[11px] shadow-xl sm:p-8" data-testid="rma-report-sheet">
       {!rma ? <div className="py-24 text-center text-sm text-slate-500">{rmaQ.isLoading ? "Loading RMA report…" : "RMA record not found or unavailable."}</div> : <div className="border border-slate-500">
-        <style>{"@media print { @page { size: A4 portrait; margin: 0; } }"}</style>
+        <style>{"@media print { @page { size: A4 portrait; margin: 8mm; } }"}</style>
         <Letterhead s={settings} title="RMA Report" showCompanyName={false} right={<div className="mt-2 text-[10px] text-slate-600"><div>{fmtDate(new Date().toISOString().slice(0, 10))}</div><div className="font-mono">{rma.rma_no}</div></div>} />
         <ReportSection title="RMA details">
           <div className="grid grid-cols-2 gap-x-8 gap-y-3 sm:grid-cols-3">

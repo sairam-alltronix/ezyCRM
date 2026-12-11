@@ -58,7 +58,7 @@ export function DailyFocusDialog({ user, dashboard }: { user: UserPublic; dashbo
   }, [dashboard, user.daily_focus_popup_enabled, user.id, user.last_login_at]);
 
   return <Dialog open={open} onOpenChange={setOpen}>
-    <Button type="button" size="icon" variant="default" onClick={() => setOpen(true)} aria-label="Open Daily Focus" title="Open Daily Focus" data-testid="daily-focus-floating-button" className="fixed bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] right-4 z-[55] size-12 rounded-full shadow-lg shadow-primary/20 transition-transform hover:scale-105 md:bottom-6 md:right-6">
+    <Button type="button" size="icon" variant="default" onClick={() => setOpen(true)} aria-label="Open Daily Focus" title="Open Daily Focus" data-testid="daily-focus-floating-button" className="fixed bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] right-4 z-[55] size-12 rounded-full shadow-lg shadow-primary/20 transition-transform hover:scale-105 md:bottom-6 md:right-6 print:hidden">
       <Sparkles className="size-5" />
       {items.length > 0 && <span className="absolute -right-1 -top-1 grid size-5 place-items-center rounded-full border-2 border-background bg-rose-500 text-[9px] font-bold text-white">{items.length > 9 ? "9+" : items.length}</span>}
     </Button>

@@ -87,7 +87,7 @@ export default function PrintLeadsReport() {
         </div>
       </div>
       <div className="print-sheet mx-auto max-w-[1100px] overflow-hidden bg-white p-4 text-[11px] shadow-xl sm:p-8" data-testid="leads-report-sheet">
-        <style>{"@media print { @page { size: A4 landscape; margin: 0; } }"}</style>
+        <style>{"@media print { @page { size: A4 landscape; margin: 8mm; } }"}</style>
         <div className="border border-slate-500">
           <Letterhead s={settings} title="Lead Report" showCompanyName={false} right={
             <div className="mt-2 text-[10px] text-slate-600">{!isDirector && managerQ.data?.name && <div>Sales / Product Manager: {managerQ.data.name}</div>}<div>{fmtDate(generated.toISOString().slice(0, 10))}</div><div>{leads.length} leads</div></div>

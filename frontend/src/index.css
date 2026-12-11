@@ -228,5 +228,5 @@ html:not(.dark) .text-slate-300 { color: #334155; }
   .print-report-table th, .print-report-table td { min-width: 0 !important; white-space: normal !important; overflow-wrap: anywhere !important; word-break: normal !important; }
   .print-report-table tr { break-inside: avoid; page-break-inside: avoid; }
   .print-report-table thead { display: table-header-group; }
-  @page { size: A4; margin: 0; }
+  @page { size: A4; margin: 8mm; }
 }

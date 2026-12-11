@@ -52,7 +52,7 @@ export default function PrintCustomerReport() {
     </div>
     <main className="print-sheet mx-auto max-w-[1100px] bg-white p-4 text-[11px] shadow-xl sm:p-8" data-testid="customer-report-sheet">
       {!customer ? <div className="py-24 text-center text-sm text-slate-500">{customersQ.isLoading ? "Loading customer report…" : "Customer not found or unavailable."}</div> : <div className="border border-slate-500">
-        <style>{"@media print { @page { size: A4 landscape; margin: 0; } }"}</style>
+        <style>{"@media print { @page { size: A4 landscape; margin: 8mm; } }"}</style>
         <Letterhead s={settings} title="Customer Report" showCompanyName={false} right={<div className="mt-2 text-[10px] text-slate-600"><div>{fmtDate(new Date().toISOString().slice(0, 10))}</div><div>{customer.customer_number}</div></div>} />
         <section className="grid grid-cols-2 gap-x-8 gap-y-3 border-b border-slate-500 p-4 sm:grid-cols-4">
           <div><div className="text-[9px] uppercase text-slate-500">Customer</div><strong>{customer.company}</strong></div>

@@ -133,12 +133,13 @@ export default function PrintQuote() {
         </div>}
       </div>
       <div className={`print-sheet mx-auto bg-white p-4 text-[11.5px] shadow-xl sm:p-8 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`} data-testid="print-sheet">
+        <style>{"@media print { @page { margin: 8mm 0 0; } @page :first { margin-top: 0; } }"}</style>
         {!quote ? (
           <div className="py-24 text-center text-sm text-slate-500">{quoteQ.isLoading ? "Loading quotation…" : "Quotation not found or unavailable."}</div>
         ) : (
           printView === "internal" ? (
             <div className="border border-slate-500 text-[10px]" data-testid="sales-order-print-sheet">
-              <style>{"@media print { @page { size: A4 landscape; margin: 0; } .internal-break { break-inside: avoid; } }"}</style>
+              <style>{"@media print { @page { size: A4 landscape; margin: 8mm 0 0; } @page :first { margin-top: 0; } .internal-break { break-inside: avoid; } }"}</style>
               <Letterhead s={s} title="Sales Order Preparation Copy" showCompanyName={false} />
               <div className="border-b border-slate-500 bg-slate-100 px-3 py-2 text-center font-semibold uppercase tracking-[0.2em] text-slate-700">Internal copy · Not for customer circulation</div>
               <section className="grid grid-cols-2 border-b border-slate-500">
