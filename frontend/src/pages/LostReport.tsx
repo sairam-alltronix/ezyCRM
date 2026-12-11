@@ -11,12 +11,12 @@ import { Letterhead } from "@/components/Letterhead";
 import { EmptyState } from "@/components/Field";
 import { errMsg, fmtDate, inr, LOST_REASONS, money } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
-import type { Lead, OperationalSettings, ProjectSummary, Quote, UserPublic } from "@/lib/types";
+import type { Brand, Lead, OperationalSettings, Product, ProjectSummary, Quote, UserPublic } from "@/lib/types";
 
 type LostKind = "Lead" | "Project" | "Quote";
 type LostRow = {
   key: string; kind: LostKind; lost_date: string; reference: string; customer: string; opportunity: string;
-  category: string; segment: string; remarks: string; manager: string; owner_id: string; value: number; href: string;
+  category: string; brand_names: string[]; segment: string; remarks: string; manager: string; owner_id: string; value: number; href: string;
 };
 
 const lostRemarks = (remarks: string | undefined, competitor: string | undefined, price: number | null | undefined, currency: "INR" | "USD" | "EUR" | undefined) => [
@@ -31,12 +31,15 @@ export default function LostReport() {
   const { user } = useAuth();
   const generated = new Date();
   const [kindFilter, setKindFilter] = useState("all");
+  const [brandFilter, setBrandFilter] = useState("all");
   const [reasonFilter, setReasonFilter] = useState("all");
   const [managerFilter, setManagerFilter] = useState("all");
   const [segmentFilter, setSegmentFilter] = useState("all");
   const [fromDate, setFromDate] = useState("");
   const [toDate, setToDate] = useState("");
   const [search, setSearch] = useState("");
+  const brandsQ = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands") });
+  const productsQ = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
   const leadsQ = useQuery({ queryKey: ["leads"], queryFn: () => apiGet<Lead[]>("/leads") });
   const projectsQ = useQuery({ queryKey: ["projects"], queryFn: () => apiGet<ProjectSummary[]>("/projects") });
   const quotesQ = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes") });
@@ -50,54 +53,60 @@ export default function LostReport() {
     : ownerId && ownerId === workspaceOwnerId ? reportingManagerQ.data?.name || user.name : "Director / legacy";
 
   const allRows = useMemo<LostRow[]>(() => {
+    const productsById = new Map((productsQ.data ?? []).map((product) => [product.id, product]));
+    const brandsById = new Map((brandsQ.data ?? []).map((brand) => [brand.id, brand.name]));
+    const brandFor = (brand: string | undefined, productId?: string | null) => brand?.trim() || brandsById.get(productsById.get(productId || "")?.brand_id || "") || "";
+    const brandsForItems = (items: { brand?: string; product_id?: string | null; bom_components?: { brand?: string; product_id?: string | null }[] }[] = []) => [...new Set(items.flatMap((item) => [brandFor(item.brand, item.product_id), ...(item.bom_components ?? []).map((component) => brandFor(component.brand, component.product_id))]).filter(Boolean))];
     const leads = (leadsQ.data ?? []).filter((lead) => lead.status === "lost").map((lead): LostRow => ({
       key: `lead:${lead.id}`, kind: "Lead", lost_date: lostDate(lead.history ?? [], "lost", lead.created_at),
       reference: `LD-${lead.id.slice(0, 8).toUpperCase()}`, customer: lead.company, opportunity: lead.requirement || lead.contact_name,
-      category: lead.lost_reason || "Not recorded", segment: lead.segment || lead.source || "—", remarks: lostRemarks(lead.lost_remarks, lead.lost_competitor_name, lead.lost_competitor_price, lead.lost_competitor_currency),
+      category: lead.lost_reason || "Not recorded", brand_names: [], segment: lead.segment || lead.source || "—", remarks: lostRemarks(lead.lost_remarks, lead.lost_competitor_name, lead.lost_competitor_price, lead.lost_competitor_currency),
       manager: ownerName(lead.owner_id), owner_id: lead.owner_id ?? "",
       value: Number(lead.estimated_value || 0), href: "/leads",
     }));
     const projects = (projectsQ.data ?? []).filter((project) => project.status === "cancelled").map((project): LostRow => ({
       key: `project:${project.id}`, kind: "Project", lost_date: lostDate(project.history ?? [], "cancelled", project.created_at),
       reference: project.number, customer: project.customer_company, opportunity: project.name,
-      category: project.lost_reason || "Not recorded", segment: project.business_type === "manufacturing" ? "Manufacturing" : "Trading",
+      category: project.lost_reason || "Not recorded", brand_names: brandsForItems(project.items), segment: project.business_type === "manufacturing" ? "Manufacturing" : "Trading",
       remarks: project.lost_remarks || "", manager: ownerName(project.owner_id),
       owner_id: project.owner_id ?? "", value: 0, href: `/projects/${project.id}`,
     }));
     const quotes = (quotesQ.data ?? []).filter((quote) => quote.status === "lost").map((quote): LostRow => ({
       key: `quote:${quote.id}`, kind: "Quote", lost_date: lostDate(quote.history ?? [], "lost", quote.created_at),
       reference: quote.number, customer: quote.customer_company, opportunity: quote.subject || quote.project_name,
-      category: quote.lost_reason || "Not recorded", segment: quote.customer?.segment || "—", remarks: lostRemarks(quote.lost_remarks, quote.lost_competitor_name, quote.lost_competitor_price, quote.lost_competitor_currency),
+      category: quote.lost_reason || "Not recorded", brand_names: brandsForItems(quote.items), segment: quote.customer?.segment || "—", remarks: lostRemarks(quote.lost_remarks, quote.lost_competitor_name, quote.lost_competitor_price, quote.lost_competitor_currency),
       manager: ownerName(quote.owner_id),
       owner_id: quote.owner_id ?? "", value: Number(quote.totals?.total || 0), href: `/quotes/${quote.id}`,
     }));
     return [...leads, ...projects, ...quotes].sort((a, b) => b.lost_date.localeCompare(a.lost_date));
-  }, [leadsQ.data, projectsQ.data, quotesQ.data, managerNames, reportingManagerQ.data?.name, user.id, user.manager_id, user.name, user.role]);
+  }, [leadsQ.data, projectsQ.data, quotesQ.data, brandsQ.data, productsQ.data, managerNames, reportingManagerQ.data?.name, user.id, user.manager_id, user.name, user.role]);
 
+  const brandOptions = [...new Set(allRows.flatMap((row) => row.brand_names))].sort((a, b) => a.localeCompare(b));
   const reasons = [...new Set([...LOST_REASONS, ...allRows.map((row) => row.category).filter((reason) => reason !== "Not recorded")])].sort((a, b) => a.localeCompare(b));
   const segments = [...new Set(allRows.map((row) => row.segment).filter((segment) => segment !== "—"))].sort((a, b) => a.localeCompare(b));
   const filtered = useMemo(() => {
     const term = search.trim().toLocaleLowerCase();
     return allRows.filter((row) => row.lost_date &&
       (kindFilter === "all" || row.kind === kindFilter) &&
+      (brandFilter === "all" || row.brand_names.includes(brandFilter)) &&
       (reasonFilter === "all" || row.category === reasonFilter) &&
       (managerFilter === "all" || row.owner_id === managerFilter) &&
       (segmentFilter === "all" || row.segment === segmentFilter) &&
       (!fromDate || row.lost_date >= fromDate) && (!toDate || row.lost_date <= toDate) &&
-      (!term || `${row.reference} ${row.customer} ${row.opportunity} ${row.category} ${row.remarks} ${row.manager}`.toLocaleLowerCase().includes(term))
+      (!term || `${row.reference} ${row.customer} ${row.opportunity} ${row.brand_names.join(" ")} ${row.category} ${row.remarks} ${row.manager}`.toLocaleLowerCase().includes(term))
     );
-  }, [allRows, kindFilter, reasonFilter, managerFilter, segmentFilter, fromDate, toDate, search]);
+  }, [allRows, kindFilter, brandFilter, reasonFilter, managerFilter, segmentFilter, fromDate, toDate, search]);
 
-  const loading = leadsQ.isLoading || projectsQ.isLoading || quotesQ.isLoading || settingsQ.isLoading;
-  const failed = leadsQ.isError || projectsQ.isError || quotesQ.isError;
+  const loading = leadsQ.isLoading || projectsQ.isLoading || quotesQ.isLoading || settingsQ.isLoading || brandsQ.isLoading || productsQ.isLoading;
+  const failed = leadsQ.isError || projectsQ.isError || quotesQ.isError || brandsQ.isError || productsQ.isError;
   const totalLostValue = filtered.reduce((sum, row) => sum + row.value, 0);
-  const reset = () => { setKindFilter("all"); setReasonFilter("all"); setManagerFilter("all"); setSegmentFilter("all"); setFromDate(""); setToDate(""); setSearch(""); };
+  const reset = () => { setKindFilter("all"); setBrandFilter("all"); setReasonFilter("all"); setManagerFilter("all"); setSegmentFilter("all"); setFromDate(""); setToDate(""); setSearch(""); };
   const exportReport = async () => {
     try {
       await downloadExcel("EzyCRM_Lost_Report", [{
         name: "Lost records",
-        headers: ["Record type", "Lost date", "Reference", "Customer / company", "Opportunity / requirement", "Segment / project type", "Lost reason", "Additional remarks", "Sales / Product Manager", "Value (INR)"],
-        rows: filtered.map((row) => [row.kind, row.lost_date, row.reference, row.customer, row.opportunity, row.segment, row.category, row.remarks, row.manager, row.value]),
+        headers: ["Record type", "Lost date", "Reference", "Customer / company", "Opportunity / requirement", "Brand(s)", "Segment / project type", "Lost reason", "Additional remarks", "Sales / Product Manager", "Value (INR)"],
+        rows: filtered.map((row) => [row.kind, row.lost_date, row.reference, row.customer, row.opportunity, row.brand_names.join(", "), row.segment, row.category, row.remarks, row.manager, row.value]),
       }]);
     } catch (error) { toast.error(errMsg(error)); }
   };
@@ -109,18 +118,19 @@ export default function LostReport() {
     ["Lost quotes", filtered.filter((row) => row.kind === "Quote").length],
     ["Lost quote value", inr(totalLostValue)],
   ];
-  const headings = ["Type", "Lost date", "Record ID", "Customer / company", "Opportunity", "Reason and remarks", "Segment / type", "Manager", "Value"];
+  const headings = ["Type", "Lost date", "Record ID", "Customer / company", "Opportunity", "Brand(s)", "Reason and remarks", "Segment / type", "Manager", "Value"];
   const tableRows = (print = false) => <tbody className={print ? "" : "divide-y divide-border"}>{filtered.map((row) => <tr key={row.key} className="align-top">
     <td className={print ? "border border-slate-400 px-2 py-2" : "px-3 py-3"}>{row.kind}{row.kind === "Project" ? " · Cancelled" : ""}</td>
     <td className={print ? "border border-slate-400 px-2 py-2 font-mono" : "whitespace-nowrap px-3 py-3 font-mono"}>{fmtDate(row.lost_date)}</td>
     <td className={print ? "border border-slate-400 px-2 py-2 font-mono" : "whitespace-nowrap px-3 py-3 font-mono"}><Link to={row.href} className="text-primary hover:underline">{row.reference}</Link></td>
     <td className={print ? "border border-slate-400 px-2 py-2 font-medium" : "px-3 py-3 font-medium"}>{row.customer}</td>
     <td className={print ? "border border-slate-400 px-2 py-2" : "px-3 py-3"}>{row.opportunity || "—"}</td>
+    <td className={print ? "border border-slate-400 px-2 py-2" : "px-3 py-3"}>{row.brand_names.join(", ") || "Not linked"}</td>
     <td className={print ? "border border-slate-400 px-2 py-2" : "px-3 py-3"}><div className="font-medium">{row.category}</div>{row.remarks && <div className="mt-0.5 whitespace-pre-wrap text-muted-foreground">{row.remarks}</div>}</td>
     <td className={print ? "border border-slate-400 px-2 py-2" : "px-3 py-3"}>{row.segment}</td>
     <td className={print ? "border border-slate-400 px-2 py-2" : "px-3 py-3"}>{row.manager}</td>
     <td className={print ? "border border-slate-400 px-2 py-2 text-right font-mono" : "whitespace-nowrap px-3 py-3 text-right font-mono"}>{row.value ? inr(row.value) : "—"}</td>
-  </tr>)}{filtered.length === 0 && <tr><td colSpan={9} className={print ? "border border-slate-400 px-4 py-8 text-center text-slate-500" : "px-4 py-8 text-center text-muted-foreground"}>{loading ? "Loading lost records…" : "No lost or cancelled records match these filters."}</td></tr>}</tbody>;
+  </tr>)}{filtered.length === 0 && <tr><td colSpan={10} className={print ? "border border-slate-400 px-4 py-8 text-center text-slate-500" : "px-4 py-8 text-center text-muted-foreground"}>{loading ? "Loading lost records…" : "No lost or cancelled records match these filters."}</td></tr>}</tbody>;
   return <div className="grid gap-4 pb-6 text-foreground print:block print:bg-white print:py-0">
     <div className="no-print flex flex-wrap items-center justify-between gap-4 border-b border-border pb-4">
       <div className="min-w-0"><Link to="/leads" className="mb-2 inline-flex text-xs text-muted-foreground hover:text-foreground">← Back to leads</Link><h1 className="text-2xl font-semibold tracking-tight">Lost report</h1><p className="mt-1 text-sm text-muted-foreground">Review lost leads and quotes, plus cancelled projects, with reasons and remarks.</p>{user.role !== "admin" && reportingManagerQ.data?.name && <p className="mt-1 text-xs text-muted-foreground">Sales / Product Manager: {reportingManagerQ.data.name}</p>}</div>
@@ -128,10 +138,11 @@ export default function LostReport() {
     </div>
 
     <section aria-label="Report filters" className="no-print rounded-xl border border-border bg-card p-4 shadow-sm">
-      <div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Report filters</h2><p className="mt-0.5 text-xs text-muted-foreground">Choose record type, reason, manager, segment, and lost date range.</p></div><Button variant="ghost" size="sm" onClick={reset}><RotateCcw className="size-3.5"/>Reset</Button></div>
+      <div className="mb-3 flex items-center justify-between gap-3"><div><h2 className="text-sm font-semibold">Report filters</h2><p className="mt-0.5 text-xs text-muted-foreground">Choose record type, brand, reason, manager, segment, and lost date range.</p></div><Button variant="ghost" size="sm" onClick={reset}><RotateCcw className="size-3.5"/>Reset</Button></div>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Search<Input value={search} onChange={(event) => setSearch(event.target.value)} placeholder="Company, ID, opportunity, remarks..." aria-label="Search lost report"/></label>
         <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Record type<Select value={kindFilter} onValueChange={(value) => setKindFilter(value ?? "all")}><SelectTrigger><SelectValue placeholder="All record types"/></SelectTrigger><SelectContent><SelectItem value="all">All record types</SelectItem><SelectItem value="Lead">Leads</SelectItem><SelectItem value="Project">Cancelled projects</SelectItem><SelectItem value="Quote">Quotes</SelectItem></SelectContent></Select></label>
+        <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Brand / OEM<Select value={brandFilter} onValueChange={(value) => setBrandFilter(value ?? "all")}><SelectTrigger><SelectValue placeholder="All brands / OEMs"/></SelectTrigger><SelectContent><SelectItem value="all">All brands / OEMs</SelectItem>{brandOptions.map((brand) => <SelectItem key={brand} value={brand}>{brand}</SelectItem>)}</SelectContent></Select></label>
         <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Lost reason<Select value={reasonFilter} onValueChange={(value) => setReasonFilter(value ?? "all")}><SelectTrigger><SelectValue placeholder="All reasons"/></SelectTrigger><SelectContent><SelectItem value="all">All reasons</SelectItem>{reasons.map((reason) => <SelectItem key={reason} value={reason}>{reason}</SelectItem>)}</SelectContent></Select></label>
         {user.role === "admin" && <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Sales / Product Manager<Select value={managerFilter} onValueChange={(value) => setManagerFilter(value ?? "all")}><SelectTrigger><SelectValue placeholder="All managers"/></SelectTrigger><SelectContent><SelectItem value="all">All managers</SelectItem>{(usersQ.data ?? []).filter((employee) => employee.role === "manager").map((manager) => <SelectItem key={manager.id} value={manager.id}>{manager.name}</SelectItem>)}</SelectContent></Select></label>}
         <label className="flex flex-col gap-1.5 text-xs font-medium text-muted-foreground">Segment / project type<Select value={segmentFilter} onValueChange={(value) => setSegmentFilter(value ?? "all")}><SelectTrigger><SelectValue placeholder="All segments and types"/></SelectTrigger><SelectContent><SelectItem value="all">All segments and types</SelectItem>{segments.map((segment) => <SelectItem key={segment} value={segment}>{segment}</SelectItem>)}</SelectContent></Select></label>
