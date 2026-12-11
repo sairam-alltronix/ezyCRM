@@ -27,7 +27,7 @@ export default function PrintCompanyReport() {
   const projectIds = new Set(projects.map((entry) => entry.id));
   const quotes = (quotesQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id ?? ""));
   const pis = (pisQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || Boolean(entry.project_id && projectIds.has(entry.project_id)));
-  const pos = (posQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id));
+  const pos = (posQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id ?? ""));
   const loading = [companyQ, customersQ, projectsQ, quotesQ, pisQ, posQ, settingsQ].some((query) => query.isLoading);
   const departments = [...new Set(contacts.map((contact) => contact.division_department.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   return <div className="min-h-screen bg-slate-200 py-8 text-slate-900 print:bg-white print:py-0">

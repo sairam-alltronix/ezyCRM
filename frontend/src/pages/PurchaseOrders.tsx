@@ -78,8 +78,8 @@ export default function PurchaseOrders() {
                   <div className="font-mono text-[11px] text-muted-foreground">{x.oem_quote_ref ? `Qtn ${x.oem_quote_ref}` : ""}</div>
                 </TableCell>
                 <TableCell>
-                  <Link to={`/projects/${x.project_id}`} className="hover:text-sky-300">{x.customer_company}</Link>
-                  <div className="max-w-44 truncate text-xs text-muted-foreground">{x.project_name}</div>
+                  {x.project_id ? <Link to={`/projects/${x.project_id}`} className="hover:text-sky-300">{x.customer_company || "Customer"}</Link> : <div className="font-medium">{x.customer_company || "Customer not selected"}</div>}
+                  <div className="max-w-44 truncate text-xs text-muted-foreground">{x.project_name || "No project linked"}</div>
                 </TableCell>
                 <TableCell className="text-xs">
                   <div>{x.payment_terms || "—"}</div>

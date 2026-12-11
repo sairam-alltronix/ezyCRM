@@ -515,9 +515,10 @@ export function PODialog({ po, projectId, fromPi, trigger }: { po?: PurchaseOrde
   const [open, setOpen] = useState(false);
   const settings = useSettings();
   const pis = useQuery({ queryKey: ["pis"], queryFn: () => apiGet<ProformaInvoice[]>("/proforma-invoices"), enabled: open });
+  const customers = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers"), enabled: open });
   const brandsQ = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands"), enabled: open });
   const blank = (): POInput => ({
-    project_id: fromPi?.project_id ?? projectId ?? "", pi_id: fromPi?.id ?? null, number: "", po_date: today(), oem_name: "", oem_quote_ref: "",
+    project_id: fromPi?.project_id ?? projectId ?? "", customer_id: fromPi?.customer_id ?? null, pi_id: fromPi?.id ?? null, number: "", po_date: today(), oem_name: "", oem_quote_ref: "",
     amount: 0, payment_terms: "", freight_terms: "EX WORKS", mode_of_despatch: "By Air", expected_date: null, notes: "",
   });
   const [f, setF] = useState<POInput>(blank);
@@ -525,7 +526,7 @@ export function PODialog({ po, projectId, fromPi, trigger }: { po?: PurchaseOrde
     success: po ? "PO updated" : "PO recorded",
     onSuccess: () => setOpen(false),
   });
-  const projPis = (pis.data ?? []).filter((p) => p.project_id === f.project_id);
+  const projPis = (pis.data ?? []).filter((p) => f.project_id ? p.project_id === f.project_id : f.customer_id ? p.customer_id === f.customer_id : !p.project_id);
   const text = (k: keyof POInput, label: string, testId: string, opts: { required?: boolean; mono?: boolean; placeholder?: string } = {}) => (
     <Field label={label}>
       <Input data-testid={testId} required={opts.required} placeholder={opts.placeholder} className={opts.mono ? "font-mono" : undefined} value={f[k] as string} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
@@ -536,14 +537,15 @@ export function PODialog({ po, projectId, fromPi, trigger }: { po?: PurchaseOrde
       trigger={trigger} title={po ? `Edit PO ${po.number}` : "Record PO sent to OEM"} wide
       description={`Enter the details of the purchase order ${settings.data?.company_name?.trim() || "your company"} raised to the OEM, to track material until it arrives.`}
       open={open} setOpen={setOpen} testId="po-form" pending={m.isPending} submitLabel={po ? "Save PO" : "Record PO"}
-      onOpen={() => setF(po ? { ...po } : blank())} onSubmit={() => (f.project_id && f.oem_name.trim() ? m.mutate(f) : void 0)}
+      onOpen={() => setF(po ? { ...po } : blank())} onSubmit={() => (f.oem_name.trim() ? m.mutate({ ...f, project_id: f.project_id || null }) : void 0)}
     >
       <Grid>
-        <Field label="Customer project *"><ProjectSelect testId="po-project-select" value={f.project_id} onChange={(v) => setF({ ...f, project_id: v, pi_id: null })} /></Field>
+        <Field label="Project (optional)"><ProjectSelect optional testId="po-project-select" value={f.project_id ?? ""} onChange={(v, project) => setF({ ...f, project_id: v || null, customer_id: project?.customer_id ?? null, pi_id: null })} /></Field>
+        {!f.project_id && <Field label="Customer (optional)"><OptionSelect testId="po-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null, pi_id: null }))} /></Field>}
         <Field label="Against customer PI">
           <OptionSelect testId="po-pi-select" allowNone placeholder="No PI" value={f.pi_id ?? ""}
             options={projPis.map((p) => ({ value: p.id, label: `${p.number}${p.oa_number ? ` · ${p.oa_number}` : ""}` }))}
-            onChange={(v) => setF({ ...f, pi_id: v || null })} />
+            onChange={(v) => { const pi = projPis.find((item) => item.id === v); setF({ ...f, pi_id: v || null, project_id: pi?.project_id ?? f.project_id, customer_id: pi?.customer_id ?? f.customer_id }); }} />
         </Field>
       </Grid>
       <div className="grid gap-3 sm:grid-cols-4">

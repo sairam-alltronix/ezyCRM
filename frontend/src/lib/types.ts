@@ -454,7 +454,7 @@ export interface ProformaInvoice extends PIInput {
 
 // OEM PO is made in the ERP — the CRM only tracks its details.
 export interface POInput {
-  project_id: string;
+  project_id: string | null;
   customer_id?: string | null;
   pi_id: string | null;
   number: string;

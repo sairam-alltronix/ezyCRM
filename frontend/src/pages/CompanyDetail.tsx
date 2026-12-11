@@ -28,7 +28,7 @@ export default function CompanyDetail() {
   const projectIds = new Set(projects.map((entry) => entry.id));
   const quotes = (quotesQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id ?? ""));
   const pis = (pisQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || Boolean(entry.project_id && projectIds.has(entry.project_id)));
-  const pos = (posQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id));
+  const pos = (posQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id ?? ""));
   const rmas = (rmasQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id) || Boolean(entry.project_id && projectIds.has(entry.project_id)));
   const loading = companiesQ.isLoading || customersQ.isLoading || projectsQ.isLoading;
   if (!company) return <div><Link to="/customers" className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft className="size-3"/> Customer Master</Link><Panel><EmptyState text={loading ? "Loading company..." : "Company not found or unavailable."}/></Panel></div>;

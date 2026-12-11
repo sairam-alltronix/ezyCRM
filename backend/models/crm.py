@@ -472,6 +472,7 @@ class ProformaInvoice(PIInput):
 
 # ---------- purchase orders to OEM (USD) — tracking only ----------
 class POInput(BaseModel):
+    project_id: Optional[str] = None
     customer_id: Optional[str] = None
     pi_id: Optional[str] = None
     number: str = Field(min_length=1)  # PO number from the ERP, e.g. 26271721

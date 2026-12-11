@@ -105,11 +105,22 @@ async def list_pos():
 
 @router.post("/purchase-orders", response_model=PurchaseOrder)
 async def create_po(body: POInput):
-    project = await project_or_400(body.project_id)
+    project = await project_or_400(body.project_id) if body.project_id else None
+    pi_ref = await db.proforma_invoices.find_one(scoped_query({"id": body.pi_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if body.pi_id else None
+    if body.pi_id and not pi_ref:
+        raise HTTPException(status_code=422, detail="Selected customer PI is not available in this workspace")
+    if project and pi_ref and pi_ref.get("project_id") and pi_ref["project_id"] != project["id"]:
+        raise HTTPException(status_code=422, detail="Selected PI does not belong to the selected project")
+    if not project and pi_ref and pi_ref.get("project_id"):
+        project = await project_or_400(pi_ref["project_id"])
+    selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
+    if body.customer_id and not selected_customer:
+        raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
     po = PurchaseOrder(
-        **{**body.model_dump(), "customer_id": project.get("customer_id")},
-        customer_company=project["customer_company"],
-        project_name=project["name"],
+        **{**body.model_dump(), "project_id": project["id"] if project else None,
+           "customer_id": (project or {}).get("customer_id") or (pi_ref or {}).get("customer_id") or (selected_customer or {}).get("id")},
+        customer_company=(project or {}).get("customer_company") or (pi_ref or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
+        project_name=(project or {}).get("name") or (pi_ref or {}).get("project_name", ""),
         history=[HistoryEvent(status="sent", note=f"PO {body.number} sent to {body.oem_name}")],
     )
     stored = stamp_owner(po.model_dump())
@@ -126,9 +137,22 @@ async def get_po(id: str):
 @router.put("/purchase-orders/{id}", response_model=PurchaseOrder)
 async def update_po(id: str, body: POInput):
     before = await get_or_404("purchase_orders", id, "PO")
-    project = await project_or_400(body.project_id)
+    project = await project_or_400(body.project_id) if body.project_id else None
+    pi_ref = await db.proforma_invoices.find_one(scoped_query({"id": body.pi_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if body.pi_id else None
+    if body.pi_id and not pi_ref:
+        raise HTTPException(status_code=422, detail="Selected customer PI is not available in this workspace")
+    if project and pi_ref and pi_ref.get("project_id") and pi_ref["project_id"] != project["id"]:
+        raise HTTPException(status_code=422, detail="Selected PI does not belong to the selected project")
+    if not project and pi_ref and pi_ref.get("project_id"):
+        project = await project_or_400(pi_ref["project_id"])
+    selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
+    if body.customer_id and not selected_customer:
+        raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
     await db.purchase_orders.update_one({"id": id}, {"$set": {
-        **body.model_dump(), "customer_id": project.get("customer_id"), "customer_company": project["customer_company"], "project_name": project["name"],
+        **body.model_dump(), "project_id": project["id"] if project else None,
+        "customer_id": (project or {}).get("customer_id") or (pi_ref or {}).get("customer_id") or (selected_customer or {}).get("id"),
+        "customer_company": (project or {}).get("customer_company") or (pi_ref or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
+        "project_name": (project or {}).get("name") or (pi_ref or {}).get("project_name", ""),
     }})
     updated = await get_or_404("purchase_orders", id)
     await audit_updated("purchase_orders", before, updated)
