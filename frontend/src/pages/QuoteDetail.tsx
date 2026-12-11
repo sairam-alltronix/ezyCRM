@@ -37,7 +37,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
   });
   const [f, setF] = useState<QuoteInput>({
     project_id: quote.project_id, lead_id: quote.lead_id, customer_id: quote.customer_id ?? null, customer: quote.customer,
-    subject: quote.subject, valid_until: quote.valid_until, follow_up_date: quote.follow_up_date, terms: quote.terms,
+    subject: quote.subject, valid_until: quote.valid_until, follow_up_date: quote.follow_up_date, notes: quote.notes ?? "", terms: quote.terms,
     usd_rate: quote.usd_rate,
     eur_rate: quote.eur_rate ?? 0,
     freight_percent: quote.freight_percent ?? 0,
@@ -184,6 +184,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           }} />
           <MarginWarning items={f.items} min={minMargin} testId="quote-edit-margin-warning" />
           <LineItemsEditor testId="quote-edit-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} eurRate={f.eur_rate} landedFactor={landedFactor(f)} minMargin={minMargin} items={f.items} onChange={(items) => setF({ ...f, items })} />
+          <Field label="Notes for the quotation PDF"><Textarea data-testid="quote-edit-notes" rows={3} maxLength={4000} placeholder="Add delivery, installation, scope, or other quotation notes..." value={f.notes ?? ""} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
           <Field label="Terms"><Textarea data-testid="quote-edit-terms" value={f.terms} onChange={(e) => setF({ ...f, terms: e.target.value })} /></Field>
           <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4">
             <Button variant="outline" data-testid="quote-save-button" disabled={save.isPending} onClick={() => save.mutate(f)}>

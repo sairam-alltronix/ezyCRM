@@ -314,6 +314,7 @@ class QuoteInput(BaseModel):
     subject: str = ""
     valid_until: Optional[str] = None
     follow_up_date: Optional[str] = None
+    notes: str = Field(default="", max_length=4000)
     terms: str = ""
     usd_rate: float = Field(default=0, ge=0)  # USD → INR rate used for USD-cost lines
     eur_rate: float = Field(default=0, ge=0)  # EUR to INR rate used for EUR-cost lines

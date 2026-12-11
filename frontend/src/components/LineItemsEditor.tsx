@@ -160,7 +160,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
   return (
     <div className="w-full min-w-0 rounded-lg border border-border" data-testid={testId}>
       <div className="max-w-full min-w-0 overflow-x-auto focus-visible:outline focus-visible:outline-2 focus-visible:outline-ring" role="region" aria-label="Quote line items. Scroll horizontally to view all fields." tabIndex={0}>
-        <table className="w-full min-w-[1360px] text-sm">
+        <table className="w-full min-w-[1360px] text-sm [&_tbody_td]:align-top">
           <thead>
             <tr className="border-b border-border text-left text-[11px] uppercase tracking-[0.12em] text-muted-foreground">
               <th className={cn(th, "w-12")}>BOM</th>
@@ -171,9 +171,9 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
               <th className={cn(th, "w-16")}>Unit</th>
               <th className={cn(th, "w-52 min-w-52 max-w-52 bg-white/[0.02]")}>Cost / unit</th>
               <th className={cn(th, "w-24 min-w-24 max-w-24 whitespace-nowrap bg-white/[0.02]")}>Margin %</th>
-              <th className={cn(th, "w-28 text-right")}>Sell rate ₹</th>
+              <th className={cn(th, "w-28")}>Sell rate ₹</th>
               <th className={cn(th, "w-20 min-w-20 max-w-20 whitespace-nowrap")}>GST %</th>
-              <th className={cn(th, "w-32 text-right")}>Amount ₹</th>
+              <th className={cn(th, "w-32")}>Amount ₹</th>
               <th className="w-10" />
             </tr>
           </thead>
@@ -181,12 +181,14 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
             {items.map((it, i) => (
               <tr key={i} data-low-margin={low(it) || undefined} className={cn("border-b border-border/60 last:border-0", low(it) && "bg-red-500/[0.06]")}>
                 <td className="px-2 py-1.5 text-center">
+                  <div className="flex h-9 items-center justify-center">
                   <input type="checkbox" aria-label={`Select ${it.part_number || it.product} for BOM`} data-testid={`${testId}-bom-select-${i}`} disabled={!!it.bom_components?.length}
                     checked={selectedRows.has(i)} onChange={(e) => setSelectedRows((current) => {
                       const next = new Set(current);
                       if (e.target.checked) next.add(i); else next.delete(i);
                       return next;
                     })} />
+                  </div>
                 </td>
                 <td className="w-40 min-w-40 px-2 py-1.5">
                   <Combobox.Root<Product>
@@ -280,11 +282,11 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                   <Input data-testid={`${testId}-margin-${i}`} type="number" min={0} step="0.1" value={it.margin_percent} className={cn("w-20 min-w-20 max-w-20 tabular", low(it) && "border-red-400/60 text-red-300")} onChange={(e) => set(i, { margin_percent: num(e.target.value) })} />
                   {low(it) && <div className="mt-0.5 text-[10px] text-red-300" data-testid={`${testId}-low-margin-${i}`}>below {minMargin}%</div>}
                 </td>
-                <td className="px-2 py-1.5 text-right font-mono text-xs text-inr tabular" data-testid={`${testId}-sell-${i}`}>{inr(it.unit_price)}</td>
+                <td className="px-2 py-1.5 text-center font-mono text-xs text-inr tabular" data-testid={`${testId}-sell-${i}`}><div className="flex h-9 items-center justify-center">{inr(it.unit_price)}</div></td>
                 <td className="w-20 min-w-20 max-w-20 px-2 py-1.5">
                   <Input data-testid={`${testId}-tax-${i}`} type="number" min={0} max={100} value={it.tax_percent} className="w-16 min-w-16 max-w-16 tabular" onChange={(e) => set(i, { tax_percent: num(e.target.value) })} />
                 </td>
-                <td className="px-2 py-1.5 text-right font-mono text-xs tabular">{inr(it.qty * it.unit_price)}</td>
+                <td className="px-2 py-1.5 text-center font-mono text-xs tabular"><div className="flex h-9 items-center justify-center">{inr(it.qty * it.unit_price)}</div></td>
                 <td className="px-1 py-1.5">
                   <Button type="button" variant="ghost" size="icon-sm" data-testid={`${testId}-remove-${i}`} disabled={items.length === 1}
                     onClick={() => {

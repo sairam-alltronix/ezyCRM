@@ -224,6 +224,13 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
   const companies = companiesQuery.data ?? [];
   const customers = customersQuery.data ?? [];
   const selectedCompany = companies.find((company) => company.name.trim().toLocaleLowerCase() === f.customer_company.trim().toLocaleLowerCase());
+  const createCompany = useCrmMutation((name: string) => apiPost<Company>("/companies", { name }), {
+    success: "Company created",
+    onSuccess: (company) => {
+      setF((current) => ({ ...current, customer_company: company.name, customer_id: null, branch_location: "", division_department: "", contact_name: "", contact_email: "", contact_phone: "", customer_gstin: "", billing_address: "" }));
+      setContactSearch("");
+    },
+  });
   const companyContacts = selectedCompany ? customers.filter((customer) => customer.company_id === selectedCompany.id || (!customer.company_id && customer.company.trim().toLocaleLowerCase() === selectedCompany.name.trim().toLocaleLowerCase())) : [];
   const formatContact = (customer: Customer) => [customer.branch_location, customer.division_department, customer.contact_name || "Unnamed contact", customer.email].filter(Boolean).join(" Â· ");
   const selectedContact = customers.find((customer) => customer.id === f.customer_id);
@@ -288,7 +295,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
           filter={(name, query) => name.toLocaleLowerCase().includes(query.toLocaleLowerCase())}
         >
           <Combobox.Input required autoComplete="off" placeholder={companiesQuery.isLoading ? "Loading companiesâ€¦" : "Type to search companies..."} data-testid="project-customer-input" className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30" />
-          <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="px-3 py-2 text-xs text-muted-foreground">{companiesQuery.isLoading ? "Loading companiesâ€¦" : "No matching company. Add it from Customer Master first."}</div></Combobox.Empty><Combobox.List className="max-h-52 overflow-y-auto p-1">{(name: string) => <Combobox.Item key={name} value={name} className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent">{name}</Combobox.Item>}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
+          <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="grid gap-2 px-3 py-2"><span className="text-xs text-muted-foreground">{companiesQuery.isLoading ? "Loading companies…" : "No matching company found."}</span>{f.customer_company.trim() && !companies.some((company) => company.name.trim().toLocaleLowerCase() === f.customer_company.trim().toLocaleLowerCase()) && <button type="button" data-testid="project-create-company" disabled={createCompany.isPending} onMouseDown={(event) => event.preventDefault()} onClick={() => createCompany.mutate(f.customer_company.trim())} className="w-fit rounded px-1 py-1 text-left text-sm font-medium text-primary hover:underline">{createCompany.isPending ? "Creating company…" : `+ Create company “${f.customer_company.trim()}”`}</button>}</div></Combobox.Empty><Combobox.List className="max-h-52 overflow-y-auto p-1">{(name: string) => <Combobox.Item key={name} value={name} className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent">{name}</Combobox.Item>}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
         </Combobox.Root></Field>
         <Field label="Contact person *"><Combobox.Root<string>
           items={companyContacts.map((customer) => customer.id)}

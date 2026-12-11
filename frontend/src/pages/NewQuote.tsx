@@ -79,7 +79,7 @@ export default function NewQuote() {
     setF({
       project_id: resolvedProjectId, lead_id: duplicateQuoteId ? null : leadId || null, customer_id: duplicateQuoteId ? null : project?.customer_id ?? lead?.customer_id ?? null,
       customer: duplicateQuoteId ? blankCustomer() : project ? { ...projectCustomer(project), segment: linkedCustomer?.segment ?? "" } : lead ? { ...leadCustomer(lead), segment: linkedCustomer?.segment ?? lead.segment ?? "" } : blankCustomer(),
-      subject: sourceQuote?.subject ?? "", valid_until: dateAfterDays(5), follow_up_date: null, terms: sourceQuote?.terms ?? settings.data?.quote_terms ?? "",
+      subject: sourceQuote?.subject ?? "", valid_until: dateAfterDays(5), follow_up_date: null, notes: "", terms: sourceQuote?.terms ?? settings.data?.quote_terms ?? "",
       usd_rate: sourceQuote?.usd_rate ?? settings.data?.default_usd_rate ?? 0, eur_rate: sourceQuote?.eur_rate ?? settings.data?.default_eur_rate ?? 0,
       freight_percent: sourceQuote?.freight_percent ?? settings.data?.default_freight_percent ?? 0,
       duty_percent: sourceQuote?.duty_percent ?? settings.data?.default_duty_percent ?? 0, clearing_percent: sourceQuote?.clearing_percent ?? settings.data?.default_clearing_percent ?? 0,
@@ -209,6 +209,11 @@ export default function NewQuote() {
           }} />
           <MarginWarning items={f.items} min={minMargin} testId="quote-margin-warning" />
           <LineItemsEditor testId="quote-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} eurRate={f.eur_rate} landedFactor={landedFactor(f)} minMargin={minMargin} defaultMargin={settings.data?.default_margin_percent ?? 0} items={f.items} onChange={(items) => setF({ ...f, items })} />
+        </Panel>
+
+        <Panel className="grid gap-4 p-5" testId="new-quote-notes-section">
+          <div><h2 className="font-semibold">Notes for the quotation</h2><p className="mt-1 text-xs text-muted-foreground">These notes are printed on the customer quotation PDF.</p></div>
+          <Textarea data-testid="quote-notes-input" rows={3} maxLength={4000} placeholder="Add delivery, installation, scope, or other quotation notes..." value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} />
         </Panel>
 
         <Panel className="grid gap-4 p-5" testId="new-quote-terms-section">

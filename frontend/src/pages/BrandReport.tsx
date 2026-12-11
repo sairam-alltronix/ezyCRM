@@ -255,7 +255,7 @@ export default function BrandReport() {
       <p className="text-xs text-muted-foreground">Customer PI values are full project totals and may be associated with more than one brand when the project contains products from multiple brands. OEM purchase values are displayed separately in USD.</p>
     </section>
     <main className="print-sheet mx-auto hidden w-full max-w-[1100px] overflow-hidden border border-slate-300 bg-white p-3 text-[11px] shadow-sm sm:p-6 print:block print:border-0 print:p-0 print:shadow-none" data-testid="brand-report-sheet">
-      <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } }"}</style>
+      <style>{"@media print { @page { size: A4 landscape; margin: 0; } }"}</style>
       <div className="border border-slate-500">
         <Letterhead s={settings} title="Brand / OEM Report" showCompanyName={false} right={<div className="mt-2 text-[10px] text-slate-600"><div>{fmtDate(generated.toISOString().slice(0, 10))}</div><div>{summaries.length} brands · {rows.length} brand-project records</div></div>} />
         <section className="grid grid-cols-2 divide-x divide-y divide-slate-400 border-b border-slate-500 sm:grid-cols-3 sm:divide-y-0">

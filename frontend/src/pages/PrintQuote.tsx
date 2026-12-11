@@ -30,6 +30,7 @@ export default function PrintQuote() {
   const { id = "" } = useParams();
   const { user } = useAuth();
   const [showLinePrices, setShowLinePrices] = useState(true);
+  const [showProjectPlan, setShowProjectPlan] = useState(true);
   const [printView, setPrintView] = useState<"customer" | "internal">("customer");
   const settings = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const quoteQ = useQuery({ queryKey: ["quote", id], queryFn: () => apiGet<Quote>(`/quotes/${id}`) });
@@ -90,7 +91,7 @@ export default function PrintQuote() {
   const linkedPi = projQ.data?.pis.find((pi) => pi.quote_id === quote?.id);
   const productionBasisLabel = p ? ({ total: "Total quantity", yoy: "Year-on-year", mom: "Month-on-month", qoq: "Quarter-on-quarter" } as const)[p.mass_production_quantity_basis] : "";
   const readableStatus = (value: string) => value.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
-  const projectCommercialPlan = p && <section className="border-b border-slate-500">
+  const projectCommercialPlan = showProjectPlan && p && <section className="border-b border-slate-500">
     <div className="border-b border-slate-300 bg-slate-100 px-3 py-2 font-semibold uppercase tracking-wide text-slate-600">Project forecast and production plan</div>
     <table className="w-full border-collapse"><tbody>
       <tr><Cell>Project status</Cell><Cell>{readableStatus(p.status)}</Cell><Cell>Initial forecast</Cell><Cell>{p.volume_forecast_quantity || "—"} · {readableStatus(p.volume_forecast_basis)}</Cell></tr>
@@ -110,23 +111,26 @@ export default function PrintQuote() {
         continueLabel="Review quotation"
         onContinue={() => setPriceHistoryOpen(false)}
       />
-      <div className={`no-print mx-auto mb-4 flex flex-wrap items-center justify-between gap-3 px-2 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`}>
-        <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white p-1">
-            <Button type="button" size="sm" variant={printView === "customer" ? "default" : "ghost"} aria-pressed={printView === "customer"} data-testid="print-customer-copy" onClick={() => setPrintView("customer")}>Customer quotation</Button>
-            <Button type="button" size="sm" variant={printView === "internal" ? "default" : "ghost"} aria-pressed={printView === "internal"} data-testid="print-internal-copy" disabled={!quoteIsWon} title={!quoteIsWon ? "Available after the quote is marked Won" : undefined} onClick={() => setPrintView("internal")}>Sales order copy{!quoteIsWon ? " · Won only" : ""}</Button>
-          </div>
-          {printView === "customer" && <>
-            <span className="text-sm text-slate-600">Customer print settings</span>
+      <div className={`no-print mx-auto mb-4 flex flex-col gap-2 px-2 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`}>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white p-1">
-              <Button type="button" size="sm" variant={showLinePrices ? "default" : "ghost"} aria-pressed={showLinePrices} data-testid="print-show-line-prices" onClick={() => setShowLinePrices(true)}>Show line prices</Button>
-              <Button type="button" size="sm" variant={!showLinePrices ? "default" : "ghost"} aria-pressed={!showLinePrices} data-testid="print-grand-total-only" onClick={() => setShowLinePrices(false)}>Grand total only</Button>
+              <Button type="button" size="sm" variant={printView === "customer" ? "default" : "ghost"} aria-pressed={printView === "customer"} data-testid="print-customer-copy" onClick={() => setPrintView("customer")}>Customer quotation</Button>
+              <Button type="button" size="sm" variant={printView === "internal" ? "default" : "ghost"} aria-pressed={printView === "internal"} data-testid="print-internal-copy" disabled={!quoteIsWon} title={!quoteIsWon ? "Available after the quote is marked Won" : undefined} onClick={() => setPrintView("internal")}>Sales order copy{!quoteIsWon ? " · Won only" : ""}</Button>
             </div>
-          </>}
+            {p && <Button type="button" size="sm" variant={showProjectPlan ? "default" : "outline"} aria-pressed={showProjectPlan} data-testid="print-toggle-project-plan" onClick={() => setShowProjectPlan((visible) => !visible)}>{showProjectPlan ? "Project plan included" : "Include project plan"}</Button>}
+          </div>
+          <Button className="shrink-0" data-testid="print-button" onClick={() => window.print()} disabled={!quote || pricingIntelligence.isLoading}>
+            <Printer className="size-4" /> Print / Save PDF
+          </Button>
         </div>
-        <Button data-testid="print-button" onClick={() => window.print()} disabled={!quote || pricingIntelligence.isLoading}>
-          <Printer className="size-4" /> Print / Save PDF
-        </Button>
+        {printView === "customer" && <div className="flex flex-wrap items-center gap-2">
+          <span className="text-xs font-medium text-slate-600">Print options</span>
+          <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white p-1">
+            <Button type="button" size="sm" variant={showLinePrices ? "default" : "ghost"} aria-pressed={showLinePrices} data-testid="print-show-line-prices" onClick={() => setShowLinePrices(true)}>Show line prices</Button>
+            <Button type="button" size="sm" variant={!showLinePrices ? "default" : "ghost"} aria-pressed={!showLinePrices} data-testid="print-grand-total-only" onClick={() => setShowLinePrices(false)}>Grand total only</Button>
+          </div>
+        </div>}
       </div>
       <div className={`print-sheet mx-auto bg-white p-4 text-[11.5px] shadow-xl sm:p-8 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`} data-testid="print-sheet">
         {!quote ? (
@@ -134,7 +138,7 @@ export default function PrintQuote() {
         ) : (
           printView === "internal" ? (
             <div className="border border-slate-500 text-[10px]" data-testid="sales-order-print-sheet">
-              <style>{"@media print { @page { size: A4 landscape; margin: 10mm; } .internal-break { break-inside: avoid; } }"}</style>
+              <style>{"@media print { @page { size: A4 landscape; margin: 0; } .internal-break { break-inside: avoid; } }"}</style>
               <Letterhead s={s} title="Sales Order Preparation Copy" showCompanyName={false} />
               <div className="border-b border-slate-500 bg-slate-100 px-3 py-2 text-center font-semibold uppercase tracking-[0.2em] text-slate-700">Internal copy · Not for customer circulation</div>
               <section className="grid grid-cols-2 border-b border-slate-500">
@@ -157,6 +161,7 @@ export default function PrintQuote() {
                 ].map(([label, value]) => <tr key={label} className="border-b border-slate-300 last:border-0"><td className="w-36 px-3 py-1.5 text-slate-500">{label}</td><td className="px-3 py-1.5 font-medium">{value}</td></tr>)}</tbody></table>
               </section>
               {projectCommercialPlan}
+              {quote.notes?.trim() && <section className="border-b border-slate-500 px-3 py-2" data-testid="print-quote-notes"><div className="mb-1 text-[9px] font-semibold uppercase tracking-wider text-slate-500">Notes</div><div className="whitespace-pre-line">{quote.notes}</div></section>}
               <div className="grid grid-cols-3 border-b border-slate-500">
                 <div className="border-r border-slate-400 p-3"><div className="text-slate-500">Quote subtotal (ex GST)</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.subtotal)}</div></div>
                 <div className="border-r border-slate-400 p-3"><div className="text-slate-500">GST</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.tax)}</div></div>
@@ -300,6 +305,7 @@ export default function PrintQuote() {
               <span className="text-slate-500">Amount in words: </span>
               <span className="font-semibold">INDIAN RUPEES {amountInWords(grand)} Only</span>
             </div>
+            {quote.notes?.trim() && <section className="border-b border-slate-500 px-4 py-3" data-testid="print-quote-notes"><div className="mb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Notes</div><div className="whitespace-pre-line leading-relaxed">{quote.notes}</div></section>}
 
             <section className="grid grid-cols-2">
               <div className="border-r border-slate-500 p-3">
@@ -318,7 +324,7 @@ export default function PrintQuote() {
               </div>
             </section>
 
-            <footer className="flex items-end justify-between border-t border-slate-500 p-4">
+            <footer className="print-keep-together flex items-end justify-between border-t border-slate-500 p-4">
               <div className="max-w-sm text-[10px] text-slate-500">
                 We hope our offer meets your requirement and look forward to your valued order. E&amp;OE.
               </div>

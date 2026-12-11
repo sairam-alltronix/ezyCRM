@@ -342,6 +342,7 @@ export interface QuoteInput {
   subject: string;
   valid_until: string | null;
   follow_up_date: string | null;
+  notes: string;
   terms: string;
   usd_rate: number;
   eur_rate: number;

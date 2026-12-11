@@ -105,9 +105,9 @@ export default function Customers() {
           </article>)}
         </div>
         <div className="hidden overflow-x-auto md:block">
-        <table className="w-full min-w-[1100px] table-fixed border-collapse text-xs" data-testid="customer-contacts-table">
-          <colgroup><col className="w-[17%]" /><col className="w-[15%]" /><col className="w-[11%]" /><col className="w-[7%]" /><col className="w-[10%]" /><col className="w-[18%]" /><col className="w-[7%]" /><col className="w-[6%]" /><col className="w-[9%]" /></colgroup>
-          <thead><tr className="border-b border-border bg-muted/40 text-left text-[10px] uppercase tracking-wide text-muted-foreground">{["Company", "Contact / ID", "Branch / location", "Division", "Segment", "Email", "Phone", "GSTIN", "Actions"].map((heading) => <th key={heading} className="px-3 py-2 font-medium">{heading}</th>)}</tr></thead>
+        <table className="w-full min-w-[820px] table-fixed border-collapse text-xs" data-testid="customer-contacts-table">
+          <colgroup><col className="w-[21%]" /><col className="w-[22%]" /><col className="w-[16%]" /><col className="w-[14%]" /><col className="w-[15%]" /><col className="w-[12%]" /></colgroup>
+          <thead><tr className="border-b border-border bg-muted/40 text-left text-[10px] uppercase tracking-wide text-muted-foreground">{["Company", "Contact / ID", "Branch / location", "Division", "Segment", "Actions"].map((heading) => <th key={heading} className="px-3 py-2 font-medium">{heading}</th>)}</tr></thead>
           <tbody className="divide-y divide-border/70">
             {rows.map((customer) => <tr key={customer.id} data-testid={"customer-row-" + customer.id}>
               <td className="min-w-0 px-3 py-2"><Link to={"/customers/" + customer.id} className="flex min-w-0 items-center gap-1.5 font-medium hover:text-sky-400 hover:underline" data-testid={"customer-detail-link-" + customer.id}><Building2 className="size-3.5 shrink-0 text-sky-500" /><span className="min-w-0 truncate">{customer.company}</span></Link></td>
@@ -115,9 +115,6 @@ export default function Customers() {
               <td className="truncate px-3 py-2 text-muted-foreground" title={customer.branch_location || "—"}>{customer.branch_location || "—"}</td>
               <td className="truncate px-3 py-2 text-muted-foreground" title={customer.division_department || "—"}>{customer.division_department || "—"}</td>
               <td className="truncate px-3 py-2" title={customer.segment || "—"}>{customer.segment || "—"}</td>
-              <td className="truncate px-3 py-2" title={customer.email || "—"}>{customer.email || "—"}</td>
-              <td className="truncate px-3 py-2" title={customer.phone || "—"}>{customer.phone || "—"}</td>
-              <td className="truncate px-3 py-2 font-mono" title={customer.gstin || "—"}>{customer.gstin || "—"}</td>
               <td className="px-3 py-1.5"><div className="flex items-center justify-end gap-1"><Button variant="ghost" size="icon-sm" title="Edit contact" data-testid={"edit-customer-" + customer.id} onClick={() => editCustomer(customer)}><Pencil className="size-3.5" /></Button><DeleteButton path={"/customers/" + customer.id} label="Customer" testId={"delete-customer-" + customer.id} /></div></td>
             </tr>)}
           </tbody>
