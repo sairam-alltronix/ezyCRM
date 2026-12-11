@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiGet } from "@/lib/api";
-import type { ProformaInvoice } from "@/lib/types";
+import type { Customer, ProformaInvoice, PurchaseOrder } from "@/lib/types";
 import { PI_STATUSES, fmtDate, inr, statusLabel } from "@/lib/format";
 import { EmptyState, PageHeader, Panel } from "@/components/Field";
 import { StatusMenu } from "@/components/StatusBadge";
@@ -17,6 +17,10 @@ import { cn } from "@/lib/utils";
 
 export default function ProformaInvoices() {
   const q = useQuery({ queryKey: ["pis"], queryFn: () => apiGet<ProformaInvoice[]>("/proforma-invoices") });
+  const customersQ = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers") });
+  const posQ = useQuery({ queryKey: ["pos"], queryFn: () => apiGet<PurchaseOrder[]>("/purchase-orders") });
+  const purchaseOrders = posQ.data ?? [];
+  const customersById = new Map((customersQ.data ?? []).map((customer) => [customer.id, customer]));
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const all = q.isError ? [] : q.data ?? [];
@@ -60,6 +64,8 @@ export default function ProformaInvoices() {
             <TableHead>Document no. / date</TableHead>
               <TableHead>Customer</TableHead>
               <TableHead>Customer PO</TableHead>
+              <TableHead>OEM PO / brand</TableHead>
+              <TableHead>Material ETA</TableHead>
               <TableHead>OA no. / date</TableHead>
               <TableHead className="text-right">PI / order value</TableHead>
               <TableHead className="text-right">Received / balance</TableHead>
@@ -78,11 +84,27 @@ export default function ProformaInvoices() {
                 </TableCell>
                 <TableCell>
                   {x.project_id ? <Link to={`/projects/${x.project_id}`} className="font-medium hover:text-sky-300">{x.customer_company || x.project_name}</Link> : <span className="font-medium">{x.customer_company || "No project linked"}</span>}
+                  {customersById.get(x.customer_id ?? "")?.division_department && <div className="max-w-48 truncate text-xs text-muted-foreground" title={customersById.get(x.customer_id ?? "")?.division_department}>{customersById.get(x.customer_id ?? "")?.division_department}</div>}
                   <div className="max-w-40 truncate text-xs text-muted-foreground" title={x.payment_terms}>{x.payment_terms || x.project_name}</div>
                 </TableCell>
                 <TableCell>
                   <div className="font-mono text-xs">{x.customer_po_number || "—"}</div>
                   <div className="font-mono text-[11px] text-muted-foreground">{x.customer_po_date ? fmtDate(x.customer_po_date) : ""}</div>
+                </TableCell>
+                <TableCell>
+                  {purchaseOrders.filter((po) => po.pi_id === x.id || (!purchaseOrders.some((linked) => linked.pi_id === x.id) && Boolean(x.project_id) && po.project_id === x.project_id)).map((po) => (
+                    <div key={po.id} className="whitespace-nowrap text-xs">
+                      <Link to={`/purchase-orders?search=${encodeURIComponent(po.number)}`} className="font-mono text-primary hover:underline">{po.number}</Link>
+                      <span className="text-muted-foreground"> &middot; {po.oem_name}</span>
+                    </div>
+                  ))}
+                  {!purchaseOrders.some((po) => po.pi_id === x.id || (!purchaseOrders.some((linked) => linked.pi_id === x.id) && Boolean(x.project_id) && po.project_id === x.project_id)) && <span className="text-xs text-muted-foreground">&mdash;</span>}
+                </TableCell>
+                <TableCell>
+                  {purchaseOrders.filter((po) => po.pi_id === x.id || (!purchaseOrders.some((linked) => linked.pi_id === x.id) && Boolean(x.project_id) && po.project_id === x.project_id)).map((po) => (
+                    <div key={po.id} className="whitespace-nowrap font-mono text-xs">{fmtDate(po.expected_date)}</div>
+                  ))}
+                  {!purchaseOrders.some((po) => po.pi_id === x.id || (!purchaseOrders.some((linked) => linked.pi_id === x.id) && Boolean(x.project_id) && po.project_id === x.project_id)) && <span className="text-xs text-muted-foreground">&mdash;</span>}
                 </TableCell>
                 <TableCell>
                   <div className="font-mono text-xs" data-testid={`pi-oa-${x.id}`}>{(x.document_type ?? "pi") === "oa" ? "—" : x.oa_number || "—"}</div>

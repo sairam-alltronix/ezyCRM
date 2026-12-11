@@ -457,7 +457,7 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
     >
       <div className="grid gap-3 sm:grid-cols-2">
         <Field label="Project (optional)"><ProjectSelect optional testId="pi-project-select" value={f.project_id ?? ""} onChange={(v, project) => setF({ ...f, project_id: v || null, customer_id: v ? project?.customer_id ?? null : null, quote_id: null })} /></Field>
-        {!f.project_id && !f.quote_id && <Field label="Customer (optional)"><OptionSelect testId="pi-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null }))} /></Field>}
+        {!f.project_id && !f.quote_id && <Field label="Customer (optional)"><OptionSelect testId="pi-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.division_department, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null }))} /></Field>}
         <Field label="Against quote">
           <OptionSelect
             testId="pi-quote-select" allowNone placeholder="No quote" value={f.quote_id ?? ""}

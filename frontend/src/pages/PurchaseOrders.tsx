@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Link } from "react-router-dom";
+import { useEffect, useState } from "react";
+import { Link, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Pencil, Plus, Truck } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,9 @@ export default function PurchaseOrders() {
   const settings = useSettings();
   const q = useQuery({ queryKey: ["pos"], queryFn: () => apiGet<PurchaseOrder[]>("/purchase-orders") });
   const [filter, setFilter] = useState("all");
-  const [search, setSearch] = useState("");
+  const [searchParams] = useSearchParams();
+  const [search, setSearch] = useState(searchParams.get("search") ?? "");
+  useEffect(() => setSearch(searchParams.get("search") ?? ""), [searchParams]);
   const all = q.isError ? [] : q.data ?? [];
   const term = search.toLowerCase();
   const rows = all.filter((x) => (filter === "all" || x.status === filter) && (!term || `${x.number} ${x.oem_name} ${x.customer_company}`.toLowerCase().includes(term)));
