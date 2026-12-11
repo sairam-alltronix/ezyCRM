@@ -105,7 +105,7 @@ async def put_settings(body: CompanySettings, user: dict = Depends(current_user)
         # monthly targets remain outside this employee update.
         payload = body.model_dump(exclude={"task_automation_rules", "monthly_sales_targets", "notify_email", "sales_email", "recycle_bin_retention_days"})
         payload.update({
-            "task_automation_rules": before.task_automation_rules,
+            "task_automation_rules": [rule.model_dump() for rule in before.task_automation_rules],
             "notify_email": before.notify_email,
             "sales_email": before.sales_email,
             "recycle_bin_retention_days": before.recycle_bin_retention_days,
