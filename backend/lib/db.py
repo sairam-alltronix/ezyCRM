@@ -136,6 +136,13 @@ INDEXES["signup_requests"] = [
         partialFilterExpression={"status": "pending"},
     ),
 ]
+INDEXES["ai_user_credentials"] = [
+    IndexModel([("user_id", ASCENDING)], name="ai_credential_user_unique", unique=True),
+]
+INDEXES["ai_usage"] = [
+    IndexModel([("user_id", ASCENDING), ("created_at", DESCENDING)], name="ai_usage_user_recent"),
+    IndexModel([("created_at", DESCENDING)], name="ai_usage_recent"),
+]
 
 
 async def ensure_indexes() -> None:

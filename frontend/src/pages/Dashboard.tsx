@@ -11,6 +11,7 @@ import { ExecutionStepper } from "@/components/Execution";
 import { StatusBadge } from "@/components/StatusBadge";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
+import AICopilot from "@/components/AICopilot";
 
 function Kpi({ label, value, hint, icon: Icon, tone, testId, to }: { label: string; value: string; hint: string; icon: typeof UserCheck; tone: string; testId: string; to: string }) {
   return (
@@ -98,6 +99,7 @@ export default function Dashboard() {
           </label>}
         </div>}
       />
+      <div className="mb-5"><AICopilot /></div>
 
       <Panel className="mb-4 grid grid-cols-2 divide-x divide-y divide-border overflow-hidden sm:mb-6 md:grid-cols-3 xl:grid-cols-6 xl:divide-y-0" testId="kpi-ribbon">
         <Kpi testId="kpi-open-leads" to="/leads" label="Open leads" value={d ? String(d.leads_open) : "—"} hint={`${totalLeads} total in funnel`} icon={UserCheck} tone="text-sky-300" />

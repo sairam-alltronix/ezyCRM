@@ -8,6 +8,7 @@ import { inrCompact, statusLabel } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import type { Dashboard, UserPublic } from "@/lib/types";
+import AICopilot from "@/components/AICopilot";
 
 function Metric({ label, value, note, icon: Icon, tone = "text-primary" }: { label: string; value: string; note: string; icon: typeof Gauge; tone?: string }) {
   return <div className="min-w-0 rounded-xl border border-border/80 bg-card/80 p-4 shadow-sm"><div className="flex items-center justify-between gap-2"><span className="text-[10px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">{label}</span><Icon className={cn("size-4", tone)} /></div><div className={cn("mt-2 break-words font-mono text-xl font-semibold", tone)}>{value}</div><p className="mt-1 text-xs leading-5 text-muted-foreground">{note}</p></div>;
@@ -30,6 +31,8 @@ export default function Analytics() {
 
   return <div className="space-y-5" data-testid="business-project-analytics">
     <PageHeader eyebrow="Business intelligence" title="Business & Project Analytics" subtitle="Prioritized, explainable recommendations from live CRM signals help Sales / Product Managers and Co-Ordinators decide what to do next." actions={isDirector ? <label className="flex items-center gap-2 text-xs text-muted-foreground">Manager view<select aria-label="Analytics manager filter" className="h-9 min-w-44 rounded-lg border border-input bg-background px-3 text-sm text-foreground" value={managerId} onChange={(event) => setManagerId(event.target.value)}><option value="">All managers</option>{(managers.data ?? []).map((manager) => <option key={manager.id} value={manager.id}>{manager.name}</option>)}</select></label> : undefined} />
+
+    <AICopilot />
 
     {query.isError ? <EmptyState text="Analytics are unavailable. Refresh or check that the CRM service is running." /> : !data ? <Panel className="p-8 text-center text-sm text-muted-foreground">Loading your business signals…</Panel> : <>
       <Panel className="overflow-hidden border-primary/20 bg-gradient-to-br from-primary/[0.08] via-card to-sky-500/[0.06] p-5 sm:p-6">

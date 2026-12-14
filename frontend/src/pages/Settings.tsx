@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, Database, Download, Mail, PlugZap, Plus, Save, SlidersHorizontal, Trash2, Bell, Archive } from "lucide-react";
+import { Building2, Database, Download, Mail, PlugZap, Plus, Save, SlidersHorizontal, Trash2, Bell, Archive, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
@@ -13,6 +13,7 @@ import { useAuth } from "@/lib/auth";
 import { Checkbox } from "@/components/ui/checkbox";
 import { IntegrationSettings } from "@/components/IntegrationSettings";
 import { TaskAutomationSettings } from "@/components/TaskAutomationSettings";
+import AISettings from "@/components/AISettings";
 
 function SettingsSection({ title, description, icon, children, testId, id }: {
   title: string;
@@ -57,6 +58,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
     { id: "sales", label: "Sales & pricing", detail: "Targets, quote defaults and terms", icon: <SlidersHorizontal className="size-4" />, subsections: [{ id: "sales-quote-defaults", label: "Quotation defaults" }, { id: "sales-fiscal-year", label: "Fiscal year" }, { id: "sales-payment-terms", label: "Payment terms" }, { id: "sales-despatch-modes", label: "Modes of despatch" }, { id: "sales-transporters", label: "Transporters" }, { id: "sales-units", label: "Units of measure" }, ...(isDirector || isManager ? [{ id: "sales-targets", label: "Monthly targets" }] : [])] },
     { id: "automation", label: "Task automation", detail: "Rules and task priorities", icon: <SlidersHorizontal className="size-4" />, subsections: [{ id: "automation-rules", label: "Automation rules" }, { id: "automation-availability", label: "Rule availability" }] },
     { id: "notifications", label: "Notifications", detail: "Daily focus and email preferences", icon: <Bell className="size-4" />, subsections: [{ id: "notification-focus", label: "Daily focus" }, { id: "notification-address", label: "Notification address" }] },
+    { id: "ai", label: "AI assistance", detail: "Optional AI access and personal keys", icon: <Sparkles className="size-4" />, subsections: [{ id: "ai-access", label: "AI access and keys" }] },
     ...(isDirector ? [
       { id: "integrations", label: "Integrations", detail: "SMTP, Calendar and website leads", icon: <PlugZap className="size-4" />, subsections: [{ id: "integration-smtp", label: "SMTP email" }, { id: "integration-elementor", label: "Website enquiries" }, { id: "integration-calendar", label: "Google Calendar" }] },
       { id: "recycle-bin", label: "Recycle bin", detail: "Deleted record retention", icon: <Archive className="size-4" />, subsections: [{ id: "recycle-retention", label: "Retention period" }] },
@@ -377,6 +379,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
       </Panel>
       </div>
       </SettingsSection>}
+      {activeSection === "ai" && <SettingsSection id="settings-section-ai" title="AI assistance" description="AI is optional. EzyCRM’s existing rule-based intelligence keeps working when provider AI is off." icon={<Sparkles className="size-4" />} testId="settings-section-ai"><AISettings /></SettingsSection>}
       {activeSection === "backup" && isDirector && <SettingsSection id="settings-section-backup" title="Backup and recovery" description="Download a backup or validate and restore CRM data." icon={<Database className="size-4" />} testId="settings-section-backup">
       <Panel id="backup-download" className="grid min-w-0 gap-4 p-5 sm:p-6" testId="settings-backup-panel">
           <div className="flex items-center gap-2"><Database className="size-4 text-sky-500" /><h2 className="text-base font-semibold">CRM backup</h2></div>

@@ -159,7 +159,7 @@ export default function Users() {
 
   return (
     <div>
-      <PageHeader eyebrow="Access control" title="Team access" subtitle={isDirector ? "Create Sales Managers, Product Managers, and coordinators; assign brand responsibilities separately." : "Invite coordinators who can work in your workspace without access to settings."} />
+      <PageHeader eyebrow="Access control" title="Team access" subtitle={isDirector ? "Create Directors, Sales Managers, Product Managers, and coordinators; assign brand responsibilities separately." : "Invite coordinators who can work in your workspace without access to settings."} />
       <Panel className="mb-6 p-5">
         <h2 className="mb-4 flex items-center gap-2 font-semibold"><Plus className="size-4" />Add a user</h2>
         <form className="grid min-w-0 gap-x-4 gap-y-3 md:grid-cols-2 xl:grid-cols-4" onSubmit={submit}>
@@ -167,7 +167,7 @@ export default function Users() {
           <Field label="Email"><Input required type="email" autoComplete="off" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} /></Field>
           <Field label="Role">{isDirector ? <Select value={form.role === "manager" ? form.manager_type === "product" ? "product_manager" : "sales_manager" : form.role} onValueChange={(value) => { const selected = value ?? "staff"; setForm({ ...form, role: selected === "product_manager" || selected === "sales_manager" ? "manager" : selected as UserRole, manager_type: selected === "product_manager" ? "product" : "sales", manager_id: selected === "coordinator" ? (form.manager_id || managerOptions[0]?.id || "") : "" }); }}>
             <SelectTrigger className="w-full" aria-label="New employee role"><SelectValue>{(value: string | null) => value === "product_manager" ? "Product Manager" : value === "sales_manager" ? "Sales Manager" : roleLabel((value ?? "") as UserRole)}</SelectValue></SelectTrigger>
-            <SelectContent><SelectItem value="sales_manager">Sales Manager</SelectItem><SelectItem value="product_manager">Product Manager</SelectItem><SelectItem value="coordinator">Sales Co-Ordinator</SelectItem><SelectItem value="staff">Staff</SelectItem></SelectContent>
+            <SelectContent><SelectItem value="admin">Director</SelectItem><SelectItem value="sales_manager">Sales Manager</SelectItem><SelectItem value="product_manager">Product Manager</SelectItem><SelectItem value="coordinator">Sales Co-Ordinator</SelectItem><SelectItem value="staff">Staff</SelectItem></SelectContent>
           </Select> : <div className="h-8 pt-1 text-sm">Sales Co-Ordinator</div>}</Field>
           {!isDirector && <Field label="Reports to"><div className="h-8 truncate pt-1 text-sm">{currentUser.name} (you)</div></Field>}
           {form.role === "coordinator" && isDirector && <Field label="Reports to"><Select value={form.manager_id || ""} onValueChange={(value) => setForm({ ...form, manager_id: value })}>

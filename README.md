@@ -74,6 +74,12 @@ To enable the connection:
 
 The app requests the `calendar.events` OAuth scope. Disconnecting removes CRM-created events where possible and deletes the CRM's stored refresh token. Calendar sync failures do not block saving a reminder; they appear on the reminder for follow-up. OAuth tokens are encrypted in MongoDB and excluded from portable backups, so reconnect accounts after restoring one.
 
+## Optional AI assistant
+
+EzyCRM’s CRM recommendations, reminders, analytics, and pricing calculations continue to work without an AI provider. Provider-powered assistance is optional and is managed from **Settings → AI assistance** by a Director. The Director can leave AI off, configure one company OpenAI key and select employee accounts that may use it, or enable personal-key mode so each employee may save their own key. The AI copilot is read-only and sends a limited, role-scoped CRM snapshot to OpenAI only when that user submits a request.
+
+Company and personal API keys are encrypted in MongoDB with the server-side `APP_CONFIG_ENCRYPTION_KEY`; they are never returned to the browser. Before enabling key storage, configure a valid Fernet key as described in `backend/.env.example` and keep it backed up securely. Losing or changing this key prevents decryption of saved provider secrets. Personal API keys are private to their account; in company-key mode the Director controls who can use the shared key. Director-configured rolling daily request limits cap usage per employee and, for a shared company key, across the workspace. Provider usage may incur charges on the account that owns the selected key. Disable provider AI from the same Settings panel at any time; built-in CRM intelligence remains available.
+
 ## Tests and checks
 
 ```powershell
