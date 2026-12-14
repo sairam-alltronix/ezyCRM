@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpRight, BarChart3, CalendarClock, Factory, FileSpreadsheet, Receipt, ShoppingBag, Truck, UserCheck, TrendingUp, Target, Sparkles } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, BarChart3, CalendarClock, Factory, FileSpreadsheet, Receipt, ShoppingBag, Truck, UserCheck, TrendingUp, Target, Sparkles, FolderKanban } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import type { Dashboard as DashboardData, MarginReport, MarginRow, UserPublic } from "@/lib/types";
 import { ENTITY_LABEL, ENTITY_PATH, LEAD_STATUSES, fmtDate, fmtDateTime, inrCompact, statusLabel, usd } from "@/lib/format";
@@ -15,13 +15,13 @@ import AICopilot from "@/components/AICopilot";
 
 function Kpi({ label, value, hint, icon: Icon, tone, testId, to }: { label: string; value: string; hint: string; icon: typeof UserCheck; tone: string; testId: string; to: string }) {
   return (
-    <Link to={to} data-testid={testId} className="group relative flex min-w-0 flex-col gap-1.5 border-border p-3 transition-colors duration-150 hover:bg-white/[0.02] sm:gap-2 sm:p-5">
-      <div className="flex min-w-0 items-start justify-between gap-1 text-[9px] uppercase tracking-[0.1em] text-muted-foreground sm:text-[11px] sm:tracking-[0.15em]">
+    <Link to={to} data-testid={testId} className="group relative grid h-full min-w-0 min-h-[116px] grid-rows-[2.5rem_2rem_1fr] border-border p-3 transition-colors duration-150 hover:bg-white/[0.02] sm:min-h-[132px] sm:grid-rows-[2.75rem_2.5rem_1fr] sm:p-5">
+      <div className="flex min-w-0 items-start justify-between gap-1 text-[9px] uppercase leading-4 tracking-[0.1em] text-muted-foreground sm:text-[11px] sm:tracking-[0.15em]">
         {label}
         <Icon className={cn("size-4 shrink-0", tone)} />
       </div>
-      <div className={cn("break-words font-mono text-xl font-medium tabular sm:text-2xl", tone)} data-testid={`${testId}-value`}>{value}</div>
-      <div className="break-words text-[11px] text-muted-foreground sm:text-xs">{hint}</div>
+      <div className={cn("self-center break-words font-mono text-xl font-medium tabular sm:text-2xl", tone)} data-testid={`${testId}-value`}>{value}</div>
+      <div className="self-end break-words text-[11px] leading-4 text-muted-foreground sm:text-xs">{hint}</div>
     </Link>
   );
 }
@@ -101,8 +101,9 @@ export default function Dashboard() {
       />
       <div className="mb-5"><AICopilot /></div>
 
-      <Panel className="mb-4 grid grid-cols-2 divide-x divide-y divide-border overflow-hidden sm:mb-6 md:grid-cols-3 xl:grid-cols-6 xl:divide-y-0" testId="kpi-ribbon">
+      <Panel className="mb-4 grid grid-cols-2 divide-x divide-y divide-border overflow-hidden sm:mb-6 md:grid-cols-3 xl:grid-cols-7 xl:divide-y-0" testId="kpi-ribbon">
         <Kpi testId="kpi-open-leads" to="/leads" label="Open leads" value={d ? String(d.leads_open) : "—"} hint={`${totalLeads} total in funnel`} icon={UserCheck} tone="text-sky-300" />
+        <Kpi testId="kpi-active-projects" to="/projects" label="Projects" value={d ? String(d.projects_active) : "—"} hint="Active projects" icon={FolderKanban} tone="text-violet-300" />
         <Kpi testId="kpi-quotes-open" to="/quotes" label="Quotes in play" value={d ? inrCompact(d.quotes_open_value_inr) : "—"} hint={d ? `${inrCompact(d.quotes_won_value_inr)} won` : "INR"} icon={FileSpreadsheet} tone="text-inr" />
         <Kpi testId="kpi-pi-outstanding" to="/proforma-invoices" label="PI receivable" value={d ? inrCompact(d.pi_outstanding_inr) : "—"} hint="Balance due from customers" icon={Receipt} tone="text-inr" />
         <Kpi testId="kpi-po-open" to="/purchase-orders" label="Open OEM POs" value={d ? usd(d.po_open_value_usd) : "—"} hint={d ? `${d.po_open_count} POs awaiting material` : "USD"} icon={ShoppingBag} tone="text-usd" />

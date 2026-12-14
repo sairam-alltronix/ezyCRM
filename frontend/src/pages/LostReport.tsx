@@ -64,11 +64,11 @@ export default function LostReport() {
       manager: ownerName(lead.owner_id), owner_id: lead.owner_id ?? "",
       value: Number(lead.estimated_value || 0), href: "/leads",
     }));
-    const projects = (projectsQ.data ?? []).filter((project) => project.status === "cancelled").map((project): LostRow => ({
-      key: `project:${project.id}`, kind: "Project", lost_date: lostDate(project.history ?? [], "cancelled", project.created_at),
+    const projects = (projectsQ.data ?? []).filter((project) => project.status === "cancelled" || project.status === "lost" || project.poc_order_status === "lost" || project.mass_production_total_status === "lost" || (project.mass_production_releases ?? []).some((release) => release.status === "lost")).map((project): LostRow => ({
+      key: `project:${project.id}`, kind: "Project", lost_date: lostDate(project.history ?? [], project.status === "cancelled" ? "cancelled" : "lost", project.created_at),
       reference: project.number, customer: project.customer_company, opportunity: project.name,
-      category: project.lost_reason || "Not recorded", brand_names: brandsForItems(project.items), segment: project.business_type === "manufacturing" ? "Manufacturing" : "Trading",
-      remarks: project.lost_remarks || "", manager: ownerName(project.owner_id),
+      category: project.lost_reason || (project.status === "lost" || project.status === "cancelled" ? "Not recorded" : "Project lifecycle lost"), brand_names: brandsForItems(project.items), segment: project.business_type === "manufacturing" ? "Manufacturing" : "Trading",
+      remarks: project.lost_remarks || [project.technical_support_notes, ...(project.mass_production_releases ?? []).filter((release) => release.status === "lost").map((release) => `${release.period}: ${release.notes}`)].filter(Boolean).join(" · "), manager: ownerName(project.owner_id),
       owner_id: project.owner_id ?? "", value: 0, href: `/projects/${project.id}`,
     }));
     const quotes = (quotesQ.data ?? []).filter((quote) => quote.status === "lost").map((quote): LostRow => ({

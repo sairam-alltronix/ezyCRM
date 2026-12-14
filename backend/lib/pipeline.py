@@ -61,13 +61,16 @@ def compute_steps(project: dict, quotes: list[dict], pis: list[dict], pos: list[
         poc_detail = f"{order_label} {order_number} · {p['status'].replace('_', ' ')}"
     elif poc_order_status == "received":
         poc_state, poc_detail = "done", f"PoC order received · {project.get('poc_quantity', 0):g} units" if project.get("poc_quantity", 0) else "PoC order received"
-    elif poc_order_status in {"awaiting_order", "rfq_released", "tender_submitted"}:
+    elif poc_order_status in {"awaiting_order", "rfq_released", "retender", "tender_submitted"}:
         poc_state = "active"
         poc_detail = {
             "awaiting_order": "Awaiting customer PoC order",
             "rfq_released": "PoC RFQ released · awaiting customer order",
+            "retender": "PoC retender in progress",
             "tender_submitted": "PoC tender submitted · awaiting customer order",
         }[poc_order_status]
+    elif poc_order_status == "lost":
+        poc_state, poc_detail = "pending", "PoC opportunity lost"
     else:
         poc_state, poc_detail = "pending", "PoC order not planned"
     steps.append(ExecutionStep(key="poc_order", label="PoC order", state=poc_state, detail=poc_detail))

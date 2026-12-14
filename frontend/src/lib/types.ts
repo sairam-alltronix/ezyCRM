@@ -289,15 +289,15 @@ export interface ProjectInput {
   division_department: string;
   volume_forecast_quantity: number;
   volume_forecast_basis: "total" | "annual" | "yoy";
-  poc_order_status: "not_planned" | "awaiting_order" | "rfq_released" | "tender_submitted" | "received";
+  poc_order_status: "not_planned" | "awaiting_order" | "rfq_released" | "retender" | "tender_submitted" | "received" | "lost";
   poc_quantity: number;
   technical_evaluation_status: "not_started" | "in_progress" | "successful" | "unsuccessful";
   technical_support_notes: string;
   mass_production_status: "not_started" | "ongoing" | "completed";
   mass_production_quantity_basis: "total" | "yoy" | "mom" | "qoq";
   mass_production_total_quantity: number;
-  mass_production_total_status: "planned" | "rfq_released" | "tender_submitted" | "order_received" | "in_production" | "completed" | "on_hold";
-  mass_production_releases: { period: string; quantity: number; status: "planned" | "rfq_released" | "tender_submitted" | "order_received" | "in_production" | "completed" | "on_hold"; notes: string }[];
+  mass_production_total_status: "planned" | "rfq_released" | "retender" | "tender_submitted" | "order_received" | "in_production" | "completed" | "on_hold" | "lost";
+  mass_production_releases: { period: string; quantity: number; status: "planned" | "rfq_released" | "retender" | "tender_submitted" | "order_received" | "in_production" | "completed" | "on_hold" | "lost"; notes: string }[];
   name: string;
   customer_company: string;
   contact_name: string;

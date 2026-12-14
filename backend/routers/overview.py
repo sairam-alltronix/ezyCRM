@@ -246,7 +246,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
     lost: dict[str, LostReasonStat] = {}
     lost_leads = [lead for lead in leads if lead.get("status") == "lost"]
     lost_quotes = [quote for quote in quotes if quote.get("status") == "lost"]
-    cancelled_projects = [project for project in projects if project.get("status") == "cancelled"]
+    cancelled_projects = [project for project in projects if project.get("status") in {"cancelled", "lost"} or project.get("poc_order_status") == "lost" or project.get("mass_production_total_status") == "lost" or any(release.get("status") == "lost" for release in project.get("mass_production_releases", []) if isinstance(release, dict))]
     for lead in lost_leads:
         key = lead.get("lost_reason") or "Not recorded"
         stat = lost.setdefault(key, LostReasonStat(reason=key, count=0, value=0))
@@ -462,8 +462,8 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
                 detail=f"PoC order is still awaited for {project.poc_quantity:g} units. Confirm the customer's PO timing and the next evaluation milestone.",
                 action_label="Update PoC plan", href=f"/projects/{project.id}",
             ))
-        elif project.poc_order_status in ("rfq_released", "tender_submitted"):
-            status_text = "RFQ released" if project.poc_order_status == "rfq_released" else "tender submitted"
+        elif project.poc_order_status in ("rfq_released", "retender", "tender_submitted"):
+            status_text = {"rfq_released": "RFQ released", "retender": "retender", "tender_submitted": "tender submitted"}[project.poc_order_status]
             project_actions.append(DashboardCoachAction(
                 id=f"project-poc-response-{project.id}", kind="opportunity", title=f"Follow up on {project.number} PoC order",
                 detail=f"The PoC {status_text}. Confirm the customer's decision date, trial quantity ({project.poc_quantity:g}), and any requested support.",
@@ -508,10 +508,11 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
                     detail=f"The total {project.mass_production_total_quantity:g}-unit production plan is on hold. Record the blocker, owner, and restart date.",
                     action_label="Review production", href=f"/projects/{project.id}",
                 ))
-            elif project.mass_production_total_quantity > 0 and total_status in ("planned", "rfq_released", "tender_submitted", "order_received", "in_production"):
+            elif project.mass_production_total_quantity > 0 and total_status in ("planned", "rfq_released", "retender", "tender_submitted", "order_received", "in_production"):
                 next_action = {
                     "planned": "Confirm the customer release date and prepare the RFQ or tender response.",
                     "rfq_released": "Confirm the customer's RFQ response date and resolve open commercial questions.",
+                    "retender": "Update the revised tender submission and confirm the customer's decision date.",
                     "tender_submitted": "Track the tender decision and agree the follow-up date with the customer.",
                     "order_received": "Confirm supply readiness and the production start date with the customer.",
                     "in_production": "Confirm the completion plan and keep the customer updated against the committed quantity.",
@@ -643,7 +644,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         "signal": next((label for key, label in project_signal_labels.items() if action.id.startswith(key)), "Project action"),
     }) for action in project_actions]
     project_actions.sort(key=lambda action: action.priority_score, reverse=True)
-    poc_projects = sum(1 for project in live_projects if project.poc_order_status in ("awaiting_order", "rfq_released", "tender_submitted"))
+    poc_projects = sum(1 for project in live_projects if project.poc_order_status in ("awaiting_order", "rfq_released", "retender", "tender_submitted"))
     evaluation_projects = sum(1 for project in live_projects if project.technical_evaluation_status in ("in_progress", "unsuccessful"))
     production_projects = sum(1 for project in live_projects if project.mass_production_status == "ongoing")
     project_headline = f"{poc_projects} PoC · {evaluation_projects} technical evaluations · {production_projects} in mass production"

@@ -186,11 +186,11 @@ async def update_project_status(id: str, body: StatusUpdate):
     current = await get_or_404("projects", id, "Project") if body.status == "mass_production" else None
     if current and current.get("technical_evaluation_status") != "successful":
         raise HTTPException(status_code=422, detail="Mark the technical evaluation successful before starting mass production")
-    if body.status == "cancelled":
+    if body.status in {"cancelled", "lost"}:
         if body.reason not in LOST_REASONS:
-            raise HTTPException(status_code=422, detail="Pick a reason for cancelling this project")
+            raise HTTPException(status_code=422, detail="Pick a reason for marking this project lost")
         remarks = (body.remarks or body.note).strip()
-        note = f"Project cancelled: {body.reason}" + (f" · {remarks}" if remarks else "")
+        note = f"Project {body.status}: {body.reason}" + (f" · {remarks}" if remarks else "")
         return Project(**await set_status("projects", id, body.status, note, PROJECT_STATUSES, {"lost_reason": body.reason, "lost_remarks": remarks}))
     updated = await set_status("projects", id, body.status, body.note, PROJECT_STATUSES, {"lost_reason": "", "lost_remarks": ""})
     if body.status == "mass_production":

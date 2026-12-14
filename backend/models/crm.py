@@ -163,7 +163,7 @@ def compute_totals(items: list[LineItem]) -> Totals:
 
 # ---------- statuses ----------
 LEAD_STATUSES = ["new", "contacted", "qualified", "quoted", "lost", "converted"]
-PROJECT_STATUSES = ["in_discussion", "rfq_released", "tender_submitted", "active", "mass_production", "on_hold", "completed", "cancelled"]
+PROJECT_STATUSES = ["in_discussion", "rfq_released", "retender", "tender_submitted", "active", "mass_production", "on_hold", "completed", "lost", "cancelled"]
 QUOTE_STATUSES = ["draft", "sent", "negotiation", "won", "lost"]
 LOST_REASONS = [
     "Price too high",
@@ -225,7 +225,7 @@ class Lead(LeadInput):
 class ProjectProductionRelease(BaseModel):
     period: str = ""
     quantity: float = Field(default=0, ge=0)
-    status: Literal["planned", "rfq_released", "tender_submitted", "order_received", "in_production", "completed", "on_hold"] = "planned"
+    status: Literal["planned", "rfq_released", "retender", "tender_submitted", "order_received", "in_production", "completed", "on_hold", "lost"] = "planned"
     notes: str = ""
 
 
@@ -251,14 +251,14 @@ class ProjectInput(BaseModel):
     division_department: str = ""
     volume_forecast_quantity: float = Field(default=0, ge=0)
     volume_forecast_basis: Literal["total", "annual", "yoy"] = "annual"
-    poc_order_status: Literal["not_planned", "awaiting_order", "rfq_released", "tender_submitted", "received"] = "not_planned"
+    poc_order_status: Literal["not_planned", "awaiting_order", "rfq_released", "retender", "tender_submitted", "received", "lost"] = "not_planned"
     poc_quantity: float = Field(default=0, ge=0)
     technical_evaluation_status: Literal["not_started", "in_progress", "successful", "unsuccessful"] = "not_started"
     technical_support_notes: str = ""
     mass_production_status: Literal["not_started", "ongoing", "completed"] = "not_started"
     mass_production_quantity_basis: Literal["total", "yoy", "mom", "qoq"] = "total"
     mass_production_total_quantity: float = Field(default=0, ge=0)
-    mass_production_total_status: Literal["planned", "rfq_released", "tender_submitted", "order_received", "in_production", "completed", "on_hold"] = "planned"
+    mass_production_total_status: Literal["planned", "rfq_released", "retender", "tender_submitted", "order_received", "in_production", "completed", "on_hold", "lost"] = "planned"
     mass_production_releases: list[ProjectProductionRelease] = Field(default_factory=list)
     name: str = Field(min_length=1)
     customer_company: str = Field(min_length=1)
