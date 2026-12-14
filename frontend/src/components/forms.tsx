@@ -541,7 +541,7 @@ export function PODialog({ po, projectId, fromPi, trigger }: { po?: PurchaseOrde
     >
       <Grid>
         <Field label="Project (optional)"><ProjectSelect optional testId="po-project-select" value={f.project_id ?? ""} onChange={(v, project) => setF({ ...f, project_id: v || null, customer_id: project?.customer_id ?? null, pi_id: null })} /></Field>
-        {!f.project_id && <Field label="Customer (optional)"><OptionSelect testId="po-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null, pi_id: null }))} /></Field>}
+        {!f.project_id && <Field label="Customer (optional)"><OptionSelect testId="po-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.division_department, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null, pi_id: null }))} /></Field>}
         <Field label="Against customer PI">
           <OptionSelect testId="po-pi-select" allowNone placeholder="No PI" value={f.pi_id ?? ""}
             options={projPis.map((p) => ({ value: p.id, label: `${p.number}${p.oa_number ? ` · ${p.oa_number}` : ""}` }))}

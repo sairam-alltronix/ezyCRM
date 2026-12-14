@@ -24,6 +24,7 @@ class AISettingsOut(BaseModel):
     allow_user_keys: bool
     enabled_user_ids: list[str]
     enabled_agents_by_user: dict[str, list[str]] = Field(default_factory=dict)
+    agent_pages_configured: bool = False
     enabled_agents: list[str] = Field(default_factory=list)
     model: str
     daily_user_request_limit: int

@@ -1,27 +1,37 @@
 import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
-import { ArrowRight, CheckCircle2, Sparkles } from "lucide-react";
+import { ArrowRight, Building2, CheckCircle2, ChevronDown, Sparkles } from "lucide-react";
 import type { Dashboard, UserPublic } from "@/lib/types";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 
-type FocusItem = { id: string; title: string; detail: string; href: string; priority: number; source: string; action: string };
-
+type FocusItem = { id: string; title: string; detail: string; href: string; priority: number; source: string; action: string; company: string };
+type FocusGroup = { company: string; items: FocusItem[]; priority: number };
 
 export function DailyFocusDialog({ user, dashboard }: { user: UserPublic; dashboard?: Dashboard }) {
   const [open, setOpen] = useState(false);
-  const items = useMemo(() => {
+  const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
+  const groups = useMemo<FocusGroup[]>(() => {
     if (!dashboard) return [];
+    const companyFor = (reminder: (typeof dashboard.reminders)[number]) => {
+      const parts = reminder.entity_label.split(" · ").map((part) => part.trim()).filter(Boolean);
+      if (reminder.entity_type === "project") {
+        return dashboard.projects.find((project) => project.id === reminder.entity_id)?.customer_company || parts.at(-1) || "Project follow-ups";
+      }
+      if (reminder.entity_type === "lead") return parts[0] || "General follow-ups";
+      return parts.length > 1 ? parts.slice(1).join(" · ") : parts[0] || "General follow-ups";
+    };
     const reminders: FocusItem[] = dashboard.reminders
       .filter((reminder) => !reminder.done && (reminder.bucket === "overdue" || reminder.bucket === "today" || reminder.priority === "high" || reminder.priority === "urgent"))
       .map((reminder) => ({
         id: `reminder-${reminder.id}`,
         title: reminder.title,
         detail: [reminder.entity_label, reminder.due_date ? `${reminder.bucket === "overdue" ? "Overdue" : "Due"} ${reminder.due_date}` : "", reminder.notes].filter(Boolean).join(" · "),
-        href: `/reminders?task=${encodeURIComponent(reminder.id)}` ,
+        href: `/reminders?task=${encodeURIComponent(reminder.id)}`,
         priority: reminder.priority === "urgent" ? 110 : reminder.priority === "high" ? 100 : reminder.bucket === "overdue" ? 95 : 85,
         source: "Assigned task",
         action: "Open task",
+        company: companyFor(reminder),
       }));
     const insights: FocusItem[] = [...dashboard.project_coaching.actions, ...dashboard.coaching.actions]
       .filter((action) => action.priority_score >= 80)
@@ -33,12 +43,22 @@ export function DailyFocusDialog({ user, dashboard }: { user: UserPublic; dashbo
         priority: action.priority_score,
         source: action.kind === "focus" ? "Recommended focus" : "Opportunity insight",
         action: action.action_label || "Review next step",
+        company: "Recommended actions",
       }));
-    return [...reminders, ...insights]
+    const uniqueItems = [...reminders, ...insights]
       .sort((a, b) => b.priority - a.priority)
-      .filter((item, index, all) => all.findIndex((candidate) => candidate.href === item.href && candidate.title === item.title) === index)
-      .slice(0, 6);
+      .filter((item, index, all) => all.findIndex((candidate) => candidate.href === item.href && candidate.title === item.title) === index);
+    const grouped = new Map<string, FocusItem[]>();
+    uniqueItems.forEach((item) => {
+      const key = item.company.trim().toLocaleLowerCase();
+      grouped.set(key, [...(grouped.get(key) ?? []), item]);
+    });
+    return [...grouped.values()]
+      .map((items) => ({ company: items[0].company, items, priority: Math.max(...items.map((item) => item.priority)) }))
+      .sort((a, b) => b.priority - a.priority)
+      .slice(0, 8);
   }, [dashboard]);
+  const taskCount = groups.reduce((count, group) => count + group.items.length, 0);
 
   useEffect(() => {
     if (!dashboard || user.daily_focus_popup_enabled === false) return;
@@ -54,24 +74,35 @@ export function DailyFocusDialog({ user, dashboard }: { user: UserPublic; dashbo
   return <Dialog open={open} onOpenChange={setOpen}>
     <Button type="button" size="icon" variant="default" onClick={() => setOpen(true)} aria-label="Open Daily Focus" title="Open Daily Focus" data-testid="daily-focus-floating-button" className="fixed bottom-[calc(env(safe-area-inset-bottom)+5.5rem)] right-4 z-[55] size-12 rounded-full shadow-lg shadow-primary/20 transition-transform hover:scale-105 md:bottom-6 md:right-6 print:hidden">
       <Sparkles className="size-5" />
-      {items.length > 0 && <span className="absolute -right-1 -top-1 grid size-5 place-items-center rounded-full border-2 border-background bg-rose-500 text-[9px] font-bold text-white">{items.length > 9 ? "9+" : items.length}</span>}
+      {taskCount > 0 && <span className="absolute -right-1 -top-1 grid size-5 place-items-center rounded-full border-2 border-background bg-rose-500 text-[9px] font-bold text-white">{taskCount > 9 ? "9+" : taskCount}</span>}
     </Button>
     <DialogContent className="max-h-[88dvh] w-[min(94vw,44rem)] overflow-y-auto sm:max-w-none" data-testid="daily-focus-dialog">
       <DialogHeader>
         <div className="mb-1 flex items-center gap-2 text-primary"><span className="grid size-9 place-items-center rounded-xl bg-primary/10"><Sparkles className="size-4" /></span><span className="text-[10px] font-semibold uppercase tracking-[0.16em]">Your Daily Focus</span></div>
-        <DialogTitle className="text-xl">You’ve got this, {user.name.split(" ")[0]}.</DialogTitle>
+        <DialogTitle className="text-xl">You've got this, {user.name.split(" ")[0]}.</DialogTitle>
         <DialogDescription>Thank you for keeping customer momentum moving. Pick one clear next step at a time; steady progress adds up.</DialogDescription>
       </DialogHeader>
-      {items.length ? <div className="grid gap-2" data-testid="daily-focus-items">
-        {items.map((item, index) => <Link key={item.id} to={item.href} onClick={() => setOpen(false)} className="group grid min-w-0 gap-2 rounded-xl border border-border bg-card p-3 transition-colors hover:border-primary/40 hover:bg-primary/[0.03] sm:grid-cols-[auto_minmax(0,1fr)_auto] sm:items-center" data-testid={`daily-focus-item-${index}`}>
-          <span className={`rounded-full px-2 py-1 text-[10px] font-semibold ${item.priority >= 95 ? "bg-rose-500/10 text-rose-600 dark:text-rose-300" : "bg-amber-500/10 text-amber-700 dark:text-amber-300"}`}>{item.priority >= 95 ? "Priority now" : "Focus today"}</span>
-          <span className="min-w-0"><span className="block text-sm font-semibold">{item.title}</span><span className="mt-0.5 block text-[11px] text-muted-foreground">{item.source}{item.detail ? ` · ${item.detail}` : ""}</span></span>
-          <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary">{item.action}<ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" /></span>
-        </Link>)}
-      </div> : <div className="grid justify-items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] px-5 py-8 text-center" data-testid="daily-focus-empty"><CheckCircle2 className="size-8 text-emerald-500" /><h3 className="text-sm font-semibold">Your priority queue is clear</h3><p className="max-w-sm text-xs text-muted-foreground">You’re on top of the immediate actions. Use the space to move one promising opportunity forward.</p></div>}
+      {groups.length ? <div className="grid gap-3" data-testid="daily-focus-items">
+        {groups.map((group, groupIndex) => {
+          const expanded = expandedGroups.includes(group.company);
+          const visibleItems = expanded ? group.items : group.items.slice(0, 3);
+          return <section key={group.company} className="overflow-hidden rounded-xl border border-border bg-card" data-testid={`daily-focus-company-${groupIndex}`}>
+            <header className="flex items-center gap-3 border-b border-border bg-muted/20 px-3 py-2.5">
+              <span className="grid size-8 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Building2 className="size-4" /></span>
+              <div className="min-w-0 flex-1"><h3 className="truncate text-sm font-semibold">{group.company}</h3><p className="text-[11px] text-muted-foreground">{group.items.length} {group.items.length === 1 ? "action" : "actions"} · Highest priority first</p></div>
+              <span className={`shrink-0 rounded-full px-2 py-1 text-[10px] font-semibold ${group.priority >= 95 ? "bg-rose-500/10 text-rose-600 dark:text-rose-300" : "bg-amber-500/10 text-amber-700 dark:text-amber-300"}`}>{group.priority >= 95 ? "Priority now" : "Focus today"}</span>
+            </header>
+            <div className="divide-y divide-border px-3">{visibleItems.map((item) => <Link key={item.id} to={item.href} onClick={() => setOpen(false)} className="group grid min-w-0 gap-1 py-2.5 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+              <span className="min-w-0"><span className="block text-sm font-medium">{item.title}</span><span className="mt-0.5 block text-[11px] leading-4 text-muted-foreground">{item.source}{item.detail ? ` · ${item.detail}` : ""}</span></span>
+              <span className="inline-flex items-center gap-1 text-xs font-semibold text-primary">{item.action}<ArrowRight className="size-3.5 transition-transform group-hover:translate-x-0.5" /></span>
+            </Link>)}</div>
+            {group.items.length > 3 && <button type="button" className="flex w-full items-center justify-center gap-1 border-t border-border px-3 py-2 text-xs font-medium text-primary hover:bg-primary/[0.03]" onClick={() => setExpandedGroups((current) => expanded ? current.filter((company) => company !== group.company) : [...current, group.company])}>{expanded ? "Show fewer" : `View ${group.items.length - 3} more`}<ChevronDown className={`size-3.5 transition-transform ${expanded ? "rotate-180" : ""}`} /></button>}
+          </section>;
+        })}
+      </div> : <div className="grid justify-items-center gap-2 rounded-xl border border-emerald-500/20 bg-emerald-500/[0.04] px-5 py-8 text-center" data-testid="daily-focus-empty"><CheckCircle2 className="size-8 text-emerald-500" /><h3 className="text-sm font-semibold">Your priority queue is clear</h3><p className="max-w-sm text-xs text-muted-foreground">You're on top of the immediate actions. Use the space to move one promising opportunity forward.</p></div>}
       <DialogFooter className="flex-row items-center justify-between border-t border-border pt-3 sm:justify-between">
         <span className="text-[11px] text-muted-foreground">Your complete action list is on Overview and Reminders.</span>
-        <Button onClick={() => setOpen(false)} data-testid="daily-focus-close">{items.length ? "Let’s go" : "Continue"}</Button>
+        <Button onClick={() => setOpen(false)} data-testid="daily-focus-close">{taskCount ? "Let's go" : "Continue"}</Button>
       </DialogFooter>
     </DialogContent>
   </Dialog>;

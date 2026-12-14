@@ -60,15 +60,15 @@ export default function AppShell() {
   const queryClient = useQueryClient();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(getSidebarCollapsedPreference);
-  const aiAgent = useQuery({ queryKey: ["ai-agents"], queryFn: () => apiGet<{ agent_id: string; enabled: boolean }>("/ai/agents"), retry: false });
+  const aiAgent = useQuery({ queryKey: ["ai-agents"], queryFn: () => apiGet<{ agent_id: string; enabled: boolean; agents?: { id: string; title: string; enabled: boolean }[] }>("/ai/agents"), retry: false });
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [assignmentToasts, setAssignmentToasts] = useState<TaskNotification[]>([]);
   const seenNotificationIds = useRef<Set<string> | null>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
-  const nav = [
+  const nav: Array<(typeof NAV)[number] & { tag?: string }> = [
     ...NAV,
-    ...(aiAgent.data?.enabled ? [{ name: ({ sales_coordinator: "EzySales AI", sales_manager: "EzyManager AI", product_manager: "EzyProduct AI", director: "EzyExecutive AI" } as Record<string, string>)[aiAgent.data.agent_id] ?? "CRM AI", path: ({ sales_coordinator: "/ai/sales-coordinator", sales_manager: "/ai/sales-manager", product_manager: "/ai/product-manager", director: "/ai/director" } as Record<string, string>)[aiAgent.data.agent_id] ?? "/ai/director", icon: Bot, id: "ai-agent" }] : []),
+    ...((aiAgent.data?.agents ?? (aiAgent.data?.enabled ? [{ id: aiAgent.data.agent_id, title: "CRM AI", enabled: true }] : [])).filter((agent) => agent.enabled).map((agent) => ({ name: agent.title, path: ({ sales_coordinator: "/ai/sales-coordinator", sales_manager: "/ai/sales-manager", product_manager: "/ai/product-manager", director: "/ai/director" } as Record<string, string>)[agent.id] ?? "/ai/director", icon: Bot, id: `ai-${agent.id}` }))),
     ...(user.role === "admin" || user.role === "manager" ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
   ];
   const activePage = nav.find((item) => item.path === "/" ? pathname === "/" : pathname === item.path || pathname.startsWith(`${item.path}/`));
@@ -159,6 +159,7 @@ export default function AppShell() {
         <nav aria-label="Main navigation" className={cn("min-h-0 flex-1 overflow-y-auto py-2", sidebarCollapsed ? "px-2" : "px-3")}>
           {NAV_SECTIONS.map((section) => {
             const sectionItems = section.ids.flatMap((id) => {
+              if (id === "ai-agent") return nav.filter((entry) => entry.id.startsWith("ai-"));
               const item = nav.find((entry) => entry.id === id);
               return item ? [item] : [];
             });

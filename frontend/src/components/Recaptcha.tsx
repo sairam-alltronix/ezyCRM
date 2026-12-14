@@ -18,6 +18,15 @@ declare global {
 
 let apiPromise: Promise<RecaptchaApi> | undefined;
 
+function resetRecaptchaLoader() {
+  apiPromise = undefined;
+  // A failed Google script can leave a half-initialized global behind. In that
+  // state, retrying `ready()` forever waits on the stale instance instead of
+  // making a fresh network request.
+  delete window.grecaptcha;
+  document.querySelectorAll<HTMLScriptElement>('script[src*="google.com/recaptcha/api.js"]').forEach((script) => script.remove());
+}
+
 function waitUntilReady(api: RecaptchaApi): Promise<RecaptchaApi> {
   return new Promise((resolve, reject) => {
     const timeout = window.setTimeout(() => reject(new Error("reCAPTCHA initialization timed out")), 15000);
@@ -92,8 +101,10 @@ export function Recaptcha({ siteKey, value, onChange, resetVersion }: {
   useEffect(() => {
     let active = true;
     let widgetId: number | undefined;
+    let retryTimer: number | undefined;
     setLoadFailed(false);
     onChange("");
+    if (loadAttempt > 0) resetRecaptchaLoader();
     void loadRecaptcha().then((api) => {
       if (!active || !containerRef.current) return;
       containerRef.current.replaceChildren();
@@ -104,16 +115,25 @@ export function Recaptcha({ siteKey, value, onChange, resetVersion }: {
         "expired-callback": () => { if (active) onChange(""); },
         "error-callback": () => { if (active) onChange(""); },
       });
-    }).catch(() => { if (active) setLoadFailed(true); });
+    }).catch(() => {
+      if (!active) return;
+      setLoadFailed(true);
+      // Keep trying in case a transient network or browser extension block
+      // clears. The user can also trigger this immediately with Retry.
+      retryTimer = window.setTimeout(() => {
+        if (active) setLoadAttempt((attempt) => attempt + 1);
+      }, 20000);
+    });
     return () => {
       active = false;
+      if (retryTimer !== undefined) window.clearTimeout(retryTimer);
       if (widgetId !== undefined && window.grecaptcha) window.grecaptcha.reset(widgetId);
     };
   }, [siteKey, resetVersion, loadAttempt, onChange]);
 
   return <div className="grid gap-1" aria-label="reCAPTCHA verification">
     <div ref={containerRef} />
-    {loadFailed && <div role="alert" className="flex items-center gap-2 text-xs text-destructive"><span>reCAPTCHA could not load.</span><button type="button" className="underline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry</button></div>}
+    {loadFailed && <div role="alert" className="flex flex-wrap items-center gap-2 text-xs text-destructive"><span>reCAPTCHA could not load. Retrying automatically…</span><button type="button" className="underline" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry now</button></div>}
     {!value && !loadFailed && <span className="sr-only">Complete the reCAPTCHA checkbox before signing in.</span>}
   </div>;
 }

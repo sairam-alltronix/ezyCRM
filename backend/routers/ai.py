@@ -30,6 +30,13 @@ DEFAULTS: dict[str, Any] = {
 }
 
 
+def agents_for_user(user: dict[str, Any]) -> list[str]:
+    primary = agent_for_user(user)
+    # Product Managers need sales follow-up intelligence as well as their
+    # product/OEM workspace, while retaining the same record permissions.
+    return [primary, "sales_coordinator"] if primary == "product_manager" else [primary]
+
+
 async def _config() -> dict[str, Any]:
     doc = await db.ai_settings.find_one({"_id": "company"}, {"_id": 0}) or {}
     return {**DEFAULTS, **doc}
@@ -49,6 +56,12 @@ async def _effective(user: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
     config = await _config()
     if not config["enabled"] or config["mode"] == "off":
         return config, "", "none"
+    # A Director may choose a private key for their own account. It takes
+    # precedence only for that Director and never changes the company key.
+    if user.get("role") == "admin":
+        personal_key = await _user_key(user["id"])
+        if personal_key:
+            return config, personal_key, "user"
     if config["mode"] == "company":
         permitted = user.get("role") == "admin" or user["id"] in config.get("enabled_user_ids", [])
         if not permitted or not config.get("company_api_key_encrypted"):
@@ -65,17 +78,29 @@ async def _effective(user: dict[str, Any]) -> tuple[dict[str, Any], str, str]:
 async def _settings_out(user: dict[str, Any]) -> AISettingsOut:
     config, _key, source = await _effective(user)
     assigned_agent = agent_for_user(user)
-    agent_enabled = (user.get("role") == "admin" or assigned_agent in config.get("enabled_agents_by_user", {}).get(user["id"], [])) and source != "none"
+    agent_access = config.get("enabled_agents_by_user", {})
+    # Role-matched pages are enabled by default, including for newly created
+    # employees. A saved empty list explicitly disables the page for one user.
+    role_agents = agents_for_user(user)
+    pages_configured = bool(config.get("agent_pages_configured"))
+    configured_agents = agent_access.get(user["id"])
+    accessible_agents = role_agents if user.get("role") == "admin" or not pages_configured or configured_agents is None else [agent for agent in role_agents if agent in configured_agents]
+    agent_enabled = bool(accessible_agents) and source != "none"
     try:
         _fernet()
         encryption_ready = True
     except HTTPException:
         encryption_ready = False
+    visible_agent_settings = agent_access
+    if user.get("role") == "admin" and not pages_configured:
+        all_users = await db.users.find({"is_active": True}, {"_id": 0, "id": 1, "role": 1, "manager_type": 1}).to_list(5000)
+        visible_agent_settings = {employee["id"]: agents_for_user(employee) for employee in all_users}
     return AISettingsOut(
         enabled=bool(config["enabled"]), mode=config["mode"], allow_user_keys=bool(config["allow_user_keys"]),
         enabled_user_ids=config.get("enabled_user_ids", []) if user.get("role") == "admin" else [],
-        enabled_agents_by_user=config.get("enabled_agents_by_user", {}) if user.get("role") == "admin" else {},
-        enabled_agents=[assigned_agent] if agent_enabled else [],
+        enabled_agents_by_user=visible_agent_settings if user.get("role") == "admin" else {},
+        agent_pages_configured=pages_configured,
+        enabled_agents=accessible_agents if source != "none" else [],
         model=config["model"], daily_user_request_limit=config["daily_user_request_limit"],
         daily_company_request_limit=config["daily_company_request_limit"],
         company_key_configured=bool(config.get("company_api_key_encrypted")),
@@ -95,6 +120,7 @@ async def put_ai_settings(body: AISettingsInput, user: dict = Depends(admin_user
         "_id": "company", "enabled": body.enabled, "mode": body.mode,
         "allow_user_keys": body.allow_user_keys, "enabled_user_ids": list(dict.fromkeys(body.enabled_user_ids)),
         "enabled_agents_by_user": {uid: list(dict.fromkeys(agent_ids)) for uid, agent_ids in body.enabled_agents_by_user.items()},
+        "agent_pages_configured": True,
         "model": body.model.strip(), "daily_user_request_limit": body.daily_user_request_limit,
         "daily_company_request_limit": body.daily_company_request_limit,
         "updated_at": datetime.now(timezone.utc), "updated_by_id": user["id"],
@@ -116,11 +142,11 @@ async def put_ai_settings(body: AISettingsInput, user: dict = Depends(admin_user
         raise HTTPException(status_code=422, detail="AI agent access can only be assigned to active EzyCRM users")
     for uid, agent_ids in config["enabled_agents_by_user"].items():
         try:
-            allowed_agent = agent_for_user(active_users[uid])
+            allowed_agents = agents_for_user(active_users[uid])
         except HTTPException:
-            allowed_agent = ""
-        if any(agent != allowed_agent for agent in agent_ids):
-            raise HTTPException(status_code=422, detail="Choose an AI agent that matches each employee's CRM role")
+            allowed_agents = []
+        if any(agent not in allowed_agents for agent in agent_ids):
+            raise HTTPException(status_code=422, detail="Choose AI agents that match each employee's CRM role")
     await db.ai_settings.replace_one({"_id": "company"}, config, upsert=True)
     await record_audit(
         "updated", "settings", "ai-access", "AI access settings",
@@ -135,7 +161,8 @@ async def put_ai_settings(body: AISettingsInput, user: dict = Depends(admin_user
 @router.put("/me/key", response_model=AISettingsOut)
 async def put_my_key(body: AIUserKeyInput, user: dict = Depends(current_user)):
     config = await _config()
-    if not config["enabled"] or config["mode"] != "user" or not config["allow_user_keys"]:
+    is_director_personal_key = user.get("role") == "admin"
+    if not is_director_personal_key and (not config["enabled"] or config["mode"] != "user" or not config["allow_user_keys"]):
         raise HTTPException(status_code=403, detail="Personal AI keys are not enabled by your Director")
     if body.clear:
         await db.ai_user_credentials.delete_one({"user_id": user["id"]})
@@ -145,6 +172,10 @@ async def put_my_key(body: AIUserKeyInput, user: dict = Depends(current_user)):
             {"$set": {"api_key_encrypted": _encrypt(body.api_key.strip()), "updated_at": datetime.now(timezone.utc)}},
             upsert=True,
         )
+    await record_audit(
+        "updated", "settings", f"ai-personal-key:{user['id']}", "Personal AI key settings",
+        details={"key_configured": not body.clear and bool(body.api_key)}, actor=user,
+    )
     return await _settings_out(user)
 
 
@@ -244,11 +275,11 @@ async def _call_openai(api_key: str, model: str, question: str, user: dict[str, 
 async def _ask(body: AIAssistantInput, user: dict[str, Any], agent_id: str | None = None):
     assigned_agent = agent_for_user(user)
     agent_id = agent_id or assigned_agent
-    if agent_id != assigned_agent:
+    if agent_id not in agents_for_user(user):
         raise HTTPException(status_code=403, detail="This AI agent is not available for your CRM role")
     if user.get("role") != "admin":
-        access = (await _config()).get("enabled_agents_by_user", {}).get(user["id"], [])
-        if agent_id not in access:
+        access = (await _config()).get("enabled_agents_by_user", {})
+        if (await _config()).get("agent_pages_configured") and user["id"] in access and agent_id not in access[user["id"]]:
             raise HTTPException(status_code=403, detail="This AI agent is not enabled for your account. Ask your Director to enable it in Settings.")
     config, key, source = await _effective(user)
     if not key:
@@ -286,9 +317,13 @@ async def get_agents(user: dict = Depends(current_user)):
     config = await _config()
     # Keep the user's role-specific workspace discoverable even while provider
     # AI is disabled or has no key; the page explains what setup is required.
-    enabled = user.get("role") == "admin" or assigned in config.get("enabled_agents_by_user", {}).get(user["id"], [])
-    return {"agent_id": assigned, "agent": AGENTS[assigned], "enabled": enabled,
-            "agents": [{"id": key, **value, "enabled": key == assigned and enabled} for key, value in AGENTS.items()]}
+    agent_access = config.get("enabled_agents_by_user", {})
+    role_agents = agents_for_user(user)
+    configured_agents = agent_access.get(user["id"])
+    pages_configured = bool(config.get("agent_pages_configured"))
+    enabled_agents = role_agents if user.get("role") == "admin" or not pages_configured or configured_agents is None else [agent for agent in role_agents if agent in configured_agents]
+    return {"agent_id": assigned, "agent": AGENTS[assigned], "enabled": assigned in enabled_agents,
+            "agents": [{"id": key, **AGENTS[key], "enabled": key in enabled_agents} for key in role_agents]}
 
 
 @router.post("/agents/{agent_id}/ask", response_model=AIAssistantOutput)
