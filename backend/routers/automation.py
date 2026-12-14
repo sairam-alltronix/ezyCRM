@@ -138,7 +138,14 @@ async def run_automation() -> dict:
             created = _date(d.get("updated_at") or d.get("created_at"))
             if created and (today-created).days >= rules["pending_rma"].threshold_days:
                 sources["pending_rma"].append(("rmas", d))
-    for d in await db.reminders.find({"done": False}, {"_id": 0}).to_list(10000):
+    # Overdue-task automation must only inspect user-created reminders. Its own
+    # generated reminders are also stored in this collection; processing them
+    # again creates an endless chain ("Complete overdue task · Complete overdue
+    # task · …") and floods Daily Focus with duplicates.
+    for d in await db.reminders.find(
+        {"done": False, "automated": {"$ne": True}, "automation_key": {"$exists": False}},
+        {"_id": 0},
+    ).to_list(10000):
         due = _date(d.get("due_date"))
         if due and due < today:
             sources["overdue_task"].append(("reminders", d))

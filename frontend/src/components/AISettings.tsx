@@ -15,6 +15,8 @@ type AISettingsState = {
   mode: "off" | "company" | "user";
   allow_user_keys: boolean;
   enabled_user_ids: string[];
+  enabled_agents_by_user: Record<string, string[]>;
+  enabled_agents: string[];
   model: string;
   daily_user_request_limit: number;
   daily_company_request_limit: number;
@@ -45,6 +47,7 @@ export default function AISettings() {
       mode: settings.mode,
       allow_user_keys: settings.mode === "user" && settings.allow_user_keys,
       enabled_user_ids: settings.mode === "company" ? settings.enabled_user_ids : [],
+      enabled_agents_by_user: settings.enabled_agents_by_user,
       model: settings.model,
       daily_user_request_limit: settings.daily_user_request_limit,
       daily_company_request_limit: settings.daily_company_request_limit,
@@ -66,6 +69,26 @@ export default function AISettings() {
     enabled_user_ids: checked ? [...new Set([...current.enabled_user_ids, id])] : current.enabled_user_ids.filter((item) => item !== id),
   }) : current);
 
+  const employeeAgent = (employee: UserPublic) => employee.role === "admin" ? "director"
+    : employee.role === "staff" ? "sales_coordinator"
+    : employee.role === "coordinator" ? (employee.manager_type === "product" ? "product_manager" : "sales_coordinator")
+    : employee.manager_type === "product" ? "product_manager" : "sales_manager";
+  const agentLabel: Record<string, string> = {
+    sales_coordinator: "EzySales AI · Sales Coordinator",
+    sales_manager: "EzyManager AI · Sales Manager",
+    product_manager: "EzyProduct AI · Product Manager",
+    director: "EzyExecutive AI · Director",
+  };
+  const toggleAgent = (id: string, checked: boolean) => setSettings((current) => {
+    if (!current) return current;
+    const agent = (employees.data ?? []).find((employee) => employee.id === id);
+    if (!agent) return current;
+    const key = employeeAgent(agent);
+    const currentAgents = current.enabled_agents_by_user[id] ?? [];
+    const nextAgents = checked ? [...new Set([...currentAgents, key])] : currentAgents.filter((item) => item !== key);
+    return { ...current, enabled_agents_by_user: { ...current.enabled_agents_by_user, [id]: nextAgents } };
+  });
+
   return <div className="grid gap-4" data-testid="ai-settings">
     <Panel className="grid gap-4 p-4 sm:p-5">
       <div className="flex items-start gap-3"><span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Sparkles className="size-5" /></span><div><h3 className="text-sm font-semibold">Optional AI assistant</h3><p className="mt-1 text-xs leading-5 text-muted-foreground">Turn provider-powered assistance on only when you want it. EzyCRM’s built-in CRM rules, alerts, pricing calculations, Overview, and Analytics continue to work when AI is off.</p></div></div>
@@ -86,6 +109,7 @@ export default function AISettings() {
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border p-3"><span className="text-xs text-muted-foreground">{settings.company_key_configured ? "Company key is encrypted and saved on the server." : "No company key saved yet."}</span>{settings.company_key_configured && <label className="flex items-center gap-2 text-xs"><Checkbox checked={clearCompanyKey} onCheckedChange={(checked) => setClearCompanyKey(checked === true)} />Remove saved key</label>}</div>
           <div><h4 className="text-sm font-semibold">Employees allowed to use the company key</h4><p className="mt-1 text-xs text-muted-foreground">Director access remains available. Select other active employees individually.</p><div className="mt-3 grid max-h-64 gap-2 overflow-auto rounded-lg border border-border p-3 sm:grid-cols-2">{(employees.data ?? []).filter((employee) => employee.is_active && employee.role !== "admin").map((employee) => <label key={employee.id} className="flex min-w-0 items-center gap-2 text-sm"><Checkbox checked={settings.enabled_user_ids.includes(employee.id)} onCheckedChange={(checked) => toggleEmployee(employee.id, checked === true)} /><span className="truncate">{employee.name} <span className="text-xs text-muted-foreground">· {employee.role === "manager" ? `${employee.manager_type} manager` : employee.role}</span></span></label>)}</div></div>
         </>}
+        {settings.mode !== "off" && <div><h4 className="text-sm font-semibold">Role-specific AI agents by employee</h4><p className="mt-1 text-xs text-muted-foreground">Enable only the matching agent for each account. CRM data access remains limited to that employee’s permitted workspace. The Director agent stays available to Director accounts.</p><div className="mt-3 grid max-h-80 gap-2 overflow-auto rounded-lg border border-border p-3">{(employees.data ?? []).filter((employee) => employee.is_active && employee.role !== "admin").map((employee) => { const agent = employeeAgent(employee); const label = employee.role === "staff" ? "EzySales AI · Sales operations" : agentLabel[agent]; return <label key={employee.id} className="flex min-w-0 items-center gap-3 rounded-md px-2 py-2 text-sm hover:bg-muted/40"><Checkbox checked={(settings.enabled_agents_by_user[employee.id] ?? []).includes(agent)} onCheckedChange={(checked) => toggleAgent(employee.id, checked === true)} /><span className="min-w-0 flex-1"><span className="block truncate font-medium">{employee.name}</span><span className="block truncate text-xs text-muted-foreground">{label}</span></span></label>; })}</div></div>}
         {settings.mode === "user" && <label className="flex items-start gap-3 rounded-lg border border-border p-3 text-sm"><Checkbox checked={settings.allow_user_keys} onCheckedChange={(checked) => setSettings({ ...settings, allow_user_keys: checked === true })} /><span><span className="font-medium">Allow employees to save their own keys</span><span className="mt-1 block text-xs text-muted-foreground">Each employee’s key is encrypted and can only be used by that employee. The Director cannot read personal keys.</span></span></label>}
         <div className="grid gap-3 sm:grid-cols-2"><Field label="OpenAI model"><Input value={settings.model} onChange={(event) => setSettings({ ...settings, model: event.target.value })} maxLength={100} /></Field><Field label="Daily AI requests per employee"><Input type="number" min={1} max={1000} value={settings.daily_user_request_limit} onChange={(event) => setSettings({ ...settings, daily_user_request_limit: Math.max(1, Math.min(1000, Number(event.target.value) || 1)) })} /></Field>{settings.mode === "company" && <Field label="Daily requests using company key"><Input type="number" min={1} max={10000} value={settings.daily_company_request_limit} onChange={(event) => setSettings({ ...settings, daily_company_request_limit: Math.max(1, Math.min(10000, Number(event.target.value) || 1)) })} /></Field>}<div className="flex items-end text-xs text-muted-foreground">Provider keys are encrypted at rest using the server encryption key and are never returned to the browser. Daily request limits cap usage.</div></div>
         <div><Button type="button" disabled={saveCompany.isPending || (!settings.encryption_key_configured && (!!companyKey.trim() || clearCompanyKey))} onClick={() => saveCompany.mutate()}><ShieldCheck className="size-4" />{saveCompany.isPending ? "Saving…" : "Save AI access"}</Button></div>
@@ -97,7 +121,7 @@ export default function AISettings() {
           <p className="text-xs text-muted-foreground">Your key is encrypted on the server and is not visible to the Director or other users. Usage is billed by your OpenAI account.</p>
           <div className="flex flex-wrap gap-2"><Button type="button" disabled={savePersonal.isPending || (!settings.encryption_key_configured && !!personalKey.trim()) || (!personalKey.trim() && !clearPersonalKey)} onClick={() => savePersonal.mutate({ api_key: personalKey.trim() || null, clear: clearPersonalKey })}><KeyRound className="size-4" />Save my key</Button>{settings.user_key_configured && <label className="flex items-center gap-2 text-xs"><Checkbox checked={clearPersonalKey} onCheckedChange={(checked) => setClearPersonalKey(checked === true)} />Remove saved key</label>}</div>
         </>}
-        {settings.mode === "company" && <p className="text-xs text-muted-foreground">The Director manages access to the company key. Your key remains private and is not used in company mode.</p>}
+        {settings.mode === "company" && <p className="text-xs text-muted-foreground">The Director manages access to the company key and your role-specific AI agent. Your personal key remains private and is not used in company mode.</p>}
       </>}
     </Panel>
     <Panel className="flex items-start gap-3 p-4"><Bot className="mt-0.5 size-4 shrink-0 text-primary" /><p className="text-xs leading-5 text-muted-foreground">The EzyCRM copilot is read-only. It can summarize permitted CRM records and suggest next steps, but cannot edit records, send email, or trigger actions. CRM data used for a copilot request is sent to OpenAI only when your access is enabled.</p></Panel>

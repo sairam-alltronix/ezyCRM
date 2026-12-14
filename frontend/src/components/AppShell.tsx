@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BarChart3, Bell, BellRing, BookOpen, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, ShoppingBag, Trash2, Truck, UserCheck, UsersRound, Wrench, X,
+  BarChart3, Bell, BellRing, BookOpen, Bot, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, ShoppingBag, Trash2, Truck, UserCheck, UsersRound, Wrench, X,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
@@ -39,7 +39,7 @@ const NAV = [
 ];
 
 const NAV_SECTIONS = [
-  { name: "Workspace", ids: ["overview", "analytics"] },
+  { name: "Workspace", ids: ["overview", "analytics", "ai-agent"] },
   { name: "Sales", ids: ["leads", "customers", "quotes"] },
   { name: "Execution", ids: ["projects", "pi", "po", "rmas", "deliveries"] },
   { name: "Catalog & reports", ids: ["product-master", "brand-report", "lost-report"] },
@@ -60,6 +60,7 @@ export default function AppShell() {
   const queryClient = useQueryClient();
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(getSidebarCollapsedPreference);
+  const aiAgent = useQuery({ queryKey: ["ai-agents"], queryFn: () => apiGet<{ agent_id: string; enabled: boolean }>("/ai/agents"), retry: false });
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [assignmentToasts, setAssignmentToasts] = useState<TaskNotification[]>([]);
@@ -67,6 +68,7 @@ export default function AppShell() {
   const userMenuRef = useRef<HTMLDivElement>(null);
   const nav = [
     ...NAV,
+    ...(aiAgent.data?.enabled ? [{ name: ({ sales_coordinator: "EzySales AI", sales_manager: "EzyManager AI", product_manager: "EzyProduct AI", director: "EzyExecutive AI" } as Record<string, string>)[aiAgent.data.agent_id] ?? "CRM AI", path: ({ sales_coordinator: "/ai/sales-coordinator", sales_manager: "/ai/sales-manager", product_manager: "/ai/product-manager", director: "/ai/director" } as Record<string, string>)[aiAgent.data.agent_id] ?? "/ai/director", icon: Bot, id: "ai-agent" }] : []),
     ...(user.role === "admin" || user.role === "manager" ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
   ];
   const activePage = nav.find((item) => item.path === "/" ? pathname === "/" : pathname === item.path || pathname.startsWith(`${item.path}/`));

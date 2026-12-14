@@ -4,6 +4,7 @@ import { Toaster } from "@/components/ui/sonner";
 const AppShell = lazy(() => import("@/components/AppShell"));
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Analytics = lazy(() => import("@/pages/Analytics"));
+const AIWorkspace = lazy(() => import("@/pages/AIWorkspace"));
 const Leads = lazy(() => import("@/pages/Leads"));
 const PrintLeadsReport = lazy(() => import("@/pages/PrintLeadsReport"));
 const Projects = lazy(() => import("@/pages/Project"));
@@ -52,6 +53,10 @@ export default function App() {
         <Route element={<AppShell />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/analytics" element={<Analytics />} />
+          <Route path="/ai/sales-coordinator" element={<AIWorkspace agentId="sales_coordinator" />} />
+          <Route path="/ai/sales-manager" element={<AIWorkspace agentId="sales_manager" />} />
+          <Route path="/ai/product-manager" element={<AIWorkspace agentId="product_manager" />} />
+          <Route path="/ai/director" element={<AIWorkspace agentId="director" />} />
           <Route path="/leads" element={<Leads />} />
           <Route path="companies/:id" element={<CompanyDetail />} />
           <Route path="customers/:id" element={<CustomerDetail />} />

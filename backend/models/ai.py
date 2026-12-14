@@ -10,6 +10,7 @@ class AISettingsInput(BaseModel):
     mode: Literal["off", "company", "user"] = "off"
     allow_user_keys: bool = False
     enabled_user_ids: list[str] = Field(default_factory=list, max_length=1000)
+    enabled_agents_by_user: dict[str, list[str]] = Field(default_factory=dict, max_length=1000)
     model: str = Field(default="gpt-5.4-mini", min_length=1, max_length=100)
     daily_user_request_limit: int = Field(default=40, ge=1, le=1000)
     daily_company_request_limit: int = Field(default=300, ge=1, le=10000)
@@ -22,6 +23,8 @@ class AISettingsOut(BaseModel):
     mode: Literal["off", "company", "user"]
     allow_user_keys: bool
     enabled_user_ids: list[str]
+    enabled_agents_by_user: dict[str, list[str]] = Field(default_factory=dict)
+    enabled_agents: list[str] = Field(default_factory=list)
     model: str
     daily_user_request_limit: int
     daily_company_request_limit: int

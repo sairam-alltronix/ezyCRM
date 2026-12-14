@@ -134,6 +134,23 @@ export interface AuthSession {
   user: UserPublic | null;
 }
 
+export interface AISettingsState {
+  enabled: boolean;
+  mode: "off" | "company" | "user";
+  allow_user_keys: boolean;
+  enabled_user_ids: string[];
+  enabled_agents_by_user: Record<string, string[]>;
+  enabled_agents: string[];
+  model: string;
+  daily_user_request_limit: number;
+  daily_company_request_limit: number;
+  company_key_configured: boolean;
+  user_key_configured: boolean;
+  encryption_key_configured: boolean;
+  can_use_ai: boolean;
+  effective_source: "company" | "user" | "none";
+}
+
 export interface PublicCompanyBranding {
   company_name: string;
   logo_data_url: string;
