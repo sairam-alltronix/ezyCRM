@@ -247,21 +247,48 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
     lost_leads = [lead for lead in leads if lead.get("status") == "lost"]
     lost_quotes = [quote for quote in quotes if quote.get("status") == "lost"]
     cancelled_projects = [project for project in projects if project.get("status") in {"cancelled", "lost"} or project.get("poc_order_status") == "lost" or project.get("mass_production_total_status") == "lost" or any(release.get("status") == "lost" for release in project.get("mass_production_releases", []) if isinstance(release, dict))]
-    for lead in lost_leads:
-        key = lead.get("lost_reason") or "Not recorded"
+
+    def recorded_loss_events(document: dict) -> list[str]:
+        reasons = []
+        for event in document.get("history", []) or []:
+            if event.get("status") != "lost":
+                continue
+            note = str(event.get("note") or "")
+            match = re.match(r"Lost:\s*([^·]+)", note)
+            reasons.append(match.group(1).strip() if match else (document.get("lost_reason") or "Not recorded"))
+        return reasons
+
+    def add_lost_reason(reason: str, value: float = 0) -> None:
+        key = reason or "Not recorded"
         stat = lost.setdefault(key, LostReasonStat(reason=key, count=0, value=0))
         stat.count += 1
-        stat.value += float(lead.get("estimated_value") or 0)
+        stat.value += value
+
+    for lead in leads:
+        reasons = recorded_loss_events(lead)
+        if not reasons and lead.get("status") == "lost":
+            reasons = [lead.get("lost_reason") or "Not recorded"]
+        for index, reason in enumerate(reasons):
+            is_current_loss = lead.get("status") == "lost" and index == len(reasons) - 1
+            add_lost_reason(reason, float(lead.get("estimated_value") or 0) if is_current_loss else 0)
     for project in cancelled_projects:
         key = project.get("lost_reason") or "Not recorded"
         stat = lost.setdefault(key, LostReasonStat(reason=key, count=0, value=0))
         stat.count += 1
+    for project in projects:
+        reasons = recorded_loss_events(project)
+        if reasons and project.get("lost_reason") and reasons[-1] == project.get("lost_reason"):
+            reasons = reasons[:-1]  # The current loss is already included above.
+        for reason in reasons:
+            add_lost_reason(reason)
     for q in quotes:
-        if q["status"] == "lost":
-            key = q.get("lost_reason") or "Not recorded"
-            st = lost.setdefault(key, LostReasonStat(reason=key, count=0, value=0))
-            st.count += 1
-            st.value += q["totals"]["total"]
+        reasons = recorded_loss_events(q)
+        if not reasons and q["status"] == "lost":
+            reasons = [q.get("lost_reason") or "Not recorded"]
+        for index, reason in enumerate(reasons):
+            is_current_loss = q["status"] == "lost" and index == len(reasons) - 1
+            current_total = float((q.get("totals") or {}).get("total") or 0) if is_current_loss else 0
+            add_lost_reason(reason, current_total)
 
     active_projects = [p for p in projects if p["status"] == "active"]
     project_summaries = await summarize_projects(projects, owner_id=owner_id) if projects else []
@@ -657,6 +684,17 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         message=project_message,
         actions=project_actions[:5],
     )
+    focus_company_by_reference: dict[str, str] = {}
+    for document in [*quotes, *projects]:
+        reference = str(document.get("number") or "").strip()
+        company = str(document.get("customer_company") or "").strip()
+        if reference and company:
+            focus_company_by_reference[reference] = company
+        if document.get("id") and company:
+            focus_company_by_reference[str(document["id"])] = company
+    for lead in leads:
+        if lead.get("id") and lead.get("company"):
+            focus_company_by_reference[str(lead["id"])] = str(lead["company"])
     return Dashboard(
         today=today,
         leads_open=sum(1 for lead in leads if lead["status"] in ("new", "contacted", "qualified")),
@@ -677,6 +715,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         projects=active_summaries[:8],
         follow_ups=follow_ups[:12],
         quotes_awaiting_response=quotes_awaiting_response[:10],
+        focus_company_by_reference=focus_company_by_reference,
         manufacturing_queue=manufacturing_queue[:10],
         activity=activity[:12],
         lost_reasons=sorted(lost.values(), key=lambda r: (r.count, r.value), reverse=True),

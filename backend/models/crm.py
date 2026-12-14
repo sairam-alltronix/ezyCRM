@@ -100,6 +100,7 @@ class StatusUpdate(BaseModel):
 class QuotePriceHistoryItem(BaseModel):
     previous_quote_id: str
     quote_number: str
+    quote_status: str = "draft"
     customer_company: str
     lost_on: str = ""
     lost_reason: str = ""
@@ -912,6 +913,7 @@ class Dashboard(BaseModel):
     projects: list[ProjectSummary]
     follow_ups: list[DashboardFollowUp]
     quotes_awaiting_response: list[DashboardQuoteSummary]
+    focus_company_by_reference: dict[str, str] = Field(default_factory=dict)
     manufacturing_queue: list[ProjectSummary]
     activity: list[ActivityItem]
     lost_reasons: list[LostReasonStat]

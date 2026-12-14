@@ -220,6 +220,7 @@ export interface StatusUpdate {
 export interface QuotePriceHistoryItem {
   previous_quote_id: string;
   quote_number: string;
+  quote_status: string;
   customer_company: string;
   lost_on: string;
   lost_reason: string;
@@ -782,6 +783,7 @@ export interface Dashboard {
   projects: ProjectSummary[];
   follow_ups: DashboardFollowUp[];
   quotes_awaiting_response: DashboardQuoteSummary[];
+  focus_company_by_reference?: Record<string, string>;
   manufacturing_queue: ProjectSummary[];
   activity: ActivityItem[];
   lost_reasons: LostReasonStat[];

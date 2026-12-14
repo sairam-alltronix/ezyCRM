@@ -400,9 +400,12 @@ async def get_quote(id: str):
 
 @router.get("/quotes/{id}/pricing-intelligence", response_model=QuotePricingIntelligence)
 async def quote_pricing_intelligence(id: str):
-    """Find earlier lost quotations that included the same part number or product model."""
+    """Find earlier quotations for this customer that included the same part or product model."""
     quote = await get_or_404("quotes", id, "Quote")
     current_items = quote.get("items", [])
+    current_company = " ".join(str(quote.get("customer_company") or "").casefold().split())
+    if not current_company:
+        return QuotePricingIntelligence(matches=[])
 
     def same_product(current: dict, previous: dict) -> bool:
         current_pn = str(current.get("part_number") or "").strip().casefold()
@@ -415,17 +418,20 @@ async def quote_pricing_intelligence(id: str):
         previous_brand = str(previous.get("brand") or "").strip().casefold()
         return bool(current_model and current_model == previous_model and (not current_brand or not previous_brand or current_brand == previous_brand))
 
-    history = await list_docs("quotes", {"status": "lost"}, owner_id=quote.get("owner_id"))
+    history = await list_docs("quotes", owner_id=quote.get("owner_id"))
     matches: list[QuotePriceHistoryItem] = []
     for previous in history:
         if previous.get("id") == id:
+            continue
+        previous_company = " ".join(str(previous.get("customer_company") or "").casefold().split())
+        if previous_company != current_company:
             continue
         lost_event = max(
             (event for event in previous.get("history", []) if event.get("status") == "lost"),
             key=lambda event: str(event.get("at") or ""),
             default=None,
         )
-        lost_on = str((lost_event or {}).get("at") or previous.get("updated_at") or previous.get("created_at") or "")[:10]
+        quote_date = str(previous.get("created_at") or (lost_event or {}).get("at") or previous.get("updated_at") or "")[:10]
         for old_item in previous.get("items", []):
             for current_item in current_items:
                 if not same_product(current_item, old_item):
@@ -438,9 +444,11 @@ async def quote_pricing_intelligence(id: str):
                 ) if part)
                 matches.append(QuotePriceHistoryItem(
                     previous_quote_id=previous["id"], quote_number=previous.get("number", ""),
+                    quote_status=previous.get("status", "draft"),
                     customer_company=previous.get("customer_company", "Unknown customer"),
-                    lost_on=lost_on,
-                    lost_reason=previous.get("lost_reason", ""), lost_remarks=previous.get("lost_remarks", ""),
+                    lost_on=quote_date,
+                    lost_reason=previous.get("lost_reason", "") if previous.get("status") == "lost" else "",
+                    lost_remarks=previous.get("lost_remarks", "") if previous.get("status") == "lost" else "",
                     competitor_name=previous.get("lost_competitor_name", ""),
                     competitor_price=previous.get("lost_competitor_price"),
                     competitor_currency=previous.get("lost_competitor_currency", "INR"),

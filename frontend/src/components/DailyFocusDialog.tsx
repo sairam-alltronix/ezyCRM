@@ -13,12 +13,37 @@ export function DailyFocusDialog({ user, dashboard }: { user: UserPublic; dashbo
   const [expandedGroups, setExpandedGroups] = useState<string[]>([]);
   const groups = useMemo<FocusGroup[]>(() => {
     if (!dashboard) return [];
+    const projectById = new Map(dashboard.projects.map((project) => [project.id, project]));
+    const quoteById = new Map(dashboard.quotes_awaiting_response.map((quote) => [quote.id, quote]));
+    const companyFromReference = (value: string) => {
+      const text = value.toLocaleLowerCase();
+      const referenceMatch = Object.entries(dashboard.focus_company_by_reference ?? {})
+        .sort(([a], [b]) => b.length - a.length)
+        .find(([reference]) => reference && text.includes(reference.toLocaleLowerCase()));
+      if (referenceMatch?.[1]) return referenceMatch[1];
+      const quote = dashboard.quotes_awaiting_response.find((item) => item.number && text.includes(item.number.toLocaleLowerCase()));
+      if (quote?.customer_company) return quote.customer_company;
+      const project = dashboard.projects.find((item) => item.number && text.includes(item.number.toLocaleLowerCase()));
+      return project?.customer_company || "";
+    };
+    const followUpsByEntity = new Map(dashboard.follow_ups.filter((item) => item.entity_id).map((item) => [`${item.entity_type}:${item.entity_id}`, item]));
+    const remindersByEntity = new Map(dashboard.reminders.filter((item) => item.entity_id).map((item) => [`${item.entity_type}:${item.entity_id}`, item]));
+    const splitEntityLabel = (label: string) => label.split(/[\s][\u00b7\ufffd][\s]/u).map((part) => part.trim()).filter(Boolean);
+    const companyForEntity = (type: string, id: string, fallback: string) => {
+      if (type === "project") return projectById.get(id)?.customer_company || companyFromReference(id) || companyFromReference(fallback) || followUpsByEntity.get(`project:${id}`)?.detail || splitEntityLabel(remindersByEntity.get(`project:${id}`)?.entity_label || "").at(-1) || fallback;
+      if (type === "quote") return quoteById.get(id)?.customer_company || companyFromReference(id) || companyFromReference(fallback) || followUpsByEntity.get(`quote:${id}`)?.detail || splitEntityLabel(remindersByEntity.get(`quote:${id}`)?.entity_label || "").at(-1) || fallback;
+      if (type === "lead") return companyFromReference(id) || followUpsByEntity.get(`lead:${id}`)?.detail || splitEntityLabel(remindersByEntity.get(`lead:${id}`)?.entity_label || "")[0] || fallback;
+      return fallback;
+    };
     const companyFor = (reminder: (typeof dashboard.reminders)[number]) => {
-      const parts = reminder.entity_label.split(" · ").map((part) => part.trim()).filter(Boolean);
+      const parts = splitEntityLabel(reminder.entity_label);
+      const referenceCompany = companyFromReference([reminder.title, reminder.entity_label, reminder.notes].filter(Boolean).join(" "));
+      if (referenceCompany) return referenceCompany;
       if (reminder.entity_type === "project") {
-        return dashboard.projects.find((project) => project.id === reminder.entity_id)?.customer_company || parts.at(-1) || "Project follow-ups";
+        return companyForEntity("project", reminder.entity_id || "", parts.at(-1) || "Project follow-ups");
       }
-      if (reminder.entity_type === "lead") return parts[0] || "General follow-ups";
+      if (reminder.entity_type === "lead") return companyForEntity("lead", reminder.entity_id || "", parts[0] || "General follow-ups");
+      if (reminder.entity_type === "quote") return companyForEntity("quote", reminder.entity_id || "", parts.at(-1) || "Customer follow-ups");
       return parts.length > 1 ? parts.slice(1).join(" · ") : parts[0] || "General follow-ups";
     };
     const reminders: FocusItem[] = dashboard.reminders
@@ -33,6 +58,18 @@ export function DailyFocusDialog({ user, dashboard }: { user: UserPublic; dashbo
         action: "Open task",
         company: companyFor(reminder),
       }));
+    const followUps: FocusItem[] = dashboard.follow_ups
+      .filter((item) => !item.id.startsWith("reminder:") && (item.bucket === "overdue" || item.bucket === "today"))
+      .map((item) => ({
+        id: `follow-up-${item.id}`,
+        title: item.label,
+        detail: [item.detail, `${item.bucket === "overdue" ? "Overdue" : "Due"} ${item.due_date}`].filter(Boolean).join(" \u00b7 "),
+        href: item.entity_type === "lead" ? `/leads/${item.entity_id}` : item.entity_type === "quote" ? `/quotes/${item.entity_id}` : item.entity_type === "project" ? `/projects/${item.entity_id}` : "/reminders",
+        priority: item.bucket === "overdue" ? 95 : 85,
+        source: "Customer follow-up",
+        action: "Open record",
+        company: companyForEntity(item.entity_type, item.entity_id, `${item.label} ${item.detail}` || "Customer follow-ups"),
+      }));
     const insights: FocusItem[] = [...dashboard.project_coaching.actions, ...dashboard.coaching.actions]
       .filter((action) => action.priority_score >= 80)
       .map((action) => ({
@@ -43,20 +80,22 @@ export function DailyFocusDialog({ user, dashboard }: { user: UserPublic; dashbo
         priority: action.priority_score,
         source: action.kind === "focus" ? "Recommended focus" : "Opportunity insight",
         action: action.action_label || "Review next step",
-        company: "Recommended actions",
+        company: (() => {
+          const match = action.href.match(/^\/(projects|quotes|leads)\/([^/?#]+)/);
+          return match ? companyForEntity(match[1] === "projects" ? "project" : match[1] === "quotes" ? "quote" : "lead", match[2], `${action.title} ${action.detail}`) : companyFromReference(`${action.title} ${action.detail}`) || "Team-wide priorities";
+        })(),
       }));
-    const uniqueItems = [...reminders, ...insights]
+    const uniqueItems = [...followUps, ...reminders, ...insights]
       .sort((a, b) => b.priority - a.priority)
       .filter((item, index, all) => all.findIndex((candidate) => candidate.href === item.href && candidate.title === item.title) === index);
     const grouped = new Map<string, FocusItem[]>();
     uniqueItems.forEach((item) => {
-      const key = item.company.trim().toLocaleLowerCase();
+      const key = item.company.trim().replace(/\s+/g, " ").toLocaleLowerCase();
       grouped.set(key, [...(grouped.get(key) ?? []), item]);
     });
     return [...grouped.values()]
       .map((items) => ({ company: items[0].company, items, priority: Math.max(...items.map((item) => item.priority)) }))
-      .sort((a, b) => b.priority - a.priority)
-      .slice(0, 8);
+      .sort((a, b) => b.priority - a.priority);
   }, [dashboard]);
   const taskCount = groups.reduce((count, group) => count + group.items.length, 0);
 

@@ -1,5 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
-import { useParams } from "react-router-dom";
+import { useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,7 @@ const Head = ({ children, className = "" }: { children?: ReactNode; className?: 
 /** Printable company quotation — mirrors the ERP PI letterhead layout. */
 export default function PrintQuote() {
   const { id = "" } = useParams();
+  const navigate = useNavigate();
   const { user } = useAuth();
   const [showLinePrices, setShowLinePrices] = useState(true);
   const [showProjectPlan, setShowProjectPlan] = useState(true);
@@ -109,7 +110,7 @@ export default function PrintQuote() {
         onOpenChange={setPriceHistoryOpen}
         matches={pricingIntelligence.data?.matches ?? []}
         continueLabel="Review quotation"
-        onContinue={() => setPriceHistoryOpen(false)}
+        onContinue={() => { setPriceHistoryOpen(false); navigate(`/quotes/${id}`); }}
       />
       <div className={`no-print mx-auto mb-4 flex flex-col gap-2 px-2 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
