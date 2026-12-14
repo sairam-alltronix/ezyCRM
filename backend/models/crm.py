@@ -902,6 +902,7 @@ class Dashboard(BaseModel):
     leads_open: int
     leads_by_status: dict[str, int]
     projects_active: int
+    projects_forecast_value_inr: float = 0
     quotes_open_value_inr: float
     quotes_won_value_inr: float
     won_quote_margin_inr: float = 0

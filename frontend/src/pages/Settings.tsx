@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Building2, Database, Download, Mail, PlugZap, Plus, Save, SlidersHorizontal, Trash2, Bell, Archive, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -37,6 +37,16 @@ function SettingsSection({ title, description, icon, children, testId, id }: {
 function SettingsForm({ initial }: { initial: SettingsOut }) {
   const [f, setF] = useState<CompanySettings>(initial);
   const { user } = useAuth();
+  const chromeNotificationsKey = `ezycrm-chrome-notifications:${user.id}`;
+  const [chromeNotificationsEnabled, setChromeNotificationsEnabled] = useState(() => {
+    try { return window.localStorage.getItem(chromeNotificationsKey) === "true"; }
+    catch { return false; }
+  });
+  const [chromeNotificationPermission, setChromeNotificationPermission] = useState(() => {
+    if (typeof window === "undefined" || !("Notification" in window)) return "unsupported";
+    if (!window.isSecureContext) return "insecure";
+    return Notification.permission;
+  });
   const [dailyFocusEnabled, setDailyFocusEnabled] = useState(user.daily_focus_popup_enabled !== false);
   const [targetManagerId, setTargetManagerId] = useState("");
   const [targetMonth, setTargetMonth] = useState(() => { const now = new Date(); return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}`; });
@@ -51,6 +61,46 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
   const [restorePreview, setRestorePreview] = useState<{ counts: Record<string, number>; exported_at?: string } | null>(null);
   const [restorePending, setRestorePending] = useState(false);
   const [activeSection, setActiveSection] = useState("company");
+  useEffect(() => {
+    const refreshPermission = () => {
+      if (typeof window === "undefined" || !("Notification" in window)) setChromeNotificationPermission("unsupported");
+      else if (!window.isSecureContext) setChromeNotificationPermission("insecure");
+      else setChromeNotificationPermission(Notification.permission);
+    };
+    window.addEventListener("focus", refreshPermission);
+    return () => window.removeEventListener("focus", refreshPermission);
+  }, []);
+  const setChromeNotifications = async (enabled: boolean) => {
+    if (!enabled) {
+      try { window.localStorage.setItem(chromeNotificationsKey, "false"); }
+      catch { toast.error("Could not save this browser's notification preference."); return; }
+      setChromeNotificationsEnabled(false);
+      toast.success("Chrome notifications disabled for this account on this device.");
+      return;
+    }
+    if (!("Notification" in window)) {
+      setChromeNotificationPermission("unsupported");
+      toast.error("This browser does not support desktop notifications.");
+      return;
+    }
+    if (!window.isSecureContext) {
+      setChromeNotificationPermission("insecure");
+      toast.error("Chrome notifications require HTTPS (or localhost).");
+      return;
+    }
+    const permission = Notification.permission === "granted" ? "granted" : await Notification.requestPermission();
+    setChromeNotificationPermission(permission);
+    if (permission !== "granted") {
+      setChromeNotificationsEnabled(false);
+      try { window.localStorage.setItem(chromeNotificationsKey, "false"); } catch { /* Permission status is still shown. */ }
+      toast.error(permission === "denied" ? "Chrome blocked notifications. Allow them in this site's Chrome settings, then try again." : "Allow notifications in Chrome to enable desktop alerts.");
+      return;
+    }
+    try { window.localStorage.setItem(chromeNotificationsKey, "true"); }
+    catch { toast.error("Could not save this browser's notification preference."); return; }
+    setChromeNotificationsEnabled(true);
+    toast.success("Chrome notifications enabled for this account on this device.");
+  };
   const isDirector = user.role === "admin";
   const isManager = user.role === "manager";
   const sections = [
@@ -357,7 +407,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
       {activeSection === "automation" && <SettingsSection id="settings-section-task-automation" title="Task automation" description="Configure follow-up rules, priorities, and employee assignments." icon={<SlidersHorizontal className="size-4" />} testId="settings-section-task-automation">
         <TaskAutomationSettings />
       </SettingsSection>}
-      {activeSection === "notifications" && <SettingsSection id="settings-section-email" title="Email and notifications" description="Notifications go to your EzyCRM account email using the company's shared SMTP service." icon={<Mail className="size-4" />} testId="settings-section-email">
+      {activeSection === "notifications" && <SettingsSection id="settings-section-email" title="Email and notifications" description="Choose how you receive EzyCRM task and follow-up notifications." icon={<Mail className="size-4" />} testId="settings-section-email">
       <div className="grid min-w-0 gap-5">
       <Panel id="notification-focus" className="grid min-w-0 gap-3 p-5 sm:p-6" data-testid="settings-daily-focus">
         <label className="flex items-start gap-3">
@@ -367,6 +417,16 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           }} data-testid="settings-daily-focus-toggle" />
           <span className="grid gap-1"><span className="text-sm font-semibold">Show my Daily Focus popup after login</span><span className="text-xs text-muted-foreground">A positive, personalized shortlist of urgent tasks and high-priority sales or project actions. You can still review all actions on Overview.</span></span>
         </label>
+      </Panel>
+      <Panel id="notification-chrome" className="grid min-w-0 gap-3 p-5 sm:p-6" data-testid="settings-chrome-notifications">
+        <label className="flex items-start gap-3">
+          <Checkbox checked={chromeNotificationsEnabled} disabled={chromeNotificationPermission === "unsupported" || chromeNotificationPermission === "insecure"} onCheckedChange={(checked) => { void setChromeNotifications(checked === true); }} data-testid="settings-chrome-notifications-toggle" />
+          <span className="grid gap-1"><span className="text-sm font-semibold">Chrome desktop notifications</span><span className="text-xs text-muted-foreground">Show new EzyCRM task assignments, project updates, and quote mentions as Chrome notifications while this CRM is open.</span></span>
+        </label>
+        <p role="status" className="text-xs text-muted-foreground" data-testid="settings-chrome-notifications-status">
+          {chromeNotificationPermission === "granted" ? "Chrome permission: allowed." : chromeNotificationPermission === "denied" ? "Chrome permission: blocked. Change this site's notification permission in Chrome site settings, then return here." : chromeNotificationPermission === "default" ? "Chrome permission: not requested yet. Turn this on to allow notifications." : chromeNotificationPermission === "insecure" ? "Chrome notifications require HTTPS (or localhost); this connection is not secure." : "Desktop notifications are not supported by this browser."}
+          {" "}This preference applies to your account on this device. It does not change email notifications.
+        </p>
       </Panel>
       <Panel id="notification-address" className="grid min-w-0 content-start gap-4 p-5 sm:p-6">
         <div><h2 className="text-base font-semibold">Your notification address</h2><p className="mt-1 text-xs text-muted-foreground">Task assignment alerts and reminder digests are sent individually to the email on your user account.</p></div>

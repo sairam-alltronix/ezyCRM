@@ -69,7 +69,7 @@ export default function LostReport() {
       reference: project.number, customer: project.customer_company, opportunity: project.name,
       category: project.lost_reason || (project.status === "lost" || project.status === "cancelled" ? "Not recorded" : "Project lifecycle lost"), brand_names: brandsForItems(project.items), segment: project.business_type === "manufacturing" ? "Manufacturing" : "Trading",
       remarks: project.lost_remarks || [project.technical_support_notes, ...(project.mass_production_releases ?? []).filter((release) => release.status === "lost").map((release) => `${release.period}: ${release.notes}`)].filter(Boolean).join(" · "), manager: ownerName(project.owner_id),
-      owner_id: project.owner_id ?? "", value: 0, href: `/projects/${project.id}`,
+      owner_id: project.owner_id ?? "", value: project.approx_forecast_value_inr, href: `/projects/${project.id}`,
     }));
     const quotes = (quotesQ.data ?? []).filter((quote) => quote.status === "lost").map((quote): LostRow => ({
       key: `quote:${quote.id}`, kind: "Quote", lost_date: lostDate(quote.history ?? [], "lost", quote.created_at),

@@ -111,7 +111,7 @@ export default function CustomerDetail() {
 
     <Section title="Projects" count={projects.length} testId="customer-projects">
       {projects.map((project) => <RecordRow key={project.id} testId={`customer-project-${project.id}`}>
-        <Link to={`/projects/${project.id}`} className="font-mono text-xs text-sky-500 hover:underline">{project.number}</Link><Link to={`/projects/${project.id}`} className="min-w-40 flex-1 font-medium hover:text-sky-400">{project.name}</Link><span className="text-xs text-muted-foreground">{project.business_type === "manufacturing" ? "Manufacturing" : "Trading"}</span><span className="text-xs">{statusLabel(project.status)}</span><span className="text-xs text-muted-foreground">{fmtDate(project.created_at)}</span>
+        <Link to={`/projects/${project.id}`} className="font-mono text-xs text-sky-500 hover:underline">{project.number}</Link><Link to={`/projects/${project.id}`} className="min-w-40 flex-1 font-medium hover:text-sky-400">{project.name}</Link><span className="text-xs text-muted-foreground">{project.business_type === "manufacturing" ? "Manufacturing" : "Trading"}</span><span className="text-xs">{statusLabel(project.status)}</span><span className="font-mono text-xs">{project.approx_forecast_value_inr > 0 ? inr(project.approx_forecast_value_inr) : "—"}</span><span className="text-xs text-muted-foreground">{fmtDate(project.created_at)}</span>
       </RecordRow>)}
       {!loading && projects.length === 0 && <EmptyState text="No projects are linked to this customer." />}
     </Section>

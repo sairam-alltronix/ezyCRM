@@ -772,6 +772,7 @@ export interface Dashboard {
   leads_open: number;
   leads_by_status: Record<string, number>;
   projects_active: number;
+  projects_forecast_value_inr: number;
   quotes_open_value_inr: number;
   quotes_won_value_inr: number;
   won_quote_margin_inr: number;

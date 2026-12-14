@@ -700,6 +700,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         leads_open=sum(1 for lead in leads if lead["status"] in ("new", "contacted", "qualified")),
         leads_by_status=by_status,
         projects_active=len(active_projects),
+        projects_forecast_value_inr=round(sum(project.approx_forecast_value_inr for project in active_summaries), 2),
         quotes_open_value_inr=sum(q["totals"]["total"] for q in quotes if q["status"] in ("draft", "sent", "negotiation")),
         quotes_won_value_inr=sum(order_amounts_by_quote.get(q["id"]) or q["totals"]["total"] for q in quotes if q["status"] == "won"),
         won_quote_margin_inr=round(won_quote_margin, 2),

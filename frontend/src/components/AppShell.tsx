@@ -85,7 +85,7 @@ export default function AppShell() {
   const dash = useQuery({ queryKey: ["dashboard"], queryFn: () => apiGet<Dashboard>("/dashboard") });
   const notifications = useQuery({
     queryKey: ["task-notifications", user.id], queryFn: () => apiGet<TaskNotification[]>("/notifications"),
-    refetchInterval: 20_000, refetchIntervalInBackground: false,
+    refetchInterval: 20_000, refetchIntervalInBackground: true,
   });
   const unreadNotifications = (notifications.data ?? []).filter((item) => !item.read_at).length;
   const aiIsConnected = aiConnection.data?.status === "connected";
@@ -113,8 +113,29 @@ export default function AppShell() {
     }
     const fresh = rows.filter((row) => !seenNotificationIds.current?.has(row.id));
     for (const row of rows) seenNotificationIds.current.add(row.id);
-    if (fresh.length) setAssignmentToasts((current) => [...fresh, ...current].slice(0, 3));
-  }, [notifications.data]);
+    if (!fresh.length) return;
+    setAssignmentToasts((current) => [...fresh, ...current].slice(0, 3));
+    let desktopEnabled = false;
+    try { desktopEnabled = window.localStorage.getItem(`ezycrm-chrome-notifications:${user.id}`) === "true"; }
+    catch { /* In-app notifications still work when browser storage is unavailable. */ }
+    if (!desktopEnabled || !("Notification" in window) || Notification.permission !== "granted") return;
+    for (const row of fresh) {
+      const leadAvailable = row.notification_type === "lead_available";
+      const projectAssigned = row.notification_type === "project_assigned";
+      const quoteMentioned = row.notification_type === "quote_mentioned";
+      const title = leadAvailable ? "New website lead" : projectAssigned ? "Project update" : quoteMentioned ? "Quote conversation mention" : "Task assigned to you";
+      const body = leadAvailable ? row.lead_company || "A new website enquiry is ready to claim." : projectAssigned ? [row.project_name, row.project_number].filter(Boolean).join(" · ") || "You were added to a project team." : quoteMentioned ? [row.quote_number, row.quote_company].filter(Boolean).join(" · ") || "You were mentioned in a quote conversation." : [row.task_title, row.task_due_date ? `Due ${row.task_due_date}` : ""].filter(Boolean).join(" · ") || "A task was assigned to you.";
+      const desktopNotification = new Notification(title, { body, icon: "/favicon.ico", tag: `ezycrm-${row.id}` });
+      desktopNotification.onclick = () => {
+        window.focus();
+        if (leadAvailable && row.lead_id) navigate(`/leads?claim=${encodeURIComponent(row.lead_id)}`);
+        else if (projectAssigned && row.project_id) navigate(`/projects/${row.project_id}`);
+        else if (quoteMentioned && row.quote_id) navigate(`/quotes/${row.quote_id}`);
+        else navigate("/reminders");
+        desktopNotification.close();
+      };
+    }
+  }, [notifications.data, navigate, user.id]);
   useEffect(() => {
     if (!userMenuOpen) return;
     const closeOnOutsideClick = (event: MouseEvent) => {
