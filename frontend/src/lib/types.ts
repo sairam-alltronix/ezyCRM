@@ -341,6 +341,10 @@ export interface ExecutionStep {
 export interface ProjectSummary extends Project {
   steps: ExecutionStep[];
   current_stage: string;
+  approx_forecast_value_inr: number;
+  approx_forecast_quantity: number;
+  approx_forecast_basis: string;
+  approx_forecast_source: string;
 }
 
 export interface QuoteCustomerInput {

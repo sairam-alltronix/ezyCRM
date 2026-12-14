@@ -143,9 +143,41 @@ async def summarize_projects(projects: list[dict], owner_id: str | None = None) 
     for p in projects:
         g = groups[p["id"]]
         steps, current = compute_steps(p, g["q"], g["pi"], g["po"], g["d"])
+        # Use current line-item sell rates as a per-project-unit estimate, then
+        # multiply by the best recorded demand quantity.
+        forecast_quantity = float(p.get("volume_forecast_quantity", 0) or 0)
+        forecast_basis = {"total": "total project quantity", "annual": "annual quantity", "yoy": "year-on-year quantity"}.get(p.get("volume_forecast_basis", "annual"), "annual quantity")
+        if forecast_quantity <= 0:
+            if p.get("mass_production_quantity_basis", "total") == "total":
+                forecast_quantity = float(p.get("mass_production_total_quantity", 0) or 0)
+                forecast_basis = "mass-production total quantity"
+            else:
+                forecast_quantity = sum(float(row.get("quantity", 0) or 0) for row in p.get("mass_production_releases", []))
+                forecast_basis = {"yoy": "year-on-year releases", "mom": "month-on-month releases", "qoq": "quarter-on-quarter releases"}.get(p.get("mass_production_quantity_basis"), "production releases")
+        if forecast_quantity <= 0:
+            forecast_quantity = float(p.get("poc_quantity", 0) or 0)
+            forecast_basis = "PoC quantity"
+
+        forecast_quotes = [quote for quote in g["q"] if quote.get("status") not in {"lost", "cancelled"}] or g["q"]
+        latest_quote = max(forecast_quotes, key=lambda quote: quote.get("created_at", "")) if forecast_quotes else None
+        priced_items = p.get("items") or (latest_quote or {}).get("items", [])
+        per_unit_value = sum(
+            float(item.get("unit_price", 0) or 0)
+            * float(item.get("qty", 0) or 0)
+            * (1 + float(item.get("tax_percent", 0) or 0) / 100)
+            for item in priced_items
+        )
+        forecast_source = "Project line items" if p.get("items") else (f"Quote {(latest_quote or {}).get('number', '')}" if latest_quote else "")
+        approx_forecast_value = round(per_unit_value * forecast_quantity, 2) if per_unit_value > 0 and forecast_quantity > 0 else 0
         team_members = [
             {"id": member_id, "name": members_by_id[member_id]["name"], "role": members_by_id[member_id]["role"]}
             for member_id in p.get("team_member_ids", []) if member_id in members_by_id
         ]
-        out.append(ProjectSummary(**p, steps=steps, current_stage=current, team_members=team_members))
+        out.append(ProjectSummary(
+            **p, steps=steps, current_stage=current, team_members=team_members,
+            approx_forecast_value_inr=approx_forecast_value,
+            approx_forecast_quantity=forecast_quantity,
+            approx_forecast_basis=forecast_basis if forecast_quantity > 0 else "",
+            approx_forecast_source=forecast_source if approx_forecast_value > 0 else "",
+        ))
     return out

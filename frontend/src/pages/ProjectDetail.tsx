@@ -79,10 +79,10 @@ export default function ProjectDetail() {
                 <span className="font-mono text-xs text-sky-400" data-testid="project-number">{p.number}</span>
                 <StatusMenu path={`/projects/${p.id}`} status={p.status} options={PROJECT_STATUSES} testId="project-status" />
               </div>
-              <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]" data-testid="project-customer">{p.customer_company}</h1>
+              <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]" data-testid="project-name">{p.name}</h1>
+              <p className="text-sm font-normal text-muted-foreground" data-testid="project-customer">{p.customer_company}</p>
               {p.branch_location && <p className="text-sm text-muted-foreground" data-testid="project-branch-location">Branch / location: {p.branch_location}</p>}
               {p.division_department && <p className="text-sm text-muted-foreground" data-testid="project-division-department">Division / Department: {p.division_department}</p>}
-              <p className="text-sm text-muted-foreground" data-testid="project-name">{p.name}</p>
               <p className="mt-1 text-xs text-muted-foreground">
                 {[p.contact_name, p.contact_email, p.contact_phone].filter(Boolean).join(" · ") || "No contact details"}
                 {p.customer_gstin && <span className="ml-2 font-mono">GSTIN {p.customer_gstin}</span>}
@@ -119,8 +119,9 @@ export default function ProjectDetail() {
 
           <Panel className="mb-6 grid gap-4 p-5" testId="project-lifecycle-summary">
             <div><h2 className="text-sm font-semibold">PoC to mass production</h2><p className="mt-1 text-xs text-muted-foreground">Customer volume forecast, PoC progress, technical evaluation, and phased production plan. Use Edit to update these details.</p></div>
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-5">
               <div className="rounded-lg border border-border p-3"><div className="text-[10px] uppercase text-muted-foreground">Initial forecast</div><div className="mt-1 font-mono text-sm">{p.volume_forecast_quantity || "—"} <span className="font-sans text-xs text-muted-foreground">{{ total: "total", annual: "per year", yoy: "year-on-year" }[p.volume_forecast_basis]}</span></div></div>
+              <div className="rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3" data-testid="project-approx-forecast"><div className="text-[10px] uppercase text-muted-foreground">Approx. project forecast</div><div className="mt-1 font-mono text-sm font-semibold text-emerald-700 dark:text-emerald-300">{p.approx_forecast_value_inr > 0 ? inr(p.approx_forecast_value_inr) : "Not available"}</div><div className="mt-1 text-[11px] text-muted-foreground">{p.approx_forecast_value_inr > 0 ? `${p.approx_forecast_quantity} · ${p.approx_forecast_basis} · ${p.approx_forecast_source}` : "Add priced line items and project quantity"}</div></div>
               <div className="rounded-lg border border-border p-3"><div className="text-[10px] uppercase text-muted-foreground">PoC order</div><div className="mt-1 text-sm font-medium">{statusLabel(p.poc_order_status)}</div>{p.poc_quantity > 0 && <div className="text-xs text-muted-foreground">Qty {p.poc_quantity}</div>}</div>
               <div className="rounded-lg border border-border p-3"><div className="text-[10px] uppercase text-muted-foreground">Technical evaluation</div><div className="mt-1 text-sm font-medium">{{ not_started: "Not started", in_progress: "In progress", successful: "Successful", unsuccessful: "Unsuccessful" }[p.technical_evaluation_status]}</div></div>
               <div className="rounded-lg border border-border p-3"><div className="text-[10px] uppercase text-muted-foreground">Mass production</div><div className="mt-1 text-sm font-medium">{statusLabel(p.mass_production_status)}</div><div className="text-xs text-muted-foreground">{{ total: "Total quantity", yoy: "Year-on-year quantity", mom: "Month-on-month quantity", qoq: "Quarter-on-quarter quantity" }[p.mass_production_quantity_basis]}</div>{p.mass_production_quantity_basis === "total" && <div className="mt-1 text-xs">{p.mass_production_total_quantity || 0} units · {statusLabel(p.mass_production_total_status)}</div>}</div>

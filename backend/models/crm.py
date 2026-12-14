@@ -319,6 +319,10 @@ class ProjectSummary(Project):
     steps: list[ExecutionStep]
     current_stage: str
     team_members: list[ProjectTeamMember] = Field(default_factory=list)
+    approx_forecast_value_inr: float = 0
+    approx_forecast_quantity: float = 0
+    approx_forecast_basis: str = ""
+    approx_forecast_source: str = ""
 
 
 class ProjectProgressUpdate(BaseModel):
