@@ -12,6 +12,7 @@ import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { ReminderDialog } from "@/components/ReminderDialog";
 import { DailyFocusDialog } from "@/components/DailyFocusDialog";
+import AICopilot from "@/components/AICopilot";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { CRM_PRODUCT_NAME, CRM_PRODUCT_TITLE } from "@/lib/branding";
 import { useTheme } from "@/lib/theme";
@@ -312,6 +313,7 @@ export default function AppShell() {
           </article>;
         })}
       </div>
+      <AICopilot />
       <DailyFocusDialog user={user} dashboard={dash.data} />
     </div>
   );

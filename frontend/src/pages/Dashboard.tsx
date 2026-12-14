@@ -11,7 +11,6 @@ import { ExecutionStepper } from "@/components/Execution";
 import { StatusBadge } from "@/components/StatusBadge";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
-import AICopilot from "@/components/AICopilot";
 
 function Kpi({ label, value, hint, icon: Icon, tone, surface, testId, to }: { label: string; value: string; hint: string; icon: typeof UserCheck; tone: string; surface: string; testId: string; to: string }) {
   return (
@@ -99,8 +98,6 @@ export default function Dashboard() {
           </label>}
         </div>}
       />
-      <div className="mb-5"><AICopilot /></div>
-
       <div className="mb-4 grid grid-cols-1 gap-3 sm:mb-6 sm:grid-cols-2 xl:grid-cols-4" data-testid="kpi-ribbon">
         <Kpi testId="kpi-open-leads" to="/leads" label="Open leads" value={d ? String(d.leads_open) : "—"} hint={`${totalLeads} total in funnel`} icon={UserCheck} tone="text-sky-600 dark:text-sky-300" surface="border-sky-500/25 bg-sky-500/[0.06] hover:border-sky-500/45" />
         <Kpi testId="kpi-active-projects" to="/projects" label="Projects" value={d ? String(d.projects_active) : "—"} hint="Active projects" icon={FolderKanban} tone="text-violet-600 dark:text-violet-300" surface="border-violet-500/25 bg-violet-500/[0.06] hover:border-violet-500/45" />
