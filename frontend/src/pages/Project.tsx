@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
-import { Plus, Printer } from "lucide-react";
+import { MapPin, Plus, Printer } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { PROJECT_STATUSES, fmtDate, fmtDateTime, statusLabel } from "@/lib/format";
@@ -61,9 +61,9 @@ export default function Projects() {
                   <span className="font-mono text-[11px] text-muted-foreground">{p.number}</span>
                   <StatusMenu path={`/projects/${p.id}`} status={p.status} options={PROJECT_STATUSES} testId={`project-list-status-${p.id}`} />
                 </div>
-                <div className="mt-1 flex flex-wrap items-center gap-2"><span className="font-medium">{p.customer_company}</span><span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", p.business_type === "manufacturing" ? "bg-violet-500/10 text-violet-300" : "bg-sky-500/10 text-sky-300")}>{p.business_type === "manufacturing" ? "Manufacturing" : "Trading"}</span></div>
-                {p.division_department && <div className="text-xs text-muted-foreground">{p.division_department}</div>}
-                <div className="text-sm text-muted-foreground">{p.name}</div>
+                <div className="mt-1 flex flex-wrap items-center gap-2"><span className="text-sm font-semibold text-foreground">{p.name}</span><span className={cn("rounded-full px-2 py-0.5 text-[10px] font-medium", p.business_type === "manufacturing" ? "bg-violet-500/10 text-violet-700 dark:text-violet-300" : "bg-sky-500/10 text-sky-700 dark:text-sky-300")}>{p.business_type === "manufacturing" ? "Manufacturing" : "Trading"}</span></div>
+                <div className="text-sm font-normal text-muted-foreground">{p.customer_company}</div>
+                {(p.branch_location || p.division_department) && <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">{p.branch_location && <span className="inline-flex items-center gap-1"><MapPin className="size-3 shrink-0" />{p.branch_location}</span>}{p.division_department && <span>{p.branch_location ? `· ${p.division_department}` : p.division_department}</span>}</div>}
                 {user.role === "admin" && <div className="mt-0.5 text-[11px] text-muted-foreground" data-testid={`project-owner-${p.id}`}>Sales / Product Manager: <span className="text-foreground/80">{p.owner_id ? managersById.get(p.owner_id) ?? "Unassigned" : "Unassigned"}</span></div>}
                 <div className="mt-1 text-[11px] text-muted-foreground">Since {fmtDate(p.created_at.slice(0, 10))} · Next: <span className="text-sky-300">{p.current_stage}</span></div>
                 {p.history.length > 0 && p.history[p.history.length - 1].note && (

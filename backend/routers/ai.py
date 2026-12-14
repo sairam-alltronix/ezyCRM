@@ -114,6 +114,33 @@ async def get_ai_settings(user: dict = Depends(current_user)):
     return await _settings_out(user)
 
 
+@router.get("/status")
+async def get_ai_connection_status(user: dict = Depends(current_user)):
+    """Verify the caller's effective key can access the configured model."""
+    config, api_key, source = await _effective(user)
+    if not config.get("enabled") or config.get("mode") == "off":
+        return {"status": "disabled", "detail": "Provider-powered AI is turned off in Settings."}
+    if not api_key:
+        return {"status": "not_configured", "detail": "No AI key is available for this account."}
+
+    try:
+        async with httpx.AsyncClient(timeout=httpx.Timeout(8.0, connect=5.0)) as client:
+            response = await client.get(
+                f"https://api.openai.com/v1/models/{config['model']}",
+                headers={"Authorization": f"Bearer {api_key}"},
+            )
+    except (httpx.TimeoutException, httpx.RequestError):
+        return {"status": "disconnected", "detail": "Could not reach the AI provider."}
+
+    if response.status_code == 200:
+        return {"status": "connected", "detail": f"Connected with {source} access."}
+    if response.status_code == 429:
+        return {"status": "connected", "detail": "The AI provider is reachable but currently rate-limited."}
+    if response.status_code == 404:
+        return {"status": "disconnected", "detail": "The configured AI model is unavailable for this key."}
+    return {"status": "disconnected", "detail": "The AI provider rejected the key or model configuration."}
+
+
 @router.put("/settings", response_model=AISettingsOut)
 async def put_ai_settings(body: AISettingsInput, user: dict = Depends(admin_user)):
     config: dict[str, Any] = {

@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
+import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
   BarChart3, Bell, BellRing, BookOpen, Bot, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, ShoppingBag, Trash2, Truck, UserCheck, UsersRound, Wrench, X,
@@ -62,6 +62,11 @@ export default function AppShell() {
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(getSidebarCollapsedPreference);
   const aiAgent = useQuery({ queryKey: ["ai-agents"], queryFn: () => apiGet<{ agent_id: string; enabled: boolean; agents?: { id: string; title: string; enabled: boolean }[] }>("/ai/agents"), retry: false });
+  const aiConnection = useQuery({
+    queryKey: ["ai-connection-status", user.id],
+    queryFn: () => apiGet<{ status: "connected" | "disconnected" | "disabled" | "not_configured"; detail: string }>("/ai/status"),
+    staleTime: 60_000, refetchInterval: 300_000, refetchOnWindowFocus: true, retry: false,
+  });
   const [notificationsOpen, setNotificationsOpen] = useState(false);
   const [userMenuOpen, setUserMenuOpen] = useState(false);
   const [assignmentToasts, setAssignmentToasts] = useState<TaskNotification[]>([]);
@@ -83,6 +88,9 @@ export default function AppShell() {
     refetchInterval: 20_000, refetchIntervalInBackground: false,
   });
   const unreadNotifications = (notifications.data ?? []).filter((item) => !item.read_at).length;
+  const aiIsConnected = aiConnection.data?.status === "connected";
+  const aiStatusLabel = aiConnection.isLoading ? "Checking AI" : aiConnection.isError ? "AI status unavailable" : aiIsConnected ? "AI connected" : "AI not connected";
+  const aiStatusTone = aiIsConnected ? "border-emerald-500/25 bg-emerald-500/[0.06] text-emerald-700 dark:text-emerald-300" : aiConnection.data?.status === "disconnected" ? "border-rose-500/25 bg-rose-500/[0.06] text-rose-700 dark:text-rose-300" : "border-amber-500/25 bg-amber-500/[0.06] text-amber-700 dark:text-amber-300";
   const readNotification = useMutation({
     mutationFn: (id: string) => apiPatch<TaskNotification>(`/notifications/${id}/read`, {}),
     onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["task-notifications", user.id] }),
@@ -222,6 +230,11 @@ export default function AppShell() {
             <span className="inline-flex items-center gap-1.5 rounded-full bg-muted/70 px-2.5 py-1 text-[11px] font-medium text-muted-foreground" data-testid="header-today">Today · {dash.data && !dash.isError ? dash.data.today : "—"}</span>
           </div>
           <div className="flex min-w-0 shrink-0 items-center gap-1.5 sm:gap-2 md:gap-2.5">
+            <Link to="/settings" title={`${aiStatusLabel}. ${aiConnection.data?.detail ?? "Checking provider access."} Open AI settings.`} aria-label={`${aiStatusLabel}. Open AI settings.`} data-testid="header-ai-status" className={cn("inline-flex h-8 items-center gap-1.5 rounded-full border px-2 sm:px-2.5", aiStatusTone)}>
+              <span className={cn("size-1.5 shrink-0 rounded-full", aiConnection.isLoading ? "animate-pulse bg-current" : aiIsConnected ? "bg-emerald-500" : aiConnection.data?.status === "disconnected" ? "bg-rose-500" : "bg-amber-500")} />
+              <Bot className="size-3.5 shrink-0" />
+              <span className="hidden text-[10px] font-semibold sm:inline">{aiStatusLabel}</span>
+            </Link>
             <span className="md:hidden"><ReminderDialog compact triggerLabel="Quick reminder" triggerClassName="!size-9" triggerTestId="header-quick-reminder-mobile-button" /></span>
             <span className="hidden md:inline-flex"><ReminderDialog compact triggerLabel="Quick reminder" triggerClassName="!size-9" triggerTestId="header-quick-reminder-button" /></span>
             <Sheet open={notificationsOpen} onOpenChange={setNotificationsOpen}>
