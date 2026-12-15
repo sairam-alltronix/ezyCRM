@@ -1,3 +1,5 @@
+import asyncio
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel
 
@@ -15,6 +17,17 @@ from models.crm import (
 from routers.reminders import to_out
 
 router = APIRouter(tags=["projects"])
+
+
+async def _project_for_user(project_id: str, user: dict) -> tuple[dict, bool]:
+    """Return a workspace project or a project explicitly shared through its team."""
+    project = await db.projects.find_one(scoped_query({"id": project_id}), {"_id": 0})
+    if project:
+        return project, False
+    project = await db.projects.find_one({"id": project_id, "team_member_ids": user["id"]}, {"_id": 0})
+    if project:
+        return project, True
+    raise HTTPException(status_code=404, detail="Project not found")
 
 
 async def _project_team_member_ids(member_ids: list[str], user: dict, owner_id: str | None, product_manager_ids: set[str] | None = None) -> list[str]:
@@ -77,8 +90,13 @@ class ProjectDetail(BaseModel):
 
 
 @router.get("/projects", response_model=list[ProjectSummary])
-async def list_projects():
+async def list_projects(user: dict = Depends(current_user)):
     projects = await list_docs("projects")
+    visible_ids = {project["id"] for project in projects}
+    shared_projects = await db.projects.find(
+        {"team_member_ids": user["id"], "id": {"$nin": list(visible_ids)}}, {"_id": 0}
+    ).to_list(2000)
+    projects.extend(shared_projects)
     customer_ids = {project.get("customer_id") for project in projects if project.get("customer_id") and (not project.get("division_department") or not project.get("branch_location"))}
     if customer_ids:
         contacts = await db.customers.find(scoped_query({"id": {"$in": list(customer_ids)}}), {"_id": 0, "id": 1, "branch_location": 1, "division_department": 1}).to_list(10000)
@@ -119,22 +137,32 @@ async def create_project(body: ProjectInput, user: dict = Depends(current_user))
 
 
 @router.get("/projects/{id}", response_model=ProjectDetail)
-async def get_project(id: str):
-    p = await get_or_404("projects", id, "Project")
+async def get_project(id: str, user: dict = Depends(current_user)):
+    p, is_shared = await _project_for_user(id, user)
     if p.get("customer_id") and (not p.get("division_department") or not p.get("branch_location")):
-        contact = await db.customers.find_one(scoped_query({"id": p["customer_id"]}), {"_id": 0, "branch_location": 1, "division_department": 1})
+        contact_query = {"id": p["customer_id"]} if is_shared else scoped_query({"id": p["customer_id"]})
+        contact = await db.customers.find_one(contact_query, {"_id": 0, "branch_location": 1, "division_department": 1})
         p["division_department"] = p.get("division_department") or (contact or {}).get("division_department", "")
         p["branch_location"] = p.get("branch_location") or (contact or {}).get("branch_location", "")
     q = {"project_id": id}
     entity_ids = [id]
-    quotes = await list_docs("quotes", q)
-    pis = await list_docs("proforma_invoices", q)
-    pos = await list_docs("purchase_orders", q)
-    dels = await list_docs("deliveries", q)
-    rmas = await list_docs("rmas", q)
+    if is_shared:
+        async def project_children(collection: str) -> list[dict]:
+            return await db[collection].find(q, {"_id": 0}).to_list(2000)
+        quotes, pis, pos, dels, rmas = await asyncio.gather(
+            project_children("quotes"), project_children("proforma_invoices"), project_children("purchase_orders"),
+            project_children("deliveries"), project_children("rmas"),
+        )
+    else:
+        quotes = await list_docs("quotes", q)
+        pis = await list_docs("proforma_invoices", q)
+        pos = await list_docs("purchase_orders", q)
+        dels = await list_docs("deliveries", q)
+        rmas = await list_docs("rmas", q)
     for group in (quotes, pis, pos, dels, rmas):
         entity_ids += [d["id"] for d in group]
-    rems = await db.reminders.find(scoped_query({"entity_id": {"$in": entity_ids}}), {"_id": 0}).sort("due_date", 1).to_list(500)
+    reminder_query = {"entity_id": {"$in": entity_ids}} if is_shared else scoped_query({"entity_id": {"$in": entity_ids}})
+    rems = await db.reminders.find(reminder_query, {"_id": 0}).sort("due_date", 1).to_list(500)
     today = today_iso()
     return ProjectDetail(
         project=(await summarize_projects([p]))[0],

@@ -10,17 +10,10 @@ import { StatusMenu } from "@/components/StatusBadge";
 import { ProjectDialog } from "@/components/forms";
 import { useProjects } from "@/components/ProjectSelect";
 import { cn } from "@/lib/utils";
-import { useAuth } from "@/lib/auth";
-import { useQuery } from "@tanstack/react-query";
-import { apiGet } from "@/lib/api";
-import type { UserPublic } from "@/lib/types";
 
 export default function Projects() {
-  const { user } = useAuth();
   const nav = useNavigate();
   const q = useProjects();
-  const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
-  const managersById = new Map((team.data ?? []).filter((account) => account.role === "manager").map((manager) => [manager.id, manager.name]));
   const [filter, setFilter] = useState("active");
   const [search, setSearch] = useState("");
   const all = q.isError ? [] : q.data ?? [];
@@ -66,7 +59,7 @@ export default function Projects() {
                 {p.contact_name && <div className="mt-0.5 text-xs text-muted-foreground">Contact: {p.contact_name}</div>}
                 {(p.branch_location || p.division_department) && <div className="mt-0.5 flex flex-wrap items-center gap-x-2 text-xs text-muted-foreground">{p.branch_location && <span className="inline-flex items-center gap-1"><MapPin className="size-3 shrink-0" />{p.branch_location}</span>}{p.division_department && <span>{p.branch_location ? `· ${p.division_department}` : p.division_department}</span>}</div>}
                 {p.approx_forecast_value_inr > 0 && <div className="mt-1 text-xs font-medium text-emerald-700 dark:text-emerald-300" title={`Indicative estimate from ${p.approx_forecast_source} × ${p.approx_forecast_quantity} ${p.approx_forecast_basis}`}>Approx. forecast: {inr(p.approx_forecast_value_inr)} <span className="font-normal text-muted-foreground">({p.approx_forecast_quantity} · {p.approx_forecast_basis})</span></div>}
-                {user.role === "admin" && <div className="mt-0.5 text-[11px] text-muted-foreground" data-testid={`project-owner-${p.id}`}>Sales / Product Manager: <span className="text-foreground/80">{p.owner_id ? managersById.get(p.owner_id) ?? "Unassigned" : "Unassigned"}</span></div>}
+                <div className="mt-1 inline-flex w-fit items-center rounded-full border border-violet-500/25 bg-violet-500/10 px-2 py-0.5 text-[10px] font-medium text-violet-700 dark:text-violet-300" data-testid={`project-owner-${p.id}`}>Project owner · {p.owner_name || "Unassigned"}</div>
                 <div className="mt-1 text-[11px] text-muted-foreground">Since {fmtDate(p.created_at.slice(0, 10))} · Next: <span className="text-sky-300">{p.current_stage}</span></div>
                 {p.history.length > 0 && p.history[p.history.length - 1].note && (
                   <div className="mt-1.5 line-clamp-2 border-l-2 border-sky-400/40 pl-2 text-xs text-foreground/80" data-testid={`project-latest-update-${p.id}`}>

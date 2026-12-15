@@ -340,6 +340,7 @@ class ProjectSummary(Project):
     steps: list[ExecutionStep]
     current_stage: str
     team_members: list[ProjectTeamMember] = Field(default_factory=list)
+    owner_name: str = ""
     approx_forecast_value_inr: float = 0
     approx_forecast_quantity: float = 0
     approx_forecast_basis: str = ""

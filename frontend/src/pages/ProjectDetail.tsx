@@ -57,7 +57,7 @@ export default function ProjectDetail() {
   const q = useQuery({ queryKey: ["project", id], queryFn: () => apiGet<Detail>(`/projects/${id}`) });
   const productsQuery = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
   const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" || user.role === "manager" });
-  const managerName = ownerManagerName(q.data?.project.owner_id, team.data ?? []);
+  const managerName = q.data?.project.owner_name || ownerManagerName(q.data?.project.owner_id, team.data ?? []);
   const audit = useQuery({
     queryKey: ["audit-logs", "projects", id],
     queryFn: () => apiGet<AuditLogEntry[]>(`/audit-logs?entity_type=projects&entity_id=${encodeURIComponent(id)}&limit=100`),
@@ -93,6 +93,7 @@ export default function ProjectDetail() {
   }, { success: "Approved alternative applied to the project. Review its price before creating the next quote." });
   const d = q.isError ? undefined : q.data;
   const p = d?.project;
+  const sharedProductProject = Boolean(p && user.role === "manager" && user.manager_type === "product" && p.owner_id !== user.id && p.team_member_ids?.includes(user.id));
 
   return (
     <div>
@@ -110,7 +111,7 @@ export default function ProjectDetail() {
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs text-sky-400" data-testid="project-number">{p.number}</span>
-                <StatusMenu path={`/projects/${p.id}`} status={p.status} options={PROJECT_STATUSES} testId="project-status" />
+                {sharedProductProject ? <span className="rounded-full bg-secondary px-2 py-0.5 text-xs">{statusLabel(p.status)}</span> : <StatusMenu path={`/projects/${p.id}`} status={p.status} options={PROJECT_STATUSES} testId="project-status" />}
               </div>
               <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]" data-testid="project-name">{p.name}</h1>
               <p className="text-sm font-normal text-muted-foreground" data-testid="project-customer">{p.customer_company}</p>
@@ -120,15 +121,15 @@ export default function ProjectDetail() {
                 {[p.contact_name, p.contact_email, p.contact_phone].filter(Boolean).join(" · ") || "No contact details"}
                 {p.customer_gstin && <span className="ml-2 font-mono">GSTIN {p.customer_gstin}</span>}
               </p>
-              {user.role === "admin" && <p className="mt-1 text-xs text-muted-foreground" data-testid="project-manager-name">Sales / Product Manager: <span className="font-medium text-foreground">{managerName}</span></p>}
+              <p className="mt-1 text-xs text-muted-foreground" data-testid="project-manager-name">Project owner: <span className="font-medium text-foreground">{managerName || "Unassigned"}</span></p>
             </div>
             <div className="flex flex-wrap gap-2">
               <Link to={`/print/project/${p.id}`} target="_blank" data-testid="project-print-report-button" className={buttonVariants({ variant: "default", size: "sm" })}>
                 <Printer className="size-3.5" /> Print report
               </Link>
               <ReminderDialog entityType="project" entityId={p.id} entityLabel={`${p.number} · ${p.name}`} assigneeIds={p.team_member_ids?.length ? p.team_member_ids : undefined} taskMode triggerLabel="Assign task" triggerTestId="project-reminder-button" />
-              <ProjectDialog project={p} trigger={<Button variant="outline" size="sm" data-testid="project-edit-button"><Pencil className="size-3.5" /> Edit</Button>} />
-              <DeleteButton path={`/projects/${p.id}`} label="Project" testId="project-delete-button" onDeleted={() => nav("/projects")} />
+              {!sharedProductProject && <ProjectDialog project={p} trigger={<Button variant="outline" size="sm" data-testid="project-edit-button"><Pencil className="size-3.5" /> Edit</Button>} />}
+              {!sharedProductProject && <DeleteButton path={`/projects/${p.id}`} label="Project" testId="project-delete-button" onDeleted={() => nav("/projects")} />}
             </div>
           </div>
 

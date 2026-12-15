@@ -131,7 +131,7 @@ def compute_steps(project: dict, quotes: list[dict], pis: list[dict], pos: list[
 
 async def summarize_projects(projects: list[dict], owner_id: str | None = None) -> list[ProjectSummary]:
     ids = [p["id"] for p in projects]
-    member_ids = list({member_id for p in projects for member_id in p.get("team_member_ids", [])})
+    member_ids = list({member_id for p in projects for member_id in [*p.get("team_member_ids", []), p.get("owner_id")] if member_id})
     members = await db.users.find({"id": {"$in": member_ids}, "is_active": True}, {"_id": 0, "id": 1, "name": 1, "role": 1, "manager_type": 1}).to_list(1000) if member_ids else []
     members_by_id = {member["id"]: member for member in members}
     q = {"project_id": {"$in": ids}}
@@ -175,6 +175,7 @@ async def summarize_projects(projects: list[dict], owner_id: str | None = None) 
         ]
         out.append(ProjectSummary(
             **p, steps=steps, current_stage=current, team_members=team_members,
+            owner_name=members_by_id.get(p.get("owner_id"), {}).get("name", ""),
             approx_forecast_value_inr=approx_forecast_value,
             approx_forecast_quantity=forecast_quantity,
             approx_forecast_basis=forecast_basis if forecast_quantity > 0 else "",

@@ -18,7 +18,7 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { errMsg, inr, useCrmMutation } from "@/lib/format";
 import type {
   Delivery, DeliveryInput, HistoryEvent, Lead, LeadInput, PIInput, POInput, ProformaInvoice, Project, ProjectInput,
-  Brand, Company, Customer, Product, PurchaseOrder, PurchaseOrderLine, Quote, SendResult, OperationalSettings, UserPublic,
+  Brand, Company, Customer, CustomerInput, Product, PurchaseOrder, PurchaseOrderLine, Quote, SendResult, OperationalSettings, UserPublic,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
@@ -214,6 +214,39 @@ const blankProject: ProjectInput = {
   business_type: "trading", items: [], name: "", customer_id: null, branch_location: "", division_department: "", volume_forecast_quantity: 0, volume_forecast_basis: "annual", poc_order_status: "not_planned", poc_quantity: 0, technical_evaluation_status: "not_started", technical_support_notes: "", mass_production_status: "not_started", mass_production_quantity_basis: "total", mass_production_total_quantity: 0, mass_production_total_status: "planned", mass_production_releases: [], customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", description: "", salesperson_name: "", salesperson_email: "", manufacturing_status: "not_started", team_member_ids: [],
 };
 
+export function CustomerContactCreator({ companyName = "", onCreated, disabled = false }: { companyName?: string; onCreated: (customer: Customer) => void; disabled?: boolean }) {
+  const [open, setOpen] = useState(false);
+  const [form, setForm] = useState<CustomerInput>({ company: "", company_id: null, branch_location: "", segment: "", division_department: "", contact_name: "", email: "", phone: "", gstin: "", billing_address: "", notes: "" });
+  useEffect(() => {
+    if (open) setForm({ company: companyName, company_id: null, branch_location: "", segment: "", division_department: "", contact_name: "", email: "", phone: "", gstin: "", billing_address: "", notes: "" });
+  }, [open, companyName]);
+  const save = useCrmMutation((body: CustomerInput) => apiPost<Customer>("/customers", body), {
+    success: "Contact created and selected",
+    onSuccess: (customer) => { onCreated(customer); setOpen(false); },
+  });
+  return <>
+    <Button type="button" variant="outline" size="sm" className="mt-2" disabled={disabled} data-testid="create-customer-contact" onClick={() => setOpen(true)}><Plus className="size-3.5" /> Create contact</Button>
+    <Dialog open={open} onOpenChange={setOpen}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-xl">
+        <DialogHeader><DialogTitle>Create contact</DialogTitle><DialogDescription>Add a Customer Master contact. It will be selected for this record when saved.</DialogDescription></DialogHeader>
+        <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); save.mutate(form); }}>
+          <Field label="Company *"><Input required maxLength={200} autoFocus value={form.company} onChange={(event) => setForm({ ...form, company: event.target.value, company_id: null })} data-testid="create-customer-contact-company" /></Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Contact person *"><Input required maxLength={160} value={form.contact_name} onChange={(event) => setForm({ ...form, contact_name: event.target.value })} data-testid="create-customer-contact-name" /></Field>
+            <Field label="Branch / location"><Input maxLength={160} value={form.branch_location} onChange={(event) => setForm({ ...form, branch_location: event.target.value })} data-testid="create-customer-contact-location" /></Field>
+            <Field label="Division / Department"><Input maxLength={160} value={form.division_department} onChange={(event) => setForm({ ...form, division_department: event.target.value })} data-testid="create-customer-contact-division" /></Field>
+            <Field label="Email"><Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} data-testid="create-customer-contact-email" /></Field>
+            <Field label="Phone"><Input maxLength={60} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} data-testid="create-customer-contact-phone" /></Field>
+            <Field label="GSTIN"><Input maxLength={30} value={form.gstin} onChange={(event) => setForm({ ...form, gstin: event.target.value })} data-testid="create-customer-contact-gstin" /></Field>
+          </div>
+          <Field label="Billing address"><Textarea rows={2} maxLength={2000} value={form.billing_address} onChange={(event) => setForm({ ...form, billing_address: event.target.value })} data-testid="create-customer-contact-address" /></Field>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" disabled={save.isPending} data-testid="save-created-customer-contact">{save.isPending ? "Creating..." : "Create and select"}</Button></DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
+  </>;
+}
+
 export function ProjectDialog({ project, trigger, onCreated }: { project?: Project; trigger: ReactElement; onCreated?: (p: Project) => void }) {
   const { user } = useAuth();
   const [open, setOpen] = useState(false);
@@ -295,7 +328,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
           filter={(name, query) => name.toLocaleLowerCase().includes(query.toLocaleLowerCase())}
         >
           <Combobox.Input required autoComplete="off" placeholder={companiesQuery.isLoading ? "Loading companiesâ€¦" : "Type to search companies..."} data-testid="project-customer-input" className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 dark:bg-input/30" />
-          <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="grid gap-2 px-3 py-2"><span className="text-xs text-muted-foreground">{companiesQuery.isLoading ? "Loading companies…" : "No matching company found."}</span>{f.customer_company.trim() && !companies.some((company) => company.name.trim().toLocaleLowerCase() === f.customer_company.trim().toLocaleLowerCase()) && <button type="button" data-testid="project-create-company" disabled={createCompany.isPending} onMouseDown={(event) => event.preventDefault()} onClick={() => createCompany.mutate(f.customer_company.trim())} className="w-fit rounded px-1 py-1 text-left text-sm font-medium text-primary hover:underline">{createCompany.isPending ? "Creating company…" : `+ Create company “${f.customer_company.trim()}”`}</button>}</div></Combobox.Empty><Combobox.List className="max-h-52 overflow-y-auto p-1">{(name: string) => <Combobox.Item key={name} value={name} className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent">{name}</Combobox.Item>}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
+          <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="grid gap-2 px-3 py-2"><span className="text-xs text-muted-foreground">{companiesQuery.isLoading ? "Loading companies..." : "No matching company found."}</span>{f.customer_company.trim() && !companies.some((company) => company.name.trim().toLocaleLowerCase() === f.customer_company.trim().toLocaleLowerCase()) && <button type="button" data-testid="project-create-company" disabled={createCompany.isPending} onMouseDown={(event) => event.preventDefault()} onClick={() => createCompany.mutate(f.customer_company.trim())} className="w-fit rounded px-1 py-1 text-left text-sm font-medium text-primary hover:underline">{createCompany.isPending ? "Creating company..." : `+ Create company "${f.customer_company.trim()}"`}</button>}</div></Combobox.Empty><Combobox.List className="max-h-52 overflow-y-auto p-1">{(name: string) => <Combobox.Item key={name} value={name} className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent">{name}</Combobox.Item>}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
         </Combobox.Root></Field>
         <Field label="Contact person *"><Combobox.Root<string>
           items={companyContacts.map((customer) => customer.id)}
@@ -314,7 +347,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
         >
           <Combobox.Input required autoComplete="off" placeholder={!selectedCompany ? "Select a company first" : customersQuery.isLoading ? "Loading contactsâ€¦" : "Type to search contacts..."} data-testid="project-contact-input" className="h-9 w-full rounded-lg border border-input bg-transparent px-3 text-sm outline-none focus-visible:border-ring focus-visible:ring-3 focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-input/30" />
           <Combobox.Portal><Combobox.Positioner className="z-[60] outline-none" sideOffset={4}><Combobox.Popup className="w-[var(--anchor-width)] min-w-48 overflow-hidden rounded-lg border border-border bg-popover text-popover-foreground shadow-xl"><Combobox.Empty><div className="px-3 py-2 text-xs text-muted-foreground">{!selectedCompany ? "Select a company first." : companyContacts.length ? "No matching contacts." : "No contacts under this company. Add one in Customer Master."}</div></Combobox.Empty><Combobox.List className="max-h-52 overflow-y-auto p-1">{(id: string) => { const customer = companyContacts.find((item) => item.id === id); return customer ? <Combobox.Item key={id} value={id} className="cursor-pointer rounded-md px-2.5 py-2 text-sm outline-none data-highlighted:bg-accent"><span className="block">{formatContact(customer)}</span><span className="block text-xs text-muted-foreground">{customer.division_department || customer.segment || customer.customer_number}</span></Combobox.Item> : null; }}</Combobox.List></Combobox.Popup></Combobox.Positioner></Combobox.Portal>
-        </Combobox.Root></Field>
+        </Combobox.Root><CustomerContactCreator companyName={selectedCompany?.name ?? ""} disabled={!selectedCompany} onCreated={applyContact} /></Field>
         <Field label="Branch / location"><Input data-testid="project-branch-location" value={f.branch_location ?? ""} placeholder="Filled from selected contact" readOnly /></Field>
         <Field label="Division / Department"><Input data-testid="project-division-department" value={f.division_department} placeholder="Filled from selected contact" readOnly /></Field>
         <Field label="Contact email"><Input data-testid="project-email-input" type="email" placeholder="Filled from selected contact" value={f.contact_email} readOnly /></Field>

@@ -10,7 +10,7 @@ import { Field, PageHeader, Panel } from "@/components/Field";
 import { LineItemsEditor } from "@/components/LineItemsEditor";
 import { MarginWarning, PricingFields } from "@/components/QuotePricing";
 import { ProjectSelect, useProjects } from "@/components/ProjectSelect";
-import { useSettings } from "@/components/forms";
+import { CustomerContactCreator, useSettings } from "@/components/forms";
 import { apiGet, apiPost } from "@/lib/api";
 import { emptyItem, landedFactor, repriceItems, useCrmMutation } from "@/lib/format";
 import type { Customer, Lead, Project, ProjectSummary, Quote, QuoteCustomerInput, QuoteInput } from "@/lib/types";
@@ -188,6 +188,14 @@ export default function NewQuote() {
                 </Combobox.Positioner>
               </Combobox.Portal>
             </Combobox.Root>
+            <CustomerContactCreator
+              companyName={f.customer?.customer_company ?? ""}
+              onCreated={(customer) => {
+                setCustomerMasterId(customer.id);
+                setCustomerSearch(customerMasterLabel(customer));
+                setF((current) => current ? ({ ...current, customer_id: customer.id, customer: { ...(current.customer ?? blankCustomer()), customer_company: customer.company, branch_location: customer.branch_location ?? "", contact_name: customer.contact_name, contact_email: customer.email, contact_phone: customer.phone, billing_address: customer.billing_address, customer_gstin: customer.gstin, segment: customer.segment ?? "" } }) : current);
+              }}
+            />
           </Field>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
             <Field label={f.project_id ? "Project name *" : "Opportunity / requirement *"}><Input data-testid="quote-project-name-input" required value={f.customer?.project_name ?? ""} onChange={(e) => updateCustomer({ project_name: e.target.value })} /></Field>

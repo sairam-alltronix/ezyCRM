@@ -344,6 +344,7 @@ export interface Project extends ProjectInput {
   status: string;
   lead_id: string | null;
   owner_id?: string | null;
+  owner_name?: string;
   lost_reason?: string;
   lost_remarks?: string;
   created_at: string;
@@ -364,6 +365,7 @@ export interface ExecutionStep {
 }
 
 export interface ProjectSummary extends Project {
+  owner_name: string;
   steps: ExecutionStep[];
   current_stage: string;
   approx_forecast_value_inr: number;
