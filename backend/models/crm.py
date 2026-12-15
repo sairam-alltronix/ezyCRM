@@ -180,7 +180,7 @@ LOST_REASONS = [
     "Other",
 ]
 PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"]
-PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "received", "cancelled"]
+PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "partially_received", "received", "cancelled"]
 DELIVERY_STATUSES = ["pending", "dispatched", "in_transit", "delivered"]
 
 EntityType = Literal["general", "lead", "project", "quote", "pi", "po", "delivery", "rma"]
@@ -486,10 +486,29 @@ class ProformaInvoice(PIInput):
 
 
 # ---------- purchase orders to OEM (USD) — tracking only ----------
+class PurchaseOrderLine(BaseModel):
+    product_id: Optional[str] = None
+    brand: str = ""
+    model_no: str = ""
+    part_number: str = ""
+    product: str = Field(min_length=1)
+    qty: float = Field(gt=0)
+    unit: str = "Nos"
+    received_qty: float = Field(default=0, ge=0)
+
+    @model_validator(mode="after")
+    def received_not_over_ordered(self):
+        if self.received_qty > self.qty:
+            raise ValueError("Received quantity cannot exceed the ordered quantity")
+        return self
+
+
 class POInput(BaseModel):
     project_id: Optional[str] = None
     customer_id: Optional[str] = None
     pi_id: Optional[str] = None
+    quote_id: Optional[str] = None
+    items: list[PurchaseOrderLine] = Field(default_factory=list)
     number: str = Field(min_length=1)  # PO number from the ERP, e.g. 26271721
     po_date: str
     oem_name: str = Field(min_length=1)

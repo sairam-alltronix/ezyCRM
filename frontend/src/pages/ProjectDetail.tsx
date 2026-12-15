@@ -226,7 +226,7 @@ export default function ProjectDetail() {
                 {d.pos.map((x) => (
                   <Row key={x.id} testId={`project-po-${x.id}`}>
                     <span className="font-mono text-xs">PO {x.number}</span>
-                    <span className="flex-1 text-xs text-muted-foreground">{x.oem_name} · {fmtDate(x.po_date)} · ETA {fmtDate(x.expected_date)}</span>
+                    <span className="flex-1 text-xs text-muted-foreground">{x.oem_name} · {fmtDate(x.po_date)} · ETA {fmtDate(x.expected_date)}{x.items?.length ? ` · ${x.items.filter((item) => item.received_qty >= item.qty).length} / ${x.items.length} lines fully received` : ""}</span>
                     <span className="font-mono text-usd tabular">{usd(x.amount)}</span>
                     <StatusMenu path={`/purchase-orders/${x.id}`} status={x.status} options={PO_STATUSES} testId={`project-po-status-${x.id}`} />
                     <AttachmentsPanel compact entityType="po" entityId={x.id} title={`PO ${x.number}`} />

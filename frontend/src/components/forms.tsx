@@ -13,12 +13,12 @@ import { Textarea } from "@/components/ui/textarea";
 import { Field } from "@/components/Field";
 import { HistoryTimeline } from "@/components/Execution";
 import { LineItemsEditor } from "@/components/LineItemsEditor";
-import { OptionSelect, ProjectSelect } from "@/components/ProjectSelect";
+import { OptionSelect, ProjectSelect, useProjects } from "@/components/ProjectSelect";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { errMsg, inr, useCrmMutation } from "@/lib/format";
 import type {
   Delivery, DeliveryInput, HistoryEvent, Lead, LeadInput, PIInput, POInput, ProformaInvoice, Project, ProjectInput,
-  Brand, Company, Customer, PurchaseOrder, Quote, SendResult, OperationalSettings, UserPublic,
+  Brand, Company, Customer, Product, PurchaseOrder, PurchaseOrderLine, Quote, SendResult, OperationalSettings, UserPublic,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
@@ -515,18 +515,42 @@ export function PODialog({ po, projectId, fromPi, trigger }: { po?: PurchaseOrde
   const [open, setOpen] = useState(false);
   const settings = useSettings();
   const pis = useQuery({ queryKey: ["pis"], queryFn: () => apiGet<ProformaInvoice[]>("/proforma-invoices"), enabled: open });
+  const quotes = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes"), enabled: open });
+  const productsQ = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products"), enabled: open });
+  const projectsQ = useProjects();
   const customers = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers"), enabled: open });
   const brandsQ = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands"), enabled: open });
   const blank = (): POInput => ({
-    project_id: fromPi?.project_id ?? projectId ?? "", customer_id: fromPi?.customer_id ?? null, pi_id: fromPi?.id ?? null, number: "", po_date: today(), oem_name: "", oem_quote_ref: "",
+    project_id: fromPi?.project_id ?? projectId ?? "", customer_id: fromPi?.customer_id ?? null, pi_id: fromPi?.id ?? null, quote_id: fromPi?.quote_id ?? null, items: [], number: "", po_date: today(), oem_name: "", oem_quote_ref: "",
     amount: 0, payment_terms: "", freight_terms: "EX WORKS", mode_of_despatch: "By Air", expected_date: null, notes: "",
   });
   const [f, setF] = useState<POInput>(blank);
+  const [productToAdd, setProductToAdd] = useState("");
   const m = useCrmMutation((b: POInput) => (po ? apiPut(`/purchase-orders/${po.id}`, b) : apiPost("/purchase-orders", b)), {
     success: po ? "PO updated" : "PO recorded",
     onSuccess: () => setOpen(false),
   });
   const projPis = (pis.data ?? []).filter((p) => f.project_id ? p.project_id === f.project_id : f.customer_id ? p.customer_id === f.customer_id : !p.project_id);
+  const availableQuotes = (quotes.data ?? []).filter((quote) => f.project_id ? quote.project_id === f.project_id : f.customer_id ? quote.customer_id === f.customer_id : true);
+  const selectedQuote = availableQuotes.find((quote) => quote.id === f.quote_id) ?? quotes.data?.find((quote) => quote.id === f.quote_id);
+  const selectedProject = projectsQ.data?.find((project) => project.id === f.project_id);
+  const importLines = (lines: Quote["items"]) => {
+    const mapped: PurchaseOrderLine[] = lines.map((line) => ({
+      product_id: line.product_id ?? null, brand: line.brand ?? "", model_no: line.model_no ?? "", part_number: line.part_number ?? "",
+      product: line.product, qty: line.qty, unit: line.unit || "Nos", received_qty: 0,
+    }));
+    setF((current) => ({ ...current, items: [...current.items, ...mapped] }));
+    toast.success(`Added ${mapped.length} item${mapped.length === 1 ? "" : "s"} to the OEM PO.`);
+  };
+  const updateLine = (index: number, patch: Partial<PurchaseOrderLine>) => setF((current) => ({
+    ...current, items: current.items.map((line, row) => row === index ? { ...line, ...patch } : line),
+  }));
+  const addCatalogProduct = () => {
+    const product = (productsQ.data ?? []).find((item) => item.id === productToAdd);
+    if (!product) return;
+    setF((current) => ({ ...current, items: [...current.items, { product_id: product.id, brand: product.brand_name, model_no: product.model_no, part_number: product.part_no, product: product.description, qty: 1, unit: product.unit || "Nos", received_qty: 0 }] }));
+    setProductToAdd("");
+  };
   const text = (k: keyof POInput, label: string, testId: string, opts: { required?: boolean; mono?: boolean; placeholder?: string } = {}) => (
     <Field label={label}>
       <Input data-testid={testId} required={opts.required} placeholder={opts.placeholder} className={opts.mono ? "font-mono" : undefined} value={f[k] as string} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
@@ -535,19 +559,46 @@ export function PODialog({ po, projectId, fromPi, trigger }: { po?: PurchaseOrde
   return (
     <FormDialog
       trigger={trigger} title={po ? `Edit PO ${po.number}` : "Record PO sent to OEM"} wide
-      description={`Enter the details of the purchase order ${settings.data?.company_name?.trim() || "your company"} raised to the OEM, to track material until it arrives.`}
+      description={`Enter the details of the purchase order ${settings.data?.company_name?.trim() || "your company"} raised to the OEM, then track products and partial material receipts.`}
       open={open} setOpen={setOpen} testId="po-form" pending={m.isPending} submitLabel={po ? "Save PO" : "Record PO"}
-      onOpen={() => setF(po ? { ...po } : blank())} onSubmit={() => (f.oem_name.trim() ? m.mutate({ ...f, project_id: f.project_id || null }) : void 0)}
+      onOpen={() => { setF(po ? { ...po, quote_id: po.quote_id ?? null, items: po.items ?? [] } : blank()); setProductToAdd(""); }} onSubmit={() => {
+        if (!f.oem_name.trim()) return;
+        if (!f.items.length) {
+          toast.error("Add at least one OEM PO product line before saving.");
+          return;
+        }
+        if (f.items.some((item) => !item.product.trim() || !Number.isFinite(item.qty) || item.qty <= 0 || !Number.isFinite(item.received_qty) || item.received_qty < 0 || item.received_qty > item.qty)) {
+          toast.error("Check each OEM PO line: enter a product, an ordered quantity, and a received quantity no greater than ordered.");
+          return;
+        }
+        m.mutate({ ...f, project_id: f.project_id || null, quote_id: f.quote_id || null, items: f.items });
+      }}
     >
       <Grid>
-        <Field label="Project (optional)"><ProjectSelect optional testId="po-project-select" value={f.project_id ?? ""} onChange={(v, project) => setF({ ...f, project_id: v || null, customer_id: project?.customer_id ?? null, pi_id: null })} /></Field>
-        {!f.project_id && <Field label="Customer (optional)"><OptionSelect testId="po-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.division_department, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null, pi_id: null }))} /></Field>}
+        <Field label="Project (optional)"><ProjectSelect optional testId="po-project-select" value={f.project_id ?? ""} onChange={(v, project) => setF({ ...f, project_id: v || null, customer_id: project?.customer_id ?? null, pi_id: null, quote_id: null })} /></Field>
+        {!f.project_id && <Field label="Customer (optional)"><OptionSelect testId="po-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.division_department, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null, pi_id: null, quote_id: null }))} /></Field>}
         <Field label="Against customer PI">
           <OptionSelect testId="po-pi-select" allowNone placeholder="No PI" value={f.pi_id ?? ""}
-            options={projPis.map((p) => ({ value: p.id, label: `${p.number}${p.oa_number ? ` · ${p.oa_number}` : ""}` }))}
-            onChange={(v) => { const pi = projPis.find((item) => item.id === v); setF({ ...f, pi_id: v || null, project_id: pi?.project_id ?? f.project_id, customer_id: pi?.customer_id ?? f.customer_id }); }} />
+            options={projPis.map((p) => ({ value: p.id, label: `${p.number}${p.oa_number ? ` ? ${p.oa_number}` : ""}` }))}
+            onChange={(v) => { const pi = projPis.find((item) => item.id === v); setF({ ...f, pi_id: v || null, project_id: pi?.project_id ?? f.project_id, customer_id: pi?.customer_id ?? f.customer_id, quote_id: pi?.quote_id ?? f.quote_id }); }} />
+        </Field>
+        <Field label="Against customer quote (optional)">
+          <OptionSelect testId="po-quote-select" allowNone placeholder="No quote" value={f.quote_id ?? ""}
+            options={availableQuotes.map((quote) => ({ value: quote.id, label: `${quote.number} ? Rev ${quote.revision} ? ${quote.subject || quote.customer_company}` }))}
+            onChange={(value) => { const quote = availableQuotes.find((item) => item.id === value); setF((current) => ({ ...current, quote_id: value || null, project_id: quote?.project_id ?? current.project_id, customer_id: quote?.customer_id ?? current.customer_id })); }} />
         </Field>
       </Grid>
+      <section className="grid gap-3 rounded-lg border border-border p-3 sm:p-4" data-testid="po-line-items-section">
+        <div className="flex flex-wrap items-start justify-between gap-2"><div><h3 className="text-sm font-semibold">OEM PO products and receipts</h3><p className="mt-1 text-xs text-muted-foreground">Import quoted or project products, add extra items, then record quantities received for each line.</p></div><span className="rounded-full bg-secondary px-2 py-0.5 text-xs text-muted-foreground">{f.items.length} lines</span></div>
+        <div className="flex flex-wrap items-end gap-2">
+          {selectedQuote && <Button type="button" variant="outline" size="sm" disabled={!selectedQuote.items.length} onClick={() => importLines(selectedQuote.items)} data-testid="po-import-quote-items">Import quote products ({selectedQuote.items.length})</Button>}
+          {selectedProject && <Button type="button" variant="outline" size="sm" disabled={!selectedProject.items.length} onClick={() => importLines(selectedProject.items)} data-testid="po-import-project-items">Import project products ({selectedProject.items.length})</Button>}
+          <div className="flex min-w-64 flex-1 items-end gap-2"><div className="min-w-0 flex-1"><Field label="Add from Product Master"><OptionSelect testId="po-product-select" allowNone placeholder={productsQ.isLoading ? "Loading products?" : "Select product"} value={productToAdd} options={(productsQ.data ?? []).map((product) => ({ value: product.id, label: `${product.brand_name} ? ${product.part_no || product.model_no} ? ${product.description}` }))} onChange={setProductToAdd} /></Field></div><Button type="button" size="sm" variant="outline" disabled={!productToAdd} onClick={addCatalogProduct} data-testid="po-add-product">Add product</Button></div>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setF((current) => ({ ...current, items: [...current.items, { product_id: null, brand: "", model_no: "", part_number: "", product: "", qty: 1, unit: "Nos", received_qty: 0 }] }))} data-testid="po-add-manual-line">Add manual line</Button>
+        </div>
+        {f.quote_id && !selectedQuote && <p className="text-xs text-muted-foreground">Loading the selected quote products?</p>}
+        {f.items.length > 0 ? <div className="max-w-full overflow-x-auto rounded-lg border border-border"><table className="w-full min-w-[780px] text-left text-xs"><thead className="bg-muted/40 text-muted-foreground"><tr><th className="px-3 py-2">Product / part details</th><th className="w-28 px-3 py-2">Ordered</th><th className="w-28 px-3 py-2">Received</th><th className="w-28 px-3 py-2">Yet to receive</th><th className="w-10 px-2 py-2" /></tr></thead><tbody className="divide-y divide-border">{f.items.map((item, index) => <tr key={`${item.product_id ?? "manual"}-${index}`}><td className="min-w-72 px-3 py-2"><Input aria-label={`Product description ${index + 1}`} value={item.product} placeholder="Product description" onChange={(event) => updateLine(index, { product: event.target.value })} className="h-8"/><div className="mt-1 grid grid-cols-4 gap-1"><Input aria-label={`Brand ${index + 1}`} value={item.brand} placeholder="Brand" onChange={(event) => updateLine(index, { brand: event.target.value })} className="h-7 text-[11px]"/><Input aria-label={`Model number ${index + 1}`} value={item.model_no} placeholder="Model no." onChange={(event) => updateLine(index, { model_no: event.target.value })} className="h-7 text-[11px]"/><Input aria-label={`Part number ${index + 1}`} value={item.part_number} placeholder="Part number" onChange={(event) => updateLine(index, { part_number: event.target.value })} className="h-7 text-[11px]"/><Input aria-label={`Unit ${index + 1}`} value={item.unit} placeholder="Unit" onChange={(event) => updateLine(index, { unit: event.target.value })} className="h-7 text-[11px]"/></div></td><td className="px-3 py-2"><Input aria-label={`Ordered quantity ${index + 1}`} type="number" min="0.001" step="any" value={item.qty} onChange={(event) => updateLine(index, { qty: Number(event.target.value || 0) })} className="h-8 font-mono"/></td><td className="px-3 py-2"><Input aria-label={`Received quantity ${index + 1}`} type="number" min="0" max={item.qty} step="any" value={item.received_qty} onChange={(event) => updateLine(index, { received_qty: Number(event.target.value || 0) })} className="h-8 font-mono"/></td><td className="px-3 py-2 font-mono tabular-nums">{Math.max(0, item.qty - item.received_qty)} {item.unit}</td><td className="px-2 py-2"><Button type="button" variant="ghost" size="icon-sm" aria-label={`Remove ${item.product || "line"}`} onClick={() => setF((current) => ({ ...current, items: current.items.filter((_, row) => row !== index) }))}><Trash2 className="size-3.5"/></Button></td></tr>)}</tbody></table></div> : <div className="rounded-lg border border-dashed border-border px-3 py-5 text-center text-xs text-muted-foreground">{f.project_id ? "Choose a customer quote or import products from this project. You can add more lines afterward." : "Choose a customer quote or add products from Product Master."}</div>}
+      </section>
       <div className="grid gap-3 sm:grid-cols-4">
         {text("number", "PO number *", "po-number-input", { required: true, mono: true, placeholder: "26271721" })}
         <Field label="PO date *"><Input data-testid="po-date-input" type="date" required value={f.po_date} onChange={(e) => setF({ ...f, po_date: e.target.value })} /></Field>

@@ -13,6 +13,18 @@ from models.crm import (
 router = APIRouter(tags=["documents"])
 
 
+def _po_receipt_status(items, current_status: str) -> str:
+    if not items or current_status == "cancelled":
+        return current_status
+    ordered = sum(item.qty for item in items)
+    received = sum(item.received_qty for item in items)
+    if ordered and received >= ordered:
+        return "received"
+    if received > 0:
+        return "partially_received"
+    return "shipped" if current_status in {"partially_received", "received"} else current_status
+
+
 async def _mark_quote_won(quote_id: str | None, order_reference: str) -> None:
     if not quote_id:
         return
@@ -106,21 +118,31 @@ async def list_pos():
 @router.post("/purchase-orders", response_model=PurchaseOrder)
 async def create_po(body: POInput):
     project = await project_or_400(body.project_id) if body.project_id else None
-    pi_ref = await db.proforma_invoices.find_one(scoped_query({"id": body.pi_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if body.pi_id else None
+    pi_ref = await db.proforma_invoices.find_one(scoped_query({"id": body.pi_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1, "quote_id": 1}) if body.pi_id else None
     if body.pi_id and not pi_ref:
         raise HTTPException(status_code=422, detail="Selected customer PI is not available in this workspace")
+    quote_id = body.quote_id or (pi_ref or {}).get("quote_id")
+    quote_ref = await db.quotes.find_one(scoped_query({"id": quote_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if quote_id else None
+    if quote_id and not quote_ref:
+        raise HTTPException(status_code=422, detail="Selected customer quote is not available in this workspace")
     if project and pi_ref and pi_ref.get("project_id") and pi_ref["project_id"] != project["id"]:
         raise HTTPException(status_code=422, detail="Selected PI does not belong to the selected project")
+    if project and quote_ref and quote_ref.get("project_id") and quote_ref["project_id"] != project["id"]:
+        raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected project")
+    if body.customer_id and quote_ref and quote_ref.get("customer_id") and quote_ref["customer_id"] != body.customer_id:
+        raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected customer")
     if not project and pi_ref and pi_ref.get("project_id"):
         project = await project_or_400(pi_ref["project_id"])
+    if not project and quote_ref and quote_ref.get("project_id"):
+        project = await project_or_400(quote_ref["project_id"])
     selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
     if body.customer_id and not selected_customer:
         raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
     po = PurchaseOrder(
-        **{**body.model_dump(), "project_id": project["id"] if project else None,
-           "customer_id": (project or {}).get("customer_id") or (pi_ref or {}).get("customer_id") or (selected_customer or {}).get("id")},
-        customer_company=(project or {}).get("customer_company") or (pi_ref or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
-        project_name=(project or {}).get("name") or (pi_ref or {}).get("project_name", ""),
+        **{**body.model_dump(), "project_id": project["id"] if project else None, "quote_id": quote_id,
+           "customer_id": (project or {}).get("customer_id") or (pi_ref or {}).get("customer_id") or (quote_ref or {}).get("customer_id") or (selected_customer or {}).get("id")},
+        customer_company=(project or {}).get("customer_company") or (pi_ref or {}).get("customer_company") or (quote_ref or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
+        project_name=(project or {}).get("name") or (pi_ref or {}).get("project_name") or (quote_ref or {}).get("project_name", ""),
         history=[HistoryEvent(status="sent", note=f"PO {body.number} sent to {body.oem_name}")],
     )
     stored = stamp_owner(po.model_dump())
@@ -138,21 +160,32 @@ async def get_po(id: str):
 async def update_po(id: str, body: POInput):
     before = await get_or_404("purchase_orders", id, "PO")
     project = await project_or_400(body.project_id) if body.project_id else None
-    pi_ref = await db.proforma_invoices.find_one(scoped_query({"id": body.pi_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if body.pi_id else None
+    pi_ref = await db.proforma_invoices.find_one(scoped_query({"id": body.pi_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1, "quote_id": 1}) if body.pi_id else None
     if body.pi_id and not pi_ref:
         raise HTTPException(status_code=422, detail="Selected customer PI is not available in this workspace")
+    quote_id = body.quote_id or (pi_ref or {}).get("quote_id")
+    quote_ref = await db.quotes.find_one(scoped_query({"id": quote_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if quote_id else None
+    if quote_id and not quote_ref:
+        raise HTTPException(status_code=422, detail="Selected customer quote is not available in this workspace")
     if project and pi_ref and pi_ref.get("project_id") and pi_ref["project_id"] != project["id"]:
         raise HTTPException(status_code=422, detail="Selected PI does not belong to the selected project")
+    if project and quote_ref and quote_ref.get("project_id") and quote_ref["project_id"] != project["id"]:
+        raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected project")
+    if body.customer_id and quote_ref and quote_ref.get("customer_id") and quote_ref["customer_id"] != body.customer_id:
+        raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected customer")
     if not project and pi_ref and pi_ref.get("project_id"):
         project = await project_or_400(pi_ref["project_id"])
+    if not project and quote_ref and quote_ref.get("project_id"):
+        project = await project_or_400(quote_ref["project_id"])
     selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
     if body.customer_id and not selected_customer:
         raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
     await db.purchase_orders.update_one({"id": id}, {"$set": {
-        **body.model_dump(), "project_id": project["id"] if project else None,
-        "customer_id": (project or {}).get("customer_id") or (pi_ref or {}).get("customer_id") or (selected_customer or {}).get("id"),
-        "customer_company": (project or {}).get("customer_company") or (pi_ref or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
-        "project_name": (project or {}).get("name") or (pi_ref or {}).get("project_name", ""),
+        **body.model_dump(), "project_id": project["id"] if project else None, "quote_id": quote_id,
+        "customer_id": (project or {}).get("customer_id") or (pi_ref or {}).get("customer_id") or (quote_ref or {}).get("customer_id") or (selected_customer or {}).get("id"),
+        "customer_company": (project or {}).get("customer_company") or (pi_ref or {}).get("customer_company") or (quote_ref or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
+        "project_name": (project or {}).get("name") or (pi_ref or {}).get("project_name") or (quote_ref or {}).get("project_name", ""),
+        "status": _po_receipt_status(body.items, before.get("status", "sent")),
     }})
     updated = await get_or_404("purchase_orders", id)
     await audit_updated("purchase_orders", before, updated)

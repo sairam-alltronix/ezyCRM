@@ -46,7 +46,7 @@ export default function ProformaInvoices() {
           </>
         }
       />
-      <Panel>
+      <Panel className="flex h-[calc(100dvh-14rem)] min-h-[22rem] flex-col overflow-hidden" testId="pi-tracking-card">
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">
           <div className="flex flex-wrap gap-1">
             {["all", ...PI_STATUSES].map((s) => (
@@ -58,8 +58,8 @@ export default function ProformaInvoices() {
           </div>
           <Input data-testid="pi-search-input" placeholder="Search PI, OA, customer PO…" value={search} onChange={(e) => setSearch(e.target.value)} className="w-64" />
         </div>
-        <Table>
-          <TableHeader>
+        {rows.length ? <Table containerClassName="min-h-0 flex-1 overflow-auto" className="min-w-[1280px]" aria-label="Customer PI and Sales Order records" data-testid="pi-tracking-table">
+          <TableHeader className="[&_th]:sticky [&_th]:top-0 [&_th]:z-20 [&_th]:bg-muted/95">
             <TableRow>
             <TableHead>Document no. / date</TableHead>
               <TableHead>Customer</TableHead>
@@ -70,13 +70,13 @@ export default function ProformaInvoices() {
               <TableHead className="text-right">PI / order value</TableHead>
               <TableHead className="text-right">Received / balance</TableHead>
               <TableHead>Exp. delivery</TableHead>
-              <TableHead>Status</TableHead>
-              <TableHead className="text-right">Actions</TableHead>
+              <TableHead className="sticky right-[168px] z-30 w-[104px] min-w-[104px] bg-muted text-left shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.3)]">Status</TableHead>
+              <TableHead className="sticky right-0 z-40 w-[168px] min-w-[168px] bg-muted text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
             {rows.map((x) => (
-              <TableRow key={x.id} data-testid={`pi-row-${x.id}`}>
+              <TableRow key={x.id} data-testid={`pi-row-${x.id}`} className="group">
                 <TableCell>
                   <div className="mb-1 text-[10px] uppercase tracking-wide text-muted-foreground">{(x.document_type ?? "pi") === "oa" ? "Sales Order / OA" : "Proforma invoice"}</div>
                   <div className="font-mono text-xs text-sky-300" data-testid={`pi-number-${x.id}`}>{(x.document_type ?? "pi") === "oa" ? x.oa_number : x.number}</div>
@@ -115,8 +115,8 @@ export default function ProformaInvoices() {
                   {(x.document_type ?? "pi") === "oa" ? <span className="text-muted-foreground">Not a PI</span> : <><div>{inr(x.amount_received)}</div><div className="text-muted-foreground" data-testid={`pi-balance-${x.id}`}>{inr(Math.max(x.amount - x.amount_received, 0))}</div></>}
                 </TableCell>
                 <TableCell className="font-mono text-xs">{fmtDate(x.expected_delivery_date)}</TableCell>
-                <TableCell><StatusMenu path={`/proforma-invoices/${x.id}`} status={x.status} options={PI_STATUSES} testId={`pi-status-${x.id}`} /></TableCell>
-                <TableCell>
+                <TableCell className="sticky right-[168px] z-10 w-[104px] min-w-[104px] bg-card group-hover:bg-muted/50 shadow-[-8px_0_8px_-8px_rgba(15,23,42,0.3)]"><StatusMenu path={`/proforma-invoices/${x.id}`} status={x.status} options={PI_STATUSES} testId={`pi-status-${x.id}`} /></TableCell>
+                <TableCell className="sticky right-0 z-10 w-[168px] min-w-[168px] bg-card group-hover:bg-muted/50">
                   <div className="flex items-center justify-end gap-1">
                     <PODialog fromPi={x} trigger={<Button variant="ghost" size="icon-sm" title="Record PO to OEM" data-testid={`pi-create-po-${x.id}`}><ShoppingBag className="size-3.5" /></Button>} />
                     <ReminderDialog compact entityType="pi" entityId={x.id} entityLabel={`${x.number || x.oa_number} · ${x.customer_company}`} defaultTitle={(x.document_type ?? "pi") === "oa" ? `Follow up on Sales Order / OA ${x.oa_number}` : `Collect payment for ${x.number}`} triggerTestId={`pi-reminder-${x.id}`} />
@@ -128,8 +128,7 @@ export default function ProformaInvoices() {
               </TableRow>
             ))}
           </TableBody>
-        </Table>
-        {rows.length === 0 && <EmptyState testId="pis-empty" text={q.isLoading ? "Loading PIs…" : q.isError ? "PIs unavailable right now." : "No PI / OA records in this view."} />}
+        </Table> : <div className="min-h-0 flex-1 overflow-y-auto"><EmptyState testId="pis-empty" text={q.isLoading ? "Loading PIs…" : q.isError ? "PIs unavailable right now." : "No PI / OA records in this view."} /></div>}
       </Panel>
     </div>
   );

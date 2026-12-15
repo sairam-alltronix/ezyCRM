@@ -61,6 +61,7 @@ export default function PurchaseOrders() {
               <TableHead>PO no. / date</TableHead>
               <TableHead>OEM / supplier</TableHead>
               <TableHead>For customer</TableHead>
+              <TableHead>Items / received</TableHead>
               <TableHead>Terms</TableHead>
               <TableHead>Material ETA</TableHead>
               <TableHead className="text-right">Value (USD)</TableHead>
@@ -82,6 +83,11 @@ export default function PurchaseOrders() {
                 <TableCell>
                   {x.project_id ? <Link to={`/projects/${x.project_id}`} className="hover:text-sky-300">{x.customer_company || "Customer"}</Link> : <div className="font-medium">{x.customer_company || "Customer not selected"}</div>}
                   <div className="max-w-44 truncate text-xs text-muted-foreground">{x.project_name || "No project linked"}</div>
+                </TableCell>
+                <TableCell className="text-xs">
+                  {x.items?.length ? (() => {
+                    return <><div className="mb-1">{x.items.length} line{x.items.length === 1 ? "" : "s"}</div>{x.items.map((item, index) => <div key={`${item.product_id ?? item.part_number}-${index}`} className="max-w-56 truncate font-mono text-muted-foreground" title={`${item.product} · ${item.received_qty} / ${item.qty} ${item.unit} received · ${Math.max(0, item.qty - item.received_qty)} remaining`}>{item.part_number || item.model_no || item.product}: {item.received_qty} / {item.qty} {item.unit} · {Math.max(0, item.qty - item.received_qty)} left</div>)}</>;
+                  })() : <span className="text-muted-foreground">No item details</span>}
                 </TableCell>
                 <TableCell className="text-xs">
                   <div>{x.payment_terms || "—"}</div>

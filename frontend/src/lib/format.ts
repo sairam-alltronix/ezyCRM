@@ -157,6 +157,7 @@ export const STATUS: Record<string, { label: string; tone: Tone }> = {
   paid: { label: "Paid", tone: "success" },
   in_production: { label: "In production", tone: "warning" },
   shipped: { label: "Shipped", tone: "accent" },
+  partially_received: { label: "Partially received", tone: "warning" },
   received: { label: "Received", tone: "success" },
   pending: { label: "Pending", tone: "neutral" },
   dispatched: { label: "Dispatched", tone: "info" },
@@ -193,7 +194,7 @@ export const LOST_REASONS = [
 ];
 export const QUOTE_STATUSES = ["draft", "sent", "negotiation", "won", "lost"];
 export const PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"];
-export const PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "received", "cancelled"];
+export const PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "partially_received", "received", "cancelled"];
 export const DELIVERY_STATUSES = ["pending", "dispatched", "in_transit", "delivered"];
 export const RMA_STATUSES = ["awaiting_dispatch", "sent_to_oem", "partially_dispatched", "received_by_oem", "under_repair", "repaired", "dispatched", "received_from_oem", "rejected", "closed"];
 export const RMA_REJECTION_REASONS = ["Out of warranty", "Physical damage", "No fault found", "Beyond economical repair", "Product discontinued / parts unavailable", "Incomplete documents or information", "Rejected by OEM for other reason"];

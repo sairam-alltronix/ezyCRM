@@ -480,6 +480,8 @@ export interface POInput {
   project_id: string | null;
   customer_id?: string | null;
   pi_id: string | null;
+  quote_id?: string | null;
+  items: PurchaseOrderLine[];
   number: string;
   po_date: string;
   oem_name: string;
@@ -490,6 +492,17 @@ export interface POInput {
   mode_of_despatch: string;
   expected_date: string | null;
   notes: string;
+}
+
+export interface PurchaseOrderLine {
+  product_id?: string | null;
+  brand: string;
+  model_no: string;
+  part_number: string;
+  product: string;
+  qty: number;
+  unit: string;
+  received_qty: number;
 }
 
 export interface PurchaseOrder extends POInput {
