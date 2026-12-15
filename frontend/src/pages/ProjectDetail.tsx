@@ -2,14 +2,14 @@ import { Fragment, useState, type ReactNode } from "react";
 import { UpdateBox } from "@/components/UpdateBox";
 import { Link, useNavigate, useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { ArrowLeft, ChevronDown, ChevronRight, Pencil, Plus, Printer } from "lucide-react";
+import { ArrowLeft, ChevronDown, ChevronRight, Pencil, Plus, Printer, RefreshCw } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
-import { apiGet, apiPatch } from "@/lib/api";
-import type { AuditLogEntry, ProjectDetail as Detail, ProjectProgressUpdate, UserPublic } from "@/lib/types";
+import { apiGet, apiPatch, apiPut } from "@/lib/api";
+import type { AuditLogEntry, Product, Project, ProjectDetail as Detail, ProjectItemAlternative, ProjectProgressUpdate, UserPublic } from "@/lib/types";
 import {
   DELIVERY_STATUSES, ENTITY_LABEL, PI_STATUSES, PO_STATUSES, PROJECT_STATUSES, QUOTE_STATUSES, fmtDate, inr, statusLabel, usd, useCrmMutation,
 } from "@/lib/format";
-import { EmptyState, Panel } from "@/components/Field";
+import { EmptyState, Field, Panel } from "@/components/Field";
 import { AuditTimeline, ExecutionStepper, HistoryTimeline } from "@/components/Execution";
 import { StatusMenu } from "@/components/StatusBadge";
 import { DeliveryDialog, PIDialog, PODialog, ProjectDialog } from "@/components/forms";
@@ -20,6 +20,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
+import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Input } from "@/components/ui/input";
 
 function Section({ title, action, children, testId }: { title: string; action: ReactNode; children: ReactNode; testId: string }) {
   return (
@@ -48,7 +50,12 @@ export default function ProjectDetail() {
   const nav = useNavigate();
   const { user } = useAuth();
   const [expandedBomRows, setExpandedBomRows] = useState<Record<number, boolean>>({});
+  const [alternativeSourceIndex, setAlternativeSourceIndex] = useState<number | null>(null);
+  const [alternativeProductId, setAlternativeProductId] = useState("");
+  const [alternativeReason, setAlternativeReason] = useState<ProjectItemAlternative["reason"]>("eol");
+  const [alternativeNotes, setAlternativeNotes] = useState("");
   const q = useQuery({ queryKey: ["project", id], queryFn: () => apiGet<Detail>(`/projects/${id}`) });
+  const productsQuery = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
   const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" || user.role === "manager" });
   const managerName = ownerManagerName(q.data?.project.owner_id, team.data ?? []);
   const audit = useQuery({
@@ -58,6 +65,32 @@ export default function ProjectDetail() {
   });
   const toggle = useCrmMutation((rid: string) => apiPatch(`/reminders/${rid}/toggle`));
   const progress = useCrmMutation((body: ProjectProgressUpdate) => apiPatch(`/projects/${id}/progress`, body));
+  const saveAlternative = useCrmMutation((alternative: ProjectItemAlternative) => {
+    const project = q.data?.project;
+    if (!project) throw new Error("Project is unavailable");
+    return apiPut<Project>(`/projects/${id}`, { ...project, item_alternatives: [...(project.item_alternatives ?? []), alternative] });
+  }, { success: "Alternative item proposal saved", onSuccess: () => setAlternativeSourceIndex(null) });
+  const updateAlternative = useCrmMutation(({ alternativeId, status }: { alternativeId: string; status: ProjectItemAlternative["status"] }) => {
+    const project = q.data?.project;
+    if (!project) throw new Error("Project is unavailable");
+    return apiPut<Project>(`/projects/${id}`, { ...project, item_alternatives: (project.item_alternatives ?? []).map((item) => item.id === alternativeId ? { ...item, status, updated_at: new Date().toISOString() } : item) });
+  }, { success: "Alternative item status updated" });
+  const applyAlternative = useCrmMutation((alternativeId: string) => {
+    const project = q.data?.project;
+    const alternative = project?.item_alternatives?.find((item) => item.id === alternativeId);
+    const replacement = productsQuery.data?.find((product) => product.id === alternative?.alternative_product_id);
+    if (!project || !alternative || !replacement || alternative.status !== "customer_approved") throw new Error("Approve a valid replacement before applying it");
+    const items = [...project.items];
+    const current = items[alternative.source_item_index];
+    if (!current) throw new Error("The original project item no longer exists");
+    const sourceStillMatches = alternative.source_product_id
+      ? current.product_id === alternative.source_product_id
+      : current.part_number === alternative.source_part_number && current.model_no === alternative.source_model_no && current.product === alternative.source_description;
+    if (!sourceStillMatches) throw new Error("The original line item changed position or details. Recheck it before applying this replacement.");
+    items[alternative.source_item_index] = { ...current, product_id: replacement.id, brand: replacement.brand_name, model_no: replacement.model_no, part_number: replacement.part_no, product: replacement.description, hsn: replacement.hsn, unit: replacement.unit, cost_currency: replacement.cost_currency, cost_price: replacement.cost_price, bom_components: replacement.bom_components ?? [] };
+    const item_alternatives = project.item_alternatives?.map((item) => item.id === alternativeId ? { ...item, status: "adopted" as const, updated_at: new Date().toISOString() } : item) ?? [];
+    return apiPut<Project>(`/projects/${id}`, { ...project, items, item_alternatives });
+  }, { success: "Approved alternative applied to the project. Review its price before creating the next quote." });
   const d = q.isError ? undefined : q.data;
   const p = d?.project;
 
@@ -111,7 +144,7 @@ export default function ProjectDetail() {
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div><h2 className="text-sm font-semibold">Project team</h2><p className="mt-1 text-xs text-muted-foreground">Tasks linked to this project can be assigned to these members.</p></div>
               <div className="flex flex-wrap gap-2" data-testid="project-team-members">
-                {(p.team_members ?? []).map((member) => <span key={member.id} className="rounded-full border border-border bg-muted px-2.5 py-1 text-xs">{member.name}<span className="ml-1 text-muted-foreground">· {member.role === "manager" ? "Manager" : "Coordinator"}</span></span>)}
+                {(p.team_members ?? []).map((member) => <span key={member.id} className="rounded-full border border-border bg-muted px-2.5 py-1 text-xs">{member.name}<span className="ml-1 text-muted-foreground">· {member.role === "product_manager" ? "Product Manager" : member.role === "manager" ? "Sales Manager" : "Sales Coordinator"}</span></span>)}
                 {(p.team_members ?? []).length === 0 && <span className="text-xs text-muted-foreground">No team members selected. Edit the project to add members.</span>}
               </div>
             </div>
@@ -144,7 +177,7 @@ export default function ProjectDetail() {
           </Panel>}
 
           {p.business_type === "trading" && p.items?.length > 0 && <div className="mb-6">
-            <Section testId="project-trading-items" title={`Trading line items · ${p.items.length}`} action={<span className="text-xs text-muted-foreground">Product selection</span>}>
+            <Section testId="project-trading-items" title={`Trading line items · ${p.items.length}`} action={<span className="text-xs text-muted-foreground">Product selection and lifecycle</span>}>
             <div className="overflow-x-auto">
               <table className="w-full min-w-[620px] border-collapse text-xs" data-testid="project-trading-items-table">
                 <thead><tr className="border-b border-border text-left text-[10px] uppercase tracking-wide text-muted-foreground">
@@ -153,7 +186,7 @@ export default function ProjectDetail() {
                 <tbody className="divide-y divide-border/60">
                   {p.items.map((item, index) => <Fragment key={`${item.part_number}-${index}`}>
                     <tr key={`${item.part_number}-${index}`} data-testid={`project-trading-item-${index}`}>
-                      <td className="px-3 py-1.5">{item.brand || "—"}</td><td className="px-3 py-1.5 font-mono">{item.model_no || "—"}</td><td className="px-3 py-1.5 font-mono">{item.part_number || "—"}</td>
+                      <td className="px-3 py-1.5">{item.brand || "—"}{productsQuery.data?.some((product) => product.id === item.product_id && product.lifecycle_status !== "active") && <div className="mt-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{productsQuery.data?.find((product) => product.id === item.product_id)?.lifecycle_status === "discontinued" ? "Discontinued" : "EOL announced"}{productsQuery.data?.find((product) => product.id === item.product_id)?.replacement_product_id ? ` · Replacement: ${productsQuery.data.find((product) => product.id === productsQuery.data?.find((entry) => entry.id === item.product_id)?.replacement_product_id)?.part_no ?? "see Product Master"}` : ""}</div>}</td><td className="px-3 py-1.5 font-mono">{item.model_no || "—"}</td><td className="px-3 py-1.5 font-mono">{item.part_number || "—"}</td>
                       <td className="px-3 py-1.5">{item.product}</td><td className="px-3 py-1.5">{item.lead_time || "—"}</td><td className="whitespace-nowrap px-3 py-1.5 font-mono">{item.qty} {item.unit}</td>
                       <td className="whitespace-nowrap px-3 py-1.5">
                         {item.bom_components?.length ? <button type="button" aria-expanded={!!expandedBomRows[index]} aria-controls={`project-bom-components-${index}`} data-testid={`project-bom-toggle-${index}`} onClick={() => setExpandedBomRows((current) => ({ ...current, [index]: !current[index] }))} className="inline-flex items-center gap-1 text-primary hover:underline">
@@ -167,6 +200,7 @@ export default function ProjectDetail() {
                           {item.bom_components.map((component, componentIndex) => <div key={`${component.part_number}-${componentIndex}`} className="rounded-md border border-border bg-card p-3 text-xs">
                             <div className="font-medium">{component.product || "BOM component"}</div>
                             <div className="mt-1 text-muted-foreground">{[component.brand, component.model_no && `Model ${component.model_no}`, component.part_number && `Part ${component.part_number}`].filter(Boolean).join(" · ") || "No product identifiers"}</div>
+                            {productsQuery.data?.some((product) => product.id === component.product_id && product.lifecycle_status !== "active") && <div className="mt-1 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{productsQuery.data.find((product) => product.id === component.product_id)?.lifecycle_status === "discontinued" ? "Discontinued" : "EOL announced"}{productsQuery.data.find((product) => product.id === component.product_id)?.replacement_product_id ? ` · Replacement: ${productsQuery.data.find((product) => product.id === productsQuery.data.find((entry) => entry.id === component.product_id)?.replacement_product_id)?.part_no ?? "see Product Master"}` : ""}</div>}
                             <div className="mt-1 flex flex-wrap gap-x-3 gap-y-1 text-muted-foreground"><span>Qty: {component.qty} {component.unit}</span><span>Lead time: {component.lead_time || "—"}</span></div>
                           </div>)}
                         </div>
@@ -177,6 +211,11 @@ export default function ProjectDetail() {
               </table>
             </div>
             </Section>
+            <Panel className="mt-4" testId="project-item-alternatives">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-3"><div><h2 className="text-sm font-semibold">Product lifecycle & alternatives</h2><p className="mt-1 text-xs text-muted-foreground">Track EOL replacements without changing the original project item. Record evaluation and customer approval before adopting a replacement.</p></div><span className="rounded-full bg-muted px-2.5 py-1 text-xs">{p.item_alternatives?.length ?? 0} proposals</span></div>
+              {(p.item_alternatives ?? []).length > 0 ? <div className="divide-y divide-border/60">{p.item_alternatives!.map((alternative) => <div key={alternative.id} className="grid gap-3 px-5 py-4 md:grid-cols-[1fr_1fr_180px]"><div><div className="text-[10px] uppercase tracking-wide text-muted-foreground">Current item</div><div className="mt-1 text-sm font-medium">{alternative.source_brand} · {alternative.source_part_number || alternative.source_model_no}</div><div className="text-xs text-muted-foreground">{alternative.source_description}</div></div><div><div className="text-[10px] uppercase tracking-wide text-muted-foreground">Suggested alternative · {alternative.reason.replaceAll("_", " ")}</div><div className="mt-1 text-sm font-medium">{alternative.alternative_brand} · {alternative.alternative_part_number || alternative.alternative_model_no}</div><div className="text-xs text-muted-foreground">{alternative.alternative_description}{alternative.notes ? ` · ${alternative.notes}` : ""}</div></div><div className="grid content-start gap-1.5"><label className="text-[10px] uppercase tracking-wide text-muted-foreground">Evaluation / decision</label><Select value={alternative.status} onValueChange={(status) => updateAlternative.mutate({ alternativeId: alternative.id, status: status as ProjectItemAlternative["status"] })}><SelectTrigger className="h-8"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="proposed">Proposed</SelectItem><SelectItem value="evaluating">Evaluating</SelectItem><SelectItem value="customer_approved">Customer approved</SelectItem><SelectItem value="rejected">Rejected</SelectItem></SelectContent></Select>{alternative.status === "customer_approved" && <Button size="xs" variant="outline" onClick={() => applyAlternative.mutate(alternative.id)} disabled={applyAlternative.isPending}>Apply to project item</Button>}{alternative.status === "adopted" && <span className="text-[11px] text-emerald-700 dark:text-emerald-300">Applied. Recheck the price for future quotes.</span>}</div></div>)}</div> : <div className="px-5 py-5 text-sm text-muted-foreground">No alternatives recorded yet. Mark products as EOL in Product Master, then propose a replacement here.</div>}
+              <div className="flex flex-wrap gap-2 px-5 pb-4">{p.items.map((item, index) => <Button key={`${item.part_number}-${index}`} size="xs" variant="outline" onClick={() => { setAlternativeSourceIndex(index); setAlternativeProductId(productsQuery.data?.find((product) => product.id === item.product_id)?.replacement_product_id ?? ""); setAlternativeReason(productsQuery.data?.some((product) => product.id === item.product_id && product.lifecycle_status !== "active") ? "eol" : "other"); setAlternativeNotes(""); }}><RefreshCw className="size-3" /> Suggest for {item.part_number || item.model_no || `item ${index + 1}`}</Button>)}</div>
+            </Panel>
           </div>}
 
           <div className="grid gap-6 xl:grid-cols-12">
@@ -296,6 +335,33 @@ export default function ProjectDetail() {
           </div>
         </>
       )}
+      <Dialog open={alternativeSourceIndex !== null} onOpenChange={(open) => { if (!open) setAlternativeSourceIndex(null); }}>
+        <DialogContent className="sm:max-w-xl">
+          <DialogHeader><DialogTitle>Suggest an alternative product</DialogTitle><DialogDescription>The existing project line remains unchanged. Record a candidate, evaluate it, then track customer approval before adopting it.</DialogDescription></DialogHeader>
+          {alternativeSourceIndex !== null && p?.items[alternativeSourceIndex] && (() => {
+            const source = p.items[alternativeSourceIndex];
+            const sourceProduct = productsQuery.data?.find((product) => product.id === source.product_id);
+            const candidates = (productsQuery.data ?? []).filter((product) => product.id !== source.product_id && product.lifecycle_status !== "discontinued");
+            const recommendedId = sourceProduct?.replacement_product_id;
+            return <form className="grid gap-4" onSubmit={(event) => {
+              event.preventDefault();
+              const alternativeProduct = candidates.find((product) => product.id === alternativeProductId);
+              if (!alternativeProduct) return;
+              saveAlternative.mutate({
+                id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random().toString(36).slice(2)}`, source_item_index: alternativeSourceIndex,
+                source_product_id: source.product_id, source_brand: source.brand, source_model_no: source.model_no, source_part_number: source.part_number, source_description: source.product,
+                alternative_product_id: alternativeProduct.id, alternative_brand: alternativeProduct.brand_name, alternative_model_no: alternativeProduct.model_no, alternative_part_number: alternativeProduct.part_no, alternative_description: alternativeProduct.description,
+                status: "proposed", reason: alternativeReason, notes: alternativeNotes.trim(), created_at: new Date().toISOString(), updated_at: new Date().toISOString(),
+              });
+            }}>
+              <div className="rounded-lg border border-border bg-muted/30 p-3"><div className="text-[10px] uppercase tracking-wide text-muted-foreground">Current project item</div><div className="mt-1 text-sm font-medium">{source.brand} · {source.part_number || source.model_no}</div><div className="text-xs text-muted-foreground">{source.product}</div></div>
+              <Field label="Alternative from Product Master *"><Select value={alternativeProductId} onValueChange={setAlternativeProductId}><SelectTrigger className="w-full"><SelectValue placeholder="Select a recommended replacement" /></SelectTrigger><SelectContent>{candidates.map((product) => <SelectItem key={product.id} value={product.id}>{product.brand_name} · {product.part_no} · {product.model_no}{product.id === recommendedId ? " · Recommended" : ""}</SelectItem>)}</SelectContent></Select></Field>
+              <div className="grid gap-3 sm:grid-cols-2"><Field label="Reason"><Select value={alternativeReason} onValueChange={(value) => setAlternativeReason(value as ProjectItemAlternative["reason"])}><SelectTrigger className="w-full"><SelectValue /></SelectTrigger><SelectContent><SelectItem value="eol">End of life</SelectItem><SelectItem value="availability">Availability / lead time</SelectItem><SelectItem value="technical">Technical change</SelectItem><SelectItem value="cost">Cost improvement</SelectItem><SelectItem value="customer_request">Customer request</SelectItem><SelectItem value="other">Other</SelectItem></SelectContent></Select></Field><Field label="Technical / customer notes"><Input value={alternativeNotes} onChange={(event) => setAlternativeNotes(event.target.value)} placeholder="Compatibility, approval, or follow-up notes" /></Field></div>
+              <DialogFooter><Button type="button" variant="outline" onClick={() => setAlternativeSourceIndex(null)}>Cancel</Button><Button type="submit" disabled={!alternativeProductId || saveAlternative.isPending}><RefreshCw className="size-3.5" /> Save proposal</Button></DialogFooter>
+            </form>;
+          })()}
+        </DialogContent>
+      </Dialog>
     </div>
   );
 }

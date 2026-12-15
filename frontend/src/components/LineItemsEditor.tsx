@@ -35,17 +35,27 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
   const [editingBomIndex, setEditingBomIndex] = useState<number | null>(null);
   const [bomComponents, setBomComponents] = useState<BOMComponent[]>([]);
   const [bomComponentQtys, setBomComponentQtys] = useState<Record<number, number>>({});
-  const [bomForm, setBomForm] = useState({ model_no: "", part_number: "", product: "", lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
+  const [bomForm, setBomForm] = useState({ brand: "", model_no: "", part_number: "", product: "", lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
+  const [bomPartNumberPlacement, setBomPartNumberPlacement] = useState<"prefix" | "suffix" | "none">("prefix");
+  const [bomPartNumberEdited, setBomPartNumberEdited] = useState(false);
   const productsQuery = useQuery({ queryKey: ["products"], queryFn: () => apiGet<Product[]>("/products") });
   const brandsQuery = useQuery({ queryKey: ["brands"], queryFn: () => apiGet<Brand[]>("/brands") });
   const settingsQuery = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const products = productsQuery.data ?? [];
   const brands = brandsQuery.data ?? [];
+  const bomBrandOptions = Array.from(new Set([companyName.trim() || "Your company", ...brands.map((brand) => brand.name.trim()).filter(Boolean)]));
+  const isCompanyBomBrand = (brand: string) => brand.trim().toLocaleLowerCase() === (companyName.trim() || "Your company").toLocaleLowerCase();
+  const suggestedBomPartNumber = (modelNo: string, placement: "prefix" | "suffix" | "none" = bomPartNumberPlacement) => {
+    const model = modelNo.trim().replace(/\s+/g, "-");
+    if (!model) return "";
+    if (placement === "none") return model;
+    return placement === "prefix" ? `ATX-${model}` : `${model}-ATX`;
+  };
   const configuredUnits = settingsQuery.data?.unit_options?.length ? settingsQuery.data.unit_options : ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"];
   const unitOptions = Array.from(new Set([...configuredUnits, ...items.map((item) => item.unit).filter(Boolean), bomForm.unit].filter(Boolean)));
   const reserveBomPartNumber = useCrmMutation(
     () => apiPost<{ part_number: string }>("/products/next-bom-part-number", {}),
-    { onSuccess: ({ part_number }) => setBomForm((form) => ({ ...form, part_number })) },
+    { onSuccess: ({ part_number }) => setBomForm((form) => isCompanyBomBrand(form.brand) ? { ...form, part_number } : form) },
   );
   const set = (i: number, patch: Partial<LineItem>) =>
     onChange(items.map((it, idx) => (idx === i ? priceItem({ ...it, ...patch }, usdRate, landedFactor, eurRate) : it)));
@@ -117,17 +127,25 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
       })
       .filter(Boolean)
       .join(", ");
-    setBomForm({ model_no: "", part_number: "", product: combinedDescription, lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
+    setBomPartNumberPlacement("prefix");
+    setBomPartNumberEdited(false);
+    setBomForm({ brand: "", model_no: "", part_number: "", product: combinedDescription, lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
     setBomOpen(true);
-    reserveBomPartNumber.mutate();
   };
   const editBomLine = (index: number) => {
     const item = items[index];
     setEditingBomIndex(index);
+    setBomPartNumberPlacement(item.part_number.toLocaleUpperCase().endsWith("-ATX") ? "suffix" : "prefix");
     setBomComponents((item.bom_components ?? []).map((component) => ({ ...component, margin_percent: component.margin_percent ?? item.margin_percent })));
     setBomComponentQtys({});
-    setBomForm({ model_no: item.model_no, part_number: item.part_number, product: item.product, lead_time: item.lead_time ?? "", qty: item.qty, unit: item.unit || "Set", margin_percent: item.margin_percent, tax_percent: item.tax_percent });
+    setBomPartNumberEdited(true);
+    setBomForm({ brand: item.brand || companyName.trim() || "Your company", model_no: item.model_no, part_number: item.part_number, product: item.product, lead_time: item.lead_time ?? "", qty: item.qty, unit: item.unit || "Set", margin_percent: item.margin_percent, tax_percent: item.tax_percent });
     setBomOpen(true);
+  };
+  const changeBomBrand = (brand: string) => {
+    setBomPartNumberEdited(false);
+    setBomForm((form) => ({ ...form, brand, part_number: isCompanyBomBrand(brand) ? "" : suggestedBomPartNumber(form.model_no) }));
+    if (isCompanyBomBrand(brand)) reserveBomPartNumber.mutate();
   };
   const createBomLine = () => {
     const indices = [...selectedRows].sort((a, b) => a - b);
@@ -141,7 +159,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
     const effectiveMargin = cost > 0 ? (sell / cost - 1) * 100 : defaultMargin;
     const bom = priceItem({
       ...(editingBomIndex === null ? emptyItem(bomForm.tax_percent, effectiveMargin) : items[editingBomIndex]),
-      product_id: null, brand: companyName.trim() || "Your company", model_no: bomForm.model_no,
+      product_id: null, brand: bomForm.brand, model_no: bomForm.model_no,
       part_number: bomForm.part_number, product: bomForm.product, lead_time: bomForm.lead_time,
       qty: bomForm.qty, unit: bomForm.unit, cost_currency: "INR", cost_price: cost, margin_percent: effectiveMargin,
       tax_percent: bomForm.tax_percent, bom_components: components,
@@ -378,8 +396,10 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
           </DialogHeader>
           <div className="grid gap-4">
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field label={`${companyName || "Company"} Model No *`}><Input required value={bomForm.model_no} onChange={(e) => setBomForm({ ...bomForm, model_no: e.target.value })} data-testid={`${testId}-bom-model`} /></Field>
-              <Field label={`${companyName || "Company"} PN *`}><Input required readOnly value={bomForm.part_number} placeholder={reserveBomPartNumber.isPending ? "Generating PN..." : "ALT-001-001"} data-testid={`${testId}-bom-part`} /></Field>
+              {editingBomIndex === null ? <Field label="BOM brand *" className="sm:col-span-2"><Select value={bomForm.brand} onValueChange={changeBomBrand}><SelectTrigger className="w-full" data-testid={`${testId}-bom-brand`}><SelectValue placeholder="Select the brand for this BOM" /></SelectTrigger><SelectContent>{bomBrandOptions.map((brand) => <SelectItem key={brand} value={brand}>{brand}{isCompanyBomBrand(brand) ? " · automatic company PN" : " · custom ATX PN"}</SelectItem>)}</SelectContent></Select></Field> : <Field label="BOM brand"><Input readOnly value={bomForm.brand} data-testid={`${testId}-bom-brand`} /></Field>}
+              <Field label={`${bomForm.brand || "Selected brand"} Model No *`}><Input required disabled={!bomForm.brand} value={bomForm.model_no} onChange={(e) => setBomForm((form) => ({ ...form, model_no: e.target.value, ...(form.brand && !isCompanyBomBrand(form.brand) && !bomPartNumberEdited ? { part_number: suggestedBomPartNumber(e.target.value) } : {}) }))} data-testid={`${testId}-bom-model`} /></Field>
+              <Field label={`${bomForm.brand || "Selected brand"} PN *`}><Input required disabled={!bomForm.brand} readOnly={isCompanyBomBrand(bomForm.brand)} value={bomForm.part_number} placeholder={isCompanyBomBrand(bomForm.brand) ? (reserveBomPartNumber.isPending ? "Generating PN..." : "ALT-001-001") : "Enter custom ATX part number"} onChange={(e) => { setBomPartNumberEdited(true); setBomForm((form) => ({ ...form, part_number: e.target.value })); }} data-testid={`${testId}-bom-part`} /></Field>
+              {!!bomForm.brand && !isCompanyBomBrand(bomForm.brand) && <Field label="Custom PN format"><Select value={bomPartNumberPlacement} onValueChange={(value) => { const placement = value as "prefix" | "suffix" | "none"; setBomPartNumberPlacement(placement); setBomPartNumberEdited(false); setBomForm((form) => ({ ...form, part_number: suggestedBomPartNumber(form.model_no, placement) })); }}><SelectTrigger className="w-full" data-testid={`${testId}-bom-pn-format`}><SelectValue /></SelectTrigger><SelectContent><SelectItem value="prefix">Start with ATX (ATX-Model)</SelectItem><SelectItem value="suffix">End with ATX (Model-ATX)</SelectItem><SelectItem value="none">Nil (Model only)</SelectItem></SelectContent></Select></Field>}
               <Field label="Product / description *" className="sm:col-span-2"><Input required value={bomForm.product} onChange={(e) => setBomForm({ ...bomForm, product: e.target.value })} data-testid={`${testId}-bom-description`} /></Field>
               <Field label="Lead time"><Input value={bomForm.lead_time} onChange={(e) => setBomForm({ ...bomForm, lead_time: e.target.value })} placeholder="e.g. 4-6 weeks" data-testid={`${testId}-bom-lead-time`} /></Field>
               <Field label="Quantity of BOM sets"><Input required type="number" min={0.001} step="any" value={bomForm.qty} onChange={(e) => setBomForm({ ...bomForm, qty: num(e.target.value) })} data-testid={`${testId}-bom-quantity`} /></Field>
@@ -433,7 +453,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
           <DialogFooter>
             {editingBomIndex !== null && <Button type="button" variant="outline" className="mr-auto" onClick={revertBomToLineItems} disabled={!bomComponents.length} data-testid={`${testId}-bom-revert-to-lines`}><Undo2 className="size-3.5" /> Revert to line items</Button>}
             <Button type="button" variant="outline" onClick={() => setBomOpen(false)}>Cancel</Button>
-            <Button type="button" disabled={!bomForm.model_no.trim() || !bomForm.part_number.trim() || !bomForm.product.trim() || !Number.isFinite(bomForm.qty) || bomForm.qty <= 0 || !Number.isFinite(bomForm.tax_percent) || bomForm.tax_percent < 0 || bomForm.tax_percent > 100 || !bomComponents.length || bomComponents.some((component) => !Number.isFinite(component.qty) || component.qty <= 0 || !Number.isFinite(component.margin_percent ?? defaultMargin) || (component.margin_percent ?? defaultMargin) < 0 || (component.margin_percent ?? defaultMargin) > 1000) || (editingBomIndex === null && (reserveBomPartNumber.isPending || selectedRows.size < 2))} onClick={createBomLine} data-testid={`${testId}-bom-create-button`}>{editingBomIndex === null ? "Bundle selected lines" : "Save BOM changes"}</Button>
+            <Button type="button" disabled={!bomForm.brand.trim() || !bomForm.model_no.trim() || !bomForm.part_number.trim() || !bomForm.product.trim() || !Number.isFinite(bomForm.qty) || bomForm.qty <= 0 || !Number.isFinite(bomForm.tax_percent) || bomForm.tax_percent < 0 || bomForm.tax_percent > 100 || !bomComponents.length || bomComponents.some((component) => !Number.isFinite(component.qty) || component.qty <= 0 || !Number.isFinite(component.margin_percent ?? defaultMargin) || (component.margin_percent ?? defaultMargin) < 0 || (component.margin_percent ?? defaultMargin) > 1000) || (editingBomIndex === null && (reserveBomPartNumber.isPending || selectedRows.size < 2))} onClick={createBomLine} data-testid={`${testId}-bom-create-button`}>{editingBomIndex === null ? "Bundle selected lines" : "Save BOM changes"}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>

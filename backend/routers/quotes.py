@@ -22,6 +22,7 @@ from models.auth import UserPublic
 from routers.overview import selected_manager_owner, load_settings
 from routers.google_calendar import sync_reminder_calendar
 from lib.task_notifications import notify_task_assigned
+from lib.product_ownership import add_project_product_managers, notify_product_collaboration, product_managers_for_lines
 
 
 router = APIRouter(tags=["quotes"])
@@ -30,6 +31,7 @@ router = APIRouter(tags=["quotes"])
 async def _quote_conversation_members(doc: dict) -> list[dict]:
     """Active people attached to this quote's project or already participating in it."""
     ids = {value for value in (doc.get("owner_id"),) if value}
+    ids.update(doc.get("product_manager_ids", []))
     if doc.get("project_id"):
         project = await db.projects.find_one({"id": doc["project_id"]}, {"_id": 0, "team_member_ids": 1, "owner_id": 1})
         if project:
@@ -292,7 +294,7 @@ async def list_quotes():
 
 
 @router.post("/quotes", response_model=Quote)
-async def create_quote(body: QuoteInput):
+async def create_quote(body: QuoteInput, user: dict = Depends(current_user)):
     if not body.valid_until:
         body.valid_until = (date.fromisoformat(today_iso()) + timedelta(days=5)).isoformat()
     body.items = _priced(body.items, body)
@@ -362,6 +364,10 @@ async def create_quote(body: QuoteInput):
             await db.projects.update_one({"id": project["id"]}, {"$set": {"lead_id": body.lead_id}})
 
     body.project_id = project["id"] if project else None
+    product_managers = await product_managers_for_lines([item.model_dump() for item in body.items])
+    body.product_manager_ids = [manager["id"] for manager in product_managers]
+    if project and product_managers:
+        project, _ = await add_project_product_managers(project, product_managers, user.get("name", "A teammate"), {user["id"]})
     customer_company = project["customer_company"] if project else body.customer.customer_company
     project_name = project["name"] if project else body.customer.project_name
     q = Quote(
@@ -378,6 +384,8 @@ async def create_quote(body: QuoteInput):
         stored_quote["owner_id"] = source_owner
     await db.quotes.insert_one(stored_quote)
     await audit_created("quotes", stored_quote)
+    if product_managers:
+        await notify_product_collaboration("quote", q.id, f"{q.number} · {customer_company}", body.product_manager_ids, user.get("name", "A teammate"), {user["id"]})
     converted_status = "converted" if project else "quoted"
     if lead and lead.get("status") != converted_status:
         lead_update = {"status": converted_status}
@@ -520,19 +528,24 @@ async def email_quote(id: str, user: dict = Depends(current_user)):
 
 
 @router.put("/quotes/{id}", response_model=Quote)
-async def update_quote(id: str, body: QuoteInput):
+async def update_quote(id: str, body: QuoteInput, user: dict = Depends(current_user)):
     current = await get_or_404("quotes", id, "Quote")
     project = await project_or_400(body.project_id) if body.project_id else None
     body.items = _priced(body.items, body)
     update = body.model_dump(exclude={"lead_id"})
     if body.customer is None:
         update.pop("customer", None)
+    product_managers = await product_managers_for_lines([item.model_dump() for item in body.items])
+    new_product_manager_ids = {manager["id"] for manager in product_managers}
+    body.product_manager_ids = list(dict.fromkeys([*current.get("product_manager_ids", []), *sorted(new_product_manager_ids)]))
     if project:
         # Quote customer details are a document snapshot. Keep them editable even
         # when the quote is linked to a project; selecting a project only sets
         # the default customer snapshot and the linked project name.
         customer_company = body.customer.customer_company if body.customer else project["customer_company"]
         project_name = project["name"]
+        if product_managers:
+            project, _ = await add_project_product_managers(project, product_managers, user.get("name", "A teammate"), {user["id"]})
     elif body.customer:
         customer_company, project_name = body.customer.customer_company, body.customer.project_name
     else:
@@ -546,6 +559,7 @@ async def update_quote(id: str, body: QuoteInput):
         body.customer_id or inherited_customer_id,
     )
     update["customer_id"] = body.customer_id
+    update["product_manager_ids"] = body.product_manager_ids
     now = datetime.now(timezone.utc)
     set_values = {
         **update,
@@ -557,6 +571,9 @@ async def update_quote(id: str, body: QuoteInput):
     await db.quotes.update_one({"id": id}, {"$set": set_values})
     updated = await get_or_404("quotes", id)
     await audit_updated("quotes", current, updated)
+    newly_added_product_managers = sorted(new_product_manager_ids - set(current.get("product_manager_ids", [])))
+    if newly_added_product_managers:
+        await notify_product_collaboration("quote", id, f"{updated.get('number', '')} · {customer_company}", newly_added_product_managers, user.get("name", "A teammate"), {user["id"]})
     return Quote(**updated)
 
 

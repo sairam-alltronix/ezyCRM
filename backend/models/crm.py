@@ -57,6 +57,26 @@ class LineItem(BaseModel):
         return self
 
 
+class ProjectItemAlternative(BaseModel):
+    id: str = Field(default_factory=_id)
+    source_item_index: int = Field(ge=0)
+    source_product_id: str | None = None
+    source_brand: str = ""
+    source_model_no: str = ""
+    source_part_number: str = ""
+    source_description: str = ""
+    alternative_product_id: str | None = None
+    alternative_brand: str = ""
+    alternative_model_no: str = ""
+    alternative_part_number: str = ""
+    alternative_description: str = ""
+    status: Literal["proposed", "evaluating", "customer_approved", "rejected", "adopted"] = "proposed"
+    reason: Literal["eol", "availability", "technical", "cost", "customer_request", "other"] = "other"
+    notes: str = ""
+    created_at: datetime = Field(default_factory=_now)
+    updated_at: datetime = Field(default_factory=_now)
+
+
 class Totals(BaseModel):
     subtotal: float
     tax: float
@@ -247,6 +267,7 @@ def _production_period_sort_key(release: ProjectProductionRelease) -> tuple[int,
 class ProjectInput(BaseModel):
     business_type: Literal["trading", "manufacturing"] = "trading"
     items: list[LineItem] = Field(default_factory=list)
+    item_alternatives: list[ProjectItemAlternative] = Field(default_factory=list)
     customer_id: Optional[str] = None
     branch_location: str = ""
     division_department: str = ""
@@ -312,7 +333,7 @@ class ExecutionStep(BaseModel):
 class ProjectTeamMember(BaseModel):
     id: str
     name: str
-    role: Literal["manager", "coordinator"]
+    role: Literal["manager", "product_manager", "coordinator"]
 
 
 class ProjectSummary(Project):
@@ -347,6 +368,7 @@ class QuoteInput(BaseModel):
     duty_percent: float = Field(default=0, ge=0, le=500)
     clearing_percent: float = Field(default=0, ge=0, le=500)
     items: list[LineItem] = Field(min_length=1)
+    product_manager_ids: list[str] = Field(default_factory=list)
 
 
 class QuoteCustomer(BaseModel):
@@ -636,6 +658,8 @@ class RMA(RMAInput):
     customer_company: str = ""
     project_name: str = ""
     branch_location: str = ""
+    product_manager_ids: list[str] = Field(default_factory=list)
+    product_manager_names: list[str] = Field(default_factory=list)
     rejection_reason: str = ""
     rejection_comments: str = ""
     status: str = "awaiting_dispatch"
@@ -676,7 +700,7 @@ class ReminderOut(Reminder):
 class TaskNotification(BaseModel):
     id: str = Field(default_factory=_id)
     recipient_id: str
-    notification_type: Literal["task_assigned", "project_assigned", "lead_available", "quote_mentioned"] = "task_assigned"
+    notification_type: Literal["task_assigned", "project_assigned", "lead_available", "quote_mentioned", "product_collaboration"] = "task_assigned"
     lead_id: Optional[str] = None
     lead_company: str = ""
     lead_requirement: str = ""
@@ -692,6 +716,9 @@ class TaskNotification(BaseModel):
     quote_number: str = ""
     quote_company: str = ""
     quote_update_id: Optional[str] = None
+    collaboration_entity_type: Literal["project", "quote", "rma"] | None = None
+    collaboration_entity_id: str = ""
+    collaboration_entity_label: str = ""
     assigned_by_name: str = ""
     created_at: datetime = Field(default_factory=_now)
     read_at: Optional[datetime] = None

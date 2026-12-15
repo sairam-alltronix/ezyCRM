@@ -110,7 +110,7 @@ export default function PrintProject() {
               {p.mass_production_quantity_basis !== "total" && <Grid testId="print-project-production-releases" head={["Period", "Release quantity", "Status", "Notes"]} rows={(p.mass_production_releases ?? []).map((release) => [release.period, release.quantity, statusLabel(release.status), release.notes])} />}
             </Section>
             {projectTeam.length > 0 && <Section title="Project team members">
-              <Grid testId="print-project-team-members" head={["Member", "Role"]} rows={projectTeam.map((member) => [member.name, member.role === "manager" ? "Sales / Product Manager" : "Sales Co-Ordinator"])} />
+              <Grid testId="print-project-team-members" head={["Member", "Role"]} rows={projectTeam.map((member) => [member.name, member.role === "product_manager" ? "Product Manager" : member.role === "manager" ? "Sales Manager" : "Sales Coordinator"])} />
             </Section>}
             <Section title="Execution status">
               <Grid testId="print-project-steps" head={["Stage", "Status", "Detail"]}

@@ -7,6 +7,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.pipeline import summarize_projects
 from lib.task_notifications import notify_project_assigned
+from lib.product_ownership import product_managers_for_lines
 from models.crm import (
     PROJECT_STATUSES, LOST_REASONS, Delivery, HistoryEvent, NoteInput, ProjectProgressUpdate, ProformaInvoice, Project, ProjectInput, ProjectSummary,
     PurchaseOrder, Quote, ReminderOut, RMA, StatusUpdate,
@@ -16,7 +17,8 @@ from routers.reminders import to_out
 router = APIRouter(tags=["projects"])
 
 
-async def _project_team_member_ids(member_ids: list[str], user: dict, owner_id: str | None) -> list[str]:
+async def _project_team_member_ids(member_ids: list[str], user: dict, owner_id: str | None, product_manager_ids: set[str] | None = None) -> list[str]:
+    product_manager_ids = product_manager_ids or set()
     ids = list(dict.fromkeys(member_ids))
     if owner_id:
         owner = await db.users.find_one({"id": owner_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
@@ -25,15 +27,15 @@ async def _project_team_member_ids(member_ids: list[str], user: dict, owner_id: 
     if user.get("role") == "coordinator":
         ids = list(dict.fromkeys([*ids, user["id"], user.get("manager_id")]))
         ids = [member_id for member_id in ids if member_id]
-        allowed = {user["id"], user.get("manager_id")}
+        allowed = {user["id"], user.get("manager_id"), *product_manager_ids}
         if any(member_id not in allowed for member_id in ids):
             raise HTTPException(status_code=403, detail="Coordinators can only add themselves and their manager to a project team")
-    active = await db.users.find({"id": {"$in": ids}, "is_active": True}, {"_id": 0, "id": 1, "role": 1, "manager_id": 1}).to_list(1000)
+    active = await db.users.find({"id": {"$in": ids}, "is_active": True}, {"_id": 0, "id": 1, "role": 1, "manager_id": 1, "manager_type": 1}).to_list(1000)
     if len(active) != len(ids):
         raise HTTPException(status_code=422, detail="Project teams can include active CRM users only")
     if user.get("role") == "manager":
         ids = list(dict.fromkeys([*ids, user["id"]]))
-        allowed = {user["id"]}
+        allowed = {user["id"], *product_manager_ids}
         coordinators = await db.users.find({"manager_id": user["id"], "role": "coordinator", "is_active": True}, {"_id": 0, "id": 1}).to_list(1000)
         allowed.update(account["id"] for account in coordinators)
         if any(member_id not in allowed for member_id in ids):
@@ -43,7 +45,7 @@ async def _project_team_member_ids(member_ids: list[str], user: dict, owner_id: 
             raise HTTPException(status_code=422, detail="Project teams can include Sales / Product Managers and Sales Co-Ordinators only")
         owner_is_manager = any(account.get("id") == owner_id and account.get("role") == "manager" for account in active)
         if owner_is_manager and any(
-            (account.get("role") == "manager" and account.get("id") != owner_id)
+            (account.get("role") == "manager" and account.get("manager_type") != "product" and account.get("id") != owner_id)
             or (account.get("role") == "coordinator" and account.get("manager_id") != owner_id)
             for account in active
         ):
@@ -56,8 +58,8 @@ async def _project_workspace_owner(member_ids: list[str], existing_owner_id: str
         return existing_owner_id
     if not member_ids:
         return None
-    members = await db.users.find({"id": {"$in": member_ids}}, {"_id": 0, "id": 1, "role": 1, "manager_id": 1}).to_list(1000)
-    managers = {member["id"] for member in members if member.get("role") == "manager"}
+    members = await db.users.find({"id": {"$in": member_ids}}, {"_id": 0, "id": 1, "role": 1, "manager_id": 1, "manager_type": 1}).to_list(1000)
+    managers = {member["id"] for member in members if member.get("role") == "manager" and member.get("manager_type") != "product"}
     managers.update(member["manager_id"] for member in members if member.get("role") == "coordinator" and member.get("manager_id"))
     if len(managers) > 1:
         raise HTTPException(status_code=422, detail="A project team must belong to one Sales / Product Manager workspace")
@@ -98,7 +100,9 @@ async def create_project(body: ProjectInput, user: dict = Depends(current_user))
         raise HTTPException(status_code=422, detail="Mark the technical evaluation successful before starting mass production")
     p = Project(**body.model_dump(), number=await next_number("PRJ"), history=[HistoryEvent(status="active", note="Project created")])
     stored = stamp_owner(p.model_dump())
-    stored["team_member_ids"] = await _project_team_member_ids(body.team_member_ids, user, stored.get("owner_id"))
+    product_managers = await product_managers_for_lines([item.model_dump() for item in body.items])
+    product_manager_ids = {manager["id"] for manager in product_managers}
+    stored["team_member_ids"] = await _project_team_member_ids([*body.team_member_ids, *product_manager_ids], user, stored.get("owner_id"), product_manager_ids)
     if user.get("role") == "admin":
         stored["owner_id"] = await _project_workspace_owner(stored["team_member_ids"], stored.get("owner_id"))
     stored["customer_id"] = await resolve_customer_id(p.customer_company, stored.get("owner_id"), body.customer_id)
@@ -149,12 +153,14 @@ async def update_project(id: str, body: ProjectInput, user: dict = Depends(curre
     if body.mass_production_status != "not_started" and body.technical_evaluation_status != "successful":
         raise HTTPException(status_code=422, detail="Mark the technical evaluation successful before starting mass production")
     updates = body.model_dump()
+    product_managers = await product_managers_for_lines([item.model_dump() for item in body.items])
+    product_manager_ids = {manager["id"] for manager in product_managers}
     if user.get("role") == "coordinator":
         if set(body.team_member_ids) != set(before.get("team_member_ids", [])):
             raise HTTPException(status_code=403, detail="Only a director or manager can change the project team")
-        updates["team_member_ids"] = before.get("team_member_ids", [])
+        updates["team_member_ids"] = list(dict.fromkeys([*before.get("team_member_ids", []), *product_manager_ids]))
     else:
-        updates["team_member_ids"] = await _project_team_member_ids(body.team_member_ids, user, before.get("owner_id"))
+        updates["team_member_ids"] = await _project_team_member_ids([*body.team_member_ids, *product_manager_ids], user, before.get("owner_id"), product_manager_ids)
         if user.get("role") == "admin":
             updates["owner_id"] = await _project_workspace_owner(updates["team_member_ids"], before.get("owner_id"))
     updates["customer_id"] = await resolve_customer_id(body.customer_company, before.get("owner_id"), body.customer_id)

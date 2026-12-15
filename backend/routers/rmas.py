@@ -7,6 +7,7 @@ from fastapi import APIRouter, Depends, HTTPException
 from lib.auth import current_user
 from lib.crud import add_note, audit_created, audit_updated, delete_or_404, get_or_404, list_docs, record_audit, scoped_query, set_status, stamp_owner
 from lib.db import db
+from lib.product_ownership import add_project_product_managers, notify_product_collaboration, product_managers_for_lines
 from models.crm import HistoryEvent, NoteInput, RMA, RMAInput, StatusUpdate
 
 router = APIRouter(tags=["rma"])
@@ -41,17 +42,24 @@ async def _validate_project_link(project_id: str | None, customer_id: str) -> st
 
 
 @router.post("/rmas", response_model=RMA, status_code=201)
-async def create_rma(body: RMAInput):
+async def create_rma(body: RMAInput, user: dict = Depends(current_user)):
     customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1, "branch_location": 1})
     if not customer:
         raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
     project_name = await _validate_project_link(body.project_id, body.customer_id)
+    product_managers = await product_managers_for_lines([item.model_dump() for item in body.items])
+    if body.project_id and product_managers:
+        project = await get_or_404("projects", body.project_id, "Project")
+        await add_project_product_managers(project, product_managers, user.get("name", "A teammate"), {user["id"]})
     now = datetime.now(timezone.utc)
     rma = RMA(**body.model_dump(), project_name=project_name, customer_company=customer["company"], branch_location=customer.get("branch_location", ""), status=body.oem_rma_status, created_at=now, updated_at=now,
+              product_manager_ids=[manager["id"] for manager in product_managers], product_manager_names=[manager.get("name", "") for manager in product_managers],
               history=[HistoryEvent(status=body.oem_rma_status, note="RMA record created")])
     stored = stamp_owner(rma.model_dump())
     await db.rmas.insert_one(stored)
     await audit_created("rmas", stored, f"{rma.rma_no} · {rma.customer_company}")
+    if product_managers:
+        await notify_product_collaboration("rma", rma.id, f"RMA {rma.rma_no} · {rma.customer_company}", rma.product_manager_ids, user.get("name", "A teammate"), {user["id"]})
     return rma
 
 
@@ -68,16 +76,27 @@ async def get_rma(rma_id: str):
 
 
 @router.put("/rmas/{rma_id}", response_model=RMA)
-async def update_rma(rma_id: str, body: RMAInput):
+async def update_rma(rma_id: str, body: RMAInput, user: dict = Depends(current_user)):
     before = await get_or_404("rmas", rma_id, "RMA")
     customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1, "branch_location": 1})
     if not customer:
         raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
     project_name = await _validate_project_link(body.project_id, body.customer_id)
-    update = {**body.model_dump(), "project_name": project_name, "customer_company": customer["company"], "branch_location": customer.get("branch_location", ""), "status": body.oem_rma_status, "updated_at": datetime.now(timezone.utc)}
+    product_managers = await product_managers_for_lines([item.model_dump() for item in body.items])
+    new_manager_ids = {manager["id"] for manager in product_managers}
+    product_manager_ids = list(dict.fromkeys([*before.get("product_manager_ids", []), *sorted(new_manager_ids)]))
+    if body.project_id and product_managers:
+        project = await get_or_404("projects", body.project_id, "Project")
+        await add_project_product_managers(project, product_managers, user.get("name", "A teammate"), {user["id"]})
+    new_names = {manager["id"]: manager.get("name", "") for manager in product_managers}
+    product_manager_names = list(dict.fromkeys([*before.get("product_manager_names", []), *(new_names.get(manager_id, "") for manager_id in sorted(new_manager_ids))]))
+    update = {**body.model_dump(), "product_manager_ids": product_manager_ids, "product_manager_names": product_manager_names, "project_name": project_name, "customer_company": customer["company"], "branch_location": customer.get("branch_location", ""), "status": body.oem_rma_status, "updated_at": datetime.now(timezone.utc)}
     await db.rmas.update_one(scoped_query({"id": rma_id}), {"$set": update})
     after = await get_or_404("rmas", rma_id, "RMA")
     await audit_updated("rmas", before, after)
+    newly_added = sorted(new_manager_ids - set(before.get("product_manager_ids", [])))
+    if newly_added:
+        await notify_product_collaboration("rma", rma_id, f"RMA {after['rma_no']} · {after['customer_company']}", newly_added, user.get("name", "A teammate"), {user["id"]})
     return RMA(**after)
 
 

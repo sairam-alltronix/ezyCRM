@@ -49,6 +49,10 @@ class ProductInput(BaseModel):
     cost_currency: Literal["INR", "USD", "EUR"] = "INR"
     cost_price: float = Field(default=0, ge=0)
     bom_components: list[BOMComponent] = Field(default_factory=list)
+    lifecycle_status: Literal["active", "eol_announced", "discontinued"] = "active"
+    lifecycle_note: str = Field(default="", max_length=1000)
+    eol_date: str = Field(default="", max_length=10)
+    replacement_product_id: str | None = None
 
     @field_validator("model_no", "part_no", "description", "unit")
     @classmethod

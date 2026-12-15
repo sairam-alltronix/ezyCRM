@@ -19,6 +19,26 @@ export interface LineItem {
   tax_percent: number;
 }
 
+export interface ProjectItemAlternative {
+  id: string;
+  source_item_index: number;
+  source_product_id?: string | null;
+  source_brand: string;
+  source_model_no: string;
+  source_part_number: string;
+  source_description: string;
+  alternative_product_id?: string | null;
+  alternative_brand: string;
+  alternative_model_no: string;
+  alternative_part_number: string;
+  alternative_description: string;
+  status: "proposed" | "evaluating" | "customer_approved" | "rejected" | "adopted";
+  reason: "eol" | "availability" | "technical" | "cost" | "customer_request" | "other";
+  notes: string;
+  created_at: string;
+  updated_at: string;
+}
+
 export interface BOMComponent {
   product_id: string | null;
   brand: string;
@@ -86,6 +106,10 @@ export interface ProductInput {
   cost_currency: "INR" | "USD" | "EUR";
   cost_price: number;
   bom_components: BOMComponent[];
+  lifecycle_status: "active" | "eol_announced" | "discontinued";
+  lifecycle_note: string;
+  eol_date: string;
+  replacement_product_id?: string | null;
 }
 
 export interface Product extends ProductInput {
@@ -285,6 +309,7 @@ export interface Lead extends LeadInput {
 export interface ProjectInput {
   business_type: "trading" | "manufacturing";
   items: LineItem[];
+  item_alternatives?: ProjectItemAlternative[];
   customer_id?: string | null;
   branch_location?: string;
   division_department: string;
@@ -323,7 +348,7 @@ export interface Project extends ProjectInput {
   lost_remarks?: string;
   created_at: string;
   history: HistoryEvent[];
-  team_members?: { id: string; name: string; role: "manager" | "coordinator" }[];
+  team_members?: { id: string; name: string; role: "manager" | "product_manager" | "coordinator" }[];
 }
 
 export interface ProjectProgressUpdate {
@@ -375,6 +400,7 @@ export interface QuoteInput {
   duty_percent: number;
   clearing_percent: number;
   items: LineItem[];
+  product_manager_ids?: string[];
 }
 
 export interface QuoteRevise {
@@ -570,6 +596,8 @@ export interface RMA extends RMAInput {
   customer_company: string;
   project_name?: string;
   branch_location?: string;
+  product_manager_ids?: string[];
+  product_manager_names?: string[];
   rejection_reason?: string;
   rejection_comments?: string;
   status: string;
@@ -605,7 +633,7 @@ export interface Reminder extends ReminderInput {
 
 export interface TaskNotification {
   id: string;
-  notification_type: "task_assigned" | "project_assigned" | "lead_available" | "quote_mentioned";
+  notification_type: "task_assigned" | "project_assigned" | "lead_available" | "quote_mentioned" | "product_collaboration";
   lead_id?: string | null;
   lead_company?: string;
   lead_requirement?: string;
@@ -621,6 +649,9 @@ export interface TaskNotification {
   quote_number?: string;
   quote_company?: string;
   quote_update_id?: string | null;
+  collaboration_entity_type?: "project" | "quote" | "rma" | null;
+  collaboration_entity_id?: string;
+  collaboration_entity_label?: string;
   assigned_by_name: string;
   created_at: string;
   read_at: string | null;

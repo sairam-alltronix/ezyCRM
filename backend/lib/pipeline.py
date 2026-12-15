@@ -132,7 +132,7 @@ def compute_steps(project: dict, quotes: list[dict], pis: list[dict], pos: list[
 async def summarize_projects(projects: list[dict], owner_id: str | None = None) -> list[ProjectSummary]:
     ids = [p["id"] for p in projects]
     member_ids = list({member_id for p in projects for member_id in p.get("team_member_ids", [])})
-    members = await db.users.find({"id": {"$in": member_ids}, "is_active": True}, {"_id": 0, "id": 1, "name": 1, "role": 1}).to_list(1000) if member_ids else []
+    members = await db.users.find({"id": {"$in": member_ids}, "is_active": True}, {"_id": 0, "id": 1, "name": 1, "role": 1, "manager_type": 1}).to_list(1000) if member_ids else []
     members_by_id = {member["id"]: member for member in members}
     q = {"project_id": {"$in": ids}}
     groups: dict[str, dict[str, list[Any]]] = {i: {"q": [], "pi": [], "po": [], "d": []} for i in ids}
@@ -170,7 +170,7 @@ async def summarize_projects(projects: list[dict], owner_id: str | None = None) 
         forecast_source = "Project line items" if p.get("items") else (f"Quote {(latest_quote or {}).get('number', '')}" if latest_quote else "")
         approx_forecast_value = round(per_unit_value * forecast_quantity, 2) if per_unit_value > 0 and forecast_quantity > 0 else 0
         team_members = [
-            {"id": member_id, "name": members_by_id[member_id]["name"], "role": members_by_id[member_id]["role"]}
+            {"id": member_id, "name": members_by_id[member_id]["name"], "role": "product_manager" if members_by_id[member_id].get("manager_type") == "product" else members_by_id[member_id]["role"]}
             for member_id in p.get("team_member_ids", []) if member_id in members_by_id
         ]
         out.append(ProjectSummary(

@@ -30,6 +30,11 @@ async def next_bom_part_number():
 async def list_brands():
     # Brands and products form one company-wide catalog shared by every CRM user.
     docs = await db.brands.find({}, {"_id": 0}).sort("name", 1).to_list(5000)
+    manager_ids = {doc.get("product_manager_id") for doc in docs if doc.get("product_manager_id")}
+    managers = await db.users.find({"id": {"$in": list(manager_ids)}}, {"_id": 0, "id": 1, "name": 1}).to_list(5000) if manager_ids else []
+    manager_names = {manager["id"]: manager.get("name", "") for manager in managers}
+    for doc in docs:
+        doc["product_manager_name"] = manager_names.get(doc.get("product_manager_id"), doc.get("product_manager_name", ""))
     return [Brand(**doc) for doc in docs]
 
 
@@ -100,6 +105,8 @@ async def create_product(body: ProductInput):
         raise HTTPException(status_code=422, detail="Select a valid brand")
     if await db.products.find_one({"part_no_key": normalized(body.part_no)}, {"_id": 0, "id": 1}):
         raise HTTPException(status_code=409, detail="A product with this part number already exists in the shared catalog")
+    if body.replacement_product_id and not await db.products.find_one({"id": body.replacement_product_id}, {"_id": 0, "id": 1}):
+        raise HTTPException(status_code=422, detail="Select a valid replacement product")
     now = datetime.now(timezone.utc)
     product = Product(**body.model_dump(), brand_name=brand["name"], created_at=now, updated_at=now)
     doc = stamp_owner({**product.model_dump(), "part_no_key": normalized(product.part_no)})
@@ -116,6 +123,8 @@ async def update_product(product_id: str, body: ProductInput):
     current = await db.products.find_one({"id": product_id}, {"_id": 0})
     if not current:
         raise HTTPException(status_code=404, detail="Product not found")
+    if body.replacement_product_id and (body.replacement_product_id == product_id or not await db.products.find_one({"id": body.replacement_product_id}, {"_id": 0, "id": 1})):
+        raise HTTPException(status_code=422, detail="Select a different, valid replacement product")
     duplicate = await db.products.find_one({"part_no_key": normalized(body.part_no), "id": {"$ne": product_id}}, {"_id": 0, "id": 1})
     if duplicate:
         raise HTTPException(status_code=409, detail="A product with this part number already exists in the shared catalog")
@@ -137,7 +146,7 @@ async def delete_product(product_id: str):
     product = await db.products.find_one({"id": product_id}, {"_id": 0})
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
-    if await db.quotes.count_documents({"items.product_id": product_id}) or await db.projects.count_documents({"items.product_id": product_id}):
-        raise HTTPException(status_code=409, detail="This shared product is used by a quote or project and cannot be deleted")
+    if await db.quotes.count_documents({"items.product_id": product_id}) or await db.projects.count_documents({"items.product_id": product_id}) or await db.products.count_documents({"replacement_product_id": product_id}):
+        raise HTTPException(status_code=409, detail="This shared product is used by a quote, project, or product replacement recommendation and cannot be deleted")
     from lib.recycle_bin import move_to_recycle_bin
     return OkResult(**await move_to_recycle_bin("products", product_id, before=product, label=f"{product.get('part_no')} · {product.get('model_no')}"))
