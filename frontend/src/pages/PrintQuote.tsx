@@ -43,6 +43,8 @@ export default function PrintQuote() {
   const [priceHistoryOpen, setPriceHistoryOpen] = useState(false);
   const team = useQuery({ queryKey: ["users"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" });
   const quote = quoteQ.isError ? undefined : quoteQ.data;
+  const safeCustomerName = quote?.customer_company.replace(/[<>:"/\\|?*]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) ?? "";
+  const suggestedQuoteFilename = quote ? `${safeCustomerName || "Customer"} - ${quote.number}-R${quote.revision}` : "Quotation";
   useEffect(() => {
     if (pricingIntelligence.data?.matches.length) setPriceHistoryOpen(true);
   }, [pricingIntelligence.data?.matches.length]);
@@ -53,10 +55,24 @@ export default function PrintQuote() {
   useEffect(() => {
     if (!quote) return;
     const previousTitle = document.title;
-    const customerName = quote.customer_company.replace(/[<>:"/\\|?*]/g, " ").trim().slice(0, 80);
-    document.title = `${quote.number} - ${customerName} - ${printView === "internal" ? "Internal Sales Order Copy" : "Quotation"} - Rev ${quote.revision}`;
+    document.title = printView === "internal"
+      ? `${safeCustomerName || "Customer"} - ${quote.number}-R${quote.revision} - Internal Sales Order Copy`
+      : suggestedQuoteFilename;
     return () => { document.title = previousTitle; };
-  }, [quote?.number, quote?.customer_company, quote?.revision, printView]);
+  }, [suggestedQuoteFilename, safeCustomerName, printView, quote]);
+  const printQuote = () => {
+    if (!quote) return;
+    const previousTitle = document.title;
+    document.title = printView === "internal"
+      ? `${safeCustomerName || "Customer"} - ${quote.number}-R${quote.revision} - Internal Sales Order Copy`
+      : suggestedQuoteFilename;
+    const restoreTitle = () => {
+      document.title = previousTitle;
+      window.removeEventListener("afterprint", restoreTitle);
+    };
+    window.addEventListener("afterprint", restoreTitle);
+    window.print();
+  };
   const projQ = useQuery({
     queryKey: ["project", quote?.project_id],
     queryFn: () => apiGet<ProjectDetail>(`/projects/${quote?.project_id}`),
@@ -121,7 +137,7 @@ export default function PrintQuote() {
             </div>
             {p && <Button type="button" size="sm" variant={showProjectPlan ? "default" : "outline"} aria-pressed={showProjectPlan} data-testid="print-toggle-project-plan" onClick={() => setShowProjectPlan((visible) => !visible)}>{showProjectPlan ? "Project plan included" : "Include project plan"}</Button>}
           </div>
-          <Button className="shrink-0" data-testid="print-button" onClick={() => window.print()} disabled={!quote || pricingIntelligence.isLoading}>
+          <Button className="shrink-0" data-testid="print-button" onClick={printQuote} disabled={!quote || pricingIntelligence.isLoading}>
             <Printer className="size-4" /> Print / Save PDF
           </Button>
         </div>

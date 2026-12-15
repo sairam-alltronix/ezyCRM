@@ -110,7 +110,14 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
         qty: item.qty, unit: item.unit, cost_currency: item.cost_currency, cost_price: item.cost_price, margin_percent: item.margin_percent,
       };
     }));
-    setBomForm({ model_no: "", part_number: "", product: "", lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
+    const combinedDescription = indices
+      .map((index) => {
+        const item = items[index];
+        return item.product.trim() || item.part_number.trim() || item.model_no.trim();
+      })
+      .filter(Boolean)
+      .join(", ");
+    setBomForm({ model_no: "", part_number: "", product: combinedDescription, lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
     setBomOpen(true);
     reserveBomPartNumber.mutate();
   };

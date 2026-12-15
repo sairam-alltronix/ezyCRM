@@ -508,6 +508,7 @@ export interface PurchaseOrderLine {
 export interface PurchaseOrder extends POInput {
   id: string;
   customer_company: string;
+  customer_contact_name: string;
   project_name: string;
   status: string;
   created_at: string;

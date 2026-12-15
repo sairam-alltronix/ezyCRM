@@ -1,6 +1,8 @@
 """Customer PI / OA (INR) and OEM Purchase Orders (USD). These documents are made in the ERP;
 the CRM only records their key details and tracks status."""
 
+import re
+
 from fastapi import APIRouter, HTTPException
 
 from lib.crud import audit_created, audit_updated, delete_or_404, get_or_404, list_docs, project_or_400, set_status, stamp_owner, scoped_query
@@ -25,6 +27,17 @@ def _po_receipt_status(items, current_status: str) -> str:
     return "shipped" if current_status in {"partially_received", "received"} else current_status
 
 
+async def _po_customer_contact_name(project, pi_ref, quote_ref, customer_id: str | None) -> str:
+    name = (project or {}).get("contact_name") or ((quote_ref or {}).get("customer") or {}).get("contact_name")
+    if name:
+        return name
+    resolved_customer_id = (project or {}).get("customer_id") or (pi_ref or {}).get("customer_id") or (quote_ref or {}).get("customer_id") or customer_id
+    if not resolved_customer_id:
+        return ""
+    customer = await db.customers.find_one(scoped_query({"id": resolved_customer_id}), {"_id": 0, "contact_name": 1})
+    return (customer or {}).get("contact_name", "")
+
+
 async def _mark_quote_won(quote_id: str | None, order_reference: str) -> None:
     if not quote_id:
         return
@@ -34,6 +47,17 @@ async def _mark_quote_won(quote_id: str | None, order_reference: str) -> None:
 
 
 # ---------- PI / OA ----------
+async def _ensure_unique_oa_number(oa_number: str, exclude_id: str | None = None) -> None:
+    normalized = oa_number.strip()
+    if not normalized:
+        return
+    query = scoped_query({"oa_number": {"$regex": f"^{re.escape(normalized)}$", "$options": "i"}})
+    if exclude_id:
+        query["id"] = {"$ne": exclude_id}
+    if await db.proforma_invoices.find_one(query, {"_id": 0, "id": 1}):
+        raise HTTPException(status_code=409, detail=f"Sales Order / OA number {normalized} is already recorded")
+
+
 @router.get("/proforma-invoices", response_model=list[ProformaInvoice])
 async def list_pis():
     return [ProformaInvoice(**d) for d in await list_docs("proforma_invoices")]
@@ -41,6 +65,7 @@ async def list_pis():
 
 @router.post("/proforma-invoices", response_model=ProformaInvoice)
 async def create_pi(body: PIInput):
+    await _ensure_unique_oa_number(body.oa_number)
     project = await project_or_400(body.project_id) if body.project_id else None
     quote = await db.quotes.find_one(scoped_query({"id": body.quote_id}), {"_id": 0, "id": 1, "project_id": 1, "project_name": 1, "customer_id": 1, "customer_company": 1}) if body.quote_id else None
     if body.quote_id and not quote:
@@ -76,6 +101,7 @@ async def get_pi(id: str):
 @router.put("/proforma-invoices/{id}", response_model=ProformaInvoice)
 async def update_pi(id: str, body: PIInput):
     before = await get_or_404("proforma_invoices", id, "PI")
+    await _ensure_unique_oa_number(body.oa_number, exclude_id=id)
     project = await project_or_400(body.project_id) if body.project_id else None
     quote = await db.quotes.find_one(scoped_query({"id": body.quote_id}), {"_id": 0, "id": 1, "project_id": 1, "project_name": 1, "customer_id": 1, "customer_company": 1}) if body.quote_id else None
     if body.quote_id and not quote:
@@ -122,7 +148,7 @@ async def create_po(body: POInput):
     if body.pi_id and not pi_ref:
         raise HTTPException(status_code=422, detail="Selected customer PI is not available in this workspace")
     quote_id = body.quote_id or (pi_ref or {}).get("quote_id")
-    quote_ref = await db.quotes.find_one(scoped_query({"id": quote_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if quote_id else None
+    quote_ref = await db.quotes.find_one(scoped_query({"id": quote_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1, "customer": 1}) if quote_id else None
     if quote_id and not quote_ref:
         raise HTTPException(status_code=422, detail="Selected customer quote is not available in this workspace")
     if project and pi_ref and pi_ref.get("project_id") and pi_ref["project_id"] != project["id"]:
@@ -138,10 +164,12 @@ async def create_po(body: POInput):
     selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
     if body.customer_id and not selected_customer:
         raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
+    customer_contact_name = await _po_customer_contact_name(project, pi_ref, quote_ref, body.customer_id)
     po = PurchaseOrder(
         **{**body.model_dump(), "project_id": project["id"] if project else None, "quote_id": quote_id,
            "customer_id": (project or {}).get("customer_id") or (pi_ref or {}).get("customer_id") or (quote_ref or {}).get("customer_id") or (selected_customer or {}).get("id")},
         customer_company=(project or {}).get("customer_company") or (pi_ref or {}).get("customer_company") or (quote_ref or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
+        customer_contact_name=customer_contact_name,
         project_name=(project or {}).get("name") or (pi_ref or {}).get("project_name") or (quote_ref or {}).get("project_name", ""),
         history=[HistoryEvent(status="sent", note=f"PO {body.number} sent to {body.oem_name}")],
     )
@@ -164,7 +192,7 @@ async def update_po(id: str, body: POInput):
     if body.pi_id and not pi_ref:
         raise HTTPException(status_code=422, detail="Selected customer PI is not available in this workspace")
     quote_id = body.quote_id or (pi_ref or {}).get("quote_id")
-    quote_ref = await db.quotes.find_one(scoped_query({"id": quote_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1}) if quote_id else None
+    quote_ref = await db.quotes.find_one(scoped_query({"id": quote_id}), {"_id": 0, "id": 1, "project_id": 1, "customer_id": 1, "customer_company": 1, "project_name": 1, "customer": 1}) if quote_id else None
     if quote_id and not quote_ref:
         raise HTTPException(status_code=422, detail="Selected customer quote is not available in this workspace")
     if project and pi_ref and pi_ref.get("project_id") and pi_ref["project_id"] != project["id"]:
@@ -180,10 +208,12 @@ async def update_po(id: str, body: POInput):
     selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
     if body.customer_id and not selected_customer:
         raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
+    customer_contact_name = await _po_customer_contact_name(project, pi_ref, quote_ref, body.customer_id)
     await db.purchase_orders.update_one({"id": id}, {"$set": {
         **body.model_dump(), "project_id": project["id"] if project else None, "quote_id": quote_id,
         "customer_id": (project or {}).get("customer_id") or (pi_ref or {}).get("customer_id") or (quote_ref or {}).get("customer_id") or (selected_customer or {}).get("id"),
         "customer_company": (project or {}).get("customer_company") or (pi_ref or {}).get("customer_company") or (quote_ref or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
+        "customer_contact_name": customer_contact_name,
         "project_name": (project or {}).get("name") or (pi_ref or {}).get("project_name") or (quote_ref or {}).get("project_name", ""),
         "status": _po_receipt_status(body.items, before.get("status", "sent")),
     }})

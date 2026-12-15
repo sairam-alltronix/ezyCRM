@@ -524,6 +524,7 @@ class POInput(BaseModel):
 class PurchaseOrder(POInput):
     id: str = Field(default_factory=_id)
     customer_company: str = ""
+    customer_contact_name: str = ""
     project_name: str = ""
     status: str = "sent"
     created_at: datetime = Field(default_factory=_now)
