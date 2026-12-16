@@ -1,7 +1,7 @@
 import { Link } from "react-router-dom";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { AlertTriangle, ArrowUpRight, BarChart3, CalendarClock, Factory, FileSpreadsheet, Receipt, ShoppingBag, Truck, UserCheck, TrendingUp, Target, Sparkles, FolderKanban } from "lucide-react";
+import { AlertTriangle, ArrowUpRight, BarChart3, CalendarClock, Factory, FileSpreadsheet, Receipt, ShoppingBag, Truck, UserCheck, TrendingUp, Target, Sparkles, FolderKanban, Gavel } from "lucide-react";
 import { apiGet } from "@/lib/api";
 import type { Dashboard as DashboardData, MarginReport, MarginRow, UserPublic } from "@/lib/types";
 import { ENTITY_LABEL, ENTITY_PATH, LEAD_STATUSES, fmtDate, fmtDateTime, inrCompact, statusLabel, usd } from "@/lib/format";
@@ -14,7 +14,7 @@ import { useAuth } from "@/lib/auth";
 
 function Kpi({ label, value, hint, icon: Icon, tone, surface, testId, to }: { label: string; value: string; hint: string; icon: typeof UserCheck; tone: string; surface: string; testId: string; to: string }) {
   return (
-    <Link to={to} data-testid={testId} className={cn("group grid h-full min-w-0 min-h-[136px] grid-rows-[2rem_2.5rem_1fr] rounded-xl border px-4 py-4 shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md sm:min-h-[148px] sm:grid-rows-[2rem_2.75rem_1fr] sm:px-5", surface)}>
+    <Link to={to} data-testid={testId} className={cn("group grid h-full min-w-0 min-h-[116px] grid-rows-[1.75rem_2.25rem_1fr] rounded-xl border px-4 py-3 shadow-sm transition-all duration-150 hover:-translate-y-0.5 hover:shadow-md sm:min-h-[124px] sm:grid-rows-[1.75rem_2.5rem_1fr] sm:px-4", surface)}>
       <div className="flex min-w-0 items-start justify-between gap-2 text-[10px] font-medium uppercase leading-4 tracking-[0.12em] text-muted-foreground sm:text-[11px] sm:tracking-[0.15em]">
         {label}
         <Icon className={cn("size-4 shrink-0", tone)} />
@@ -98,28 +98,49 @@ export default function Dashboard() {
           </label>}
         </div>}
       />
-      <div className="mb-4 grid grid-cols-1 gap-3 sm:mb-6 sm:grid-cols-2 xl:grid-cols-4" data-testid="kpi-ribbon">
+      <section className="mb-5" aria-labelledby="overview-pipeline-heading" data-testid="overview-pipeline-section">
+        <div className="mb-2"><h2 id="overview-pipeline-heading" className="text-sm font-semibold">Sales & project pipeline</h2><p className="mt-0.5 text-xs text-muted-foreground">Live opportunities, project forecasts, and open bids.</p></div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-5" data-testid="kpi-ribbon">
         <Kpi testId="kpi-open-leads" to="/leads" label="Open leads" value={d ? String(d.leads_open) : "—"} hint={`${totalLeads} total in funnel`} icon={UserCheck} tone="text-sky-600 dark:text-sky-300" surface="border-sky-500/25 bg-sky-500/[0.06] hover:border-sky-500/45" />
         <Kpi testId="kpi-active-projects" to="/projects" label="Projects" value={d ? String(d.projects_active) : "—"} hint="Active projects" icon={FolderKanban} tone="text-violet-600 dark:text-violet-300" surface="border-violet-500/25 bg-violet-500/[0.06] hover:border-violet-500/45" />
+        <Kpi testId="kpi-tenders" to="/tenders" label="Open bids / tenders" value={d ? String(Object.entries(d.tenders_by_status).filter(([status]) => !["won", "awarded", "lost", "cancelled"].includes(status)).reduce((total, [, count]) => total + count, 0)) : "—"} hint={d ? `${inrCompact(d.open_tender_value_inr)} estimated value` : "Tender pipeline"} icon={Gavel} tone="text-fuchsia-600 dark:text-fuchsia-300" surface="border-fuchsia-500/25 bg-fuchsia-500/[0.06] hover:border-fuchsia-500/45" />
         <Kpi testId="kpi-project-forecast-value" to="/projects" label="Project forecast value" value={d ? inrCompact(d.projects_forecast_value_inr) : "—"} hint="Combined indicative value of active projects" icon={FolderKanban} tone="text-teal-600 dark:text-teal-300" surface="border-teal-500/25 bg-teal-500/[0.06] hover:border-teal-500/45" />
         <Kpi testId="kpi-quotes-open" to="/quotes" label="Quotes in play" value={d ? inrCompact(d.quotes_open_value_inr) : "—"} hint={d ? `${inrCompact(d.quotes_won_value_inr)} won` : "INR"} icon={FileSpreadsheet} tone="text-amber-600 dark:text-amber-300" surface="border-amber-500/25 bg-amber-500/[0.07] hover:border-amber-500/45" />
+      </div>
+      </section>
+      <section className="mb-5" aria-labelledby="overview-operations-heading" data-testid="overview-operations-section">
+        <div className="mb-2"><h2 id="overview-operations-heading" className="text-sm font-semibold">Orders & delivery</h2><p className="mt-0.5 text-xs text-muted-foreground">Receivables, supplier commitments, shipments, and items requiring attention.</p></div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="kpi-ribbon-operations">
         <Kpi testId="kpi-pi-outstanding" to="/proforma-invoices" label="PI receivable" value={d ? inrCompact(d.pi_outstanding_inr) : "—"} hint="Balance due from customers" icon={Receipt} tone="text-orange-600 dark:text-orange-300" surface="border-orange-500/25 bg-orange-500/[0.06] hover:border-orange-500/45" />
         <Kpi testId="kpi-po-open" to="/purchase-orders" label="Open OEM POs" value={d ? usd(d.po_open_value_usd) : "—"} hint={d ? `${d.po_open_count} POs awaiting material` : "USD"} icon={ShoppingBag} tone="text-emerald-600 dark:text-emerald-300" surface="border-emerald-500/25 bg-emerald-500/[0.06] hover:border-emerald-500/45" />
         <Kpi testId="kpi-in-transit" to="/deliveries" label="In transit" value={d ? String(d.deliveries_in_transit) : "—"} hint="Dispatched shipments" icon={Truck} tone="text-indigo-600 dark:text-indigo-300" surface="border-indigo-500/25 bg-indigo-500/[0.06] hover:border-indigo-500/45" />
         <Kpi testId="kpi-reminders" to="/reminders" label="Needs attention" value={d ? String(d.reminders_overdue + d.reminders_today) : "—"} hint={d ? `${d.reminders_overdue} overdue · ${d.reminders_today} today` : "Reminders"} icon={AlertTriangle} tone="text-rose-600 dark:text-rose-300" surface="border-rose-500/25 bg-rose-500/[0.06] hover:border-rose-500/45" />
       </div>
-      {user.role !== "coordinator" && <div className="mb-4 grid grid-cols-1 gap-3 sm:mb-6 sm:grid-cols-2 xl:grid-cols-4" data-testid="dashboard-financial-kpis">
+      </section>
+      {user.role !== "coordinator" && <section className="mb-5" aria-labelledby="overview-financial-heading" data-testid="overview-financial-section">
+        <div className="mb-2"><h2 id="overview-financial-heading" className="text-sm font-semibold">Commercial performance</h2><p className="mt-0.5 text-xs text-muted-foreground">Order booking, won value, and target progress.</p></div>
+      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 xl:grid-cols-4" data-testid="dashboard-financial-kpis">
         <Kpi testId="kpi-order-booking" to="/proforma-invoices" label="Order booking" value={d ? inrCompact(d.order_booking_value_inr) : "—"} hint="Customer PO value from PI / OA-SO · cancelled orders excluded" icon={FileSpreadsheet} tone="text-amber-600 dark:text-amber-300" surface="border-amber-500/25 bg-amber-500/[0.06] hover:border-amber-500/45" />
         <Kpi testId="kpi-won-quote-value" to="/quotes" label="Won quote value" value={d ? inrCompact(d.quotes_won_value_inr) : "—"} hint="Linked customer PO / OA-SO value when recorded · incl. GST" icon={Receipt} tone="text-sky-600 dark:text-sky-300" surface="border-sky-500/25 bg-sky-500/[0.06] hover:border-sky-500/45" />
         <Kpi testId="kpi-won-quote-margin" to="/quotes" label="Won quote gross margin" value={d ? inrCompact(d.won_quote_margin_inr) : "—"} hint="Linked order value less saved quote costs · excl. GST" icon={TrendingUp} tone="text-emerald-600 dark:text-emerald-300" surface="border-emerald-500/25 bg-emerald-500/[0.06] hover:border-emerald-500/45" />
         <Kpi testId="kpi-sales-target" to="/settings" label="Monthly order target" value={d?.monthly_target_inr == null ? "Not set" : inrCompact(d.monthly_target_inr)} hint={d?.target_achievement_percent == null ? "Set manager targets in Settings" : `${inrCompact(d.monthly_order_booking_inr)} booked this month · ${d.target_achievement_percent.toFixed(1)}% achieved`} icon={Target} tone="text-violet-600 dark:text-violet-300" surface="border-violet-500/25 bg-violet-500/[0.06] hover:border-violet-500/45" />
-      </div>}
+      </div></section>}
 
       <Panel className="mb-5 grid overflow-hidden divide-y divide-border border-primary/15 bg-gradient-to-r from-primary/[0.06] via-card to-sky-500/[0.04] sm:grid-cols-2 sm:divide-x sm:divide-y-0 xl:grid-cols-4" testId="dashboard-business-pulse">
-        <Link to="/reports/lost" className="p-4 transition-colors hover:bg-background/30"><div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Lost & cancelled</div><div className="mt-1 font-mono text-xl font-semibold">{d ? d.lost_leads_count + d.lost_quotes_count + d.cancelled_projects_count : "—"}</div><div className="mt-1 text-xs text-muted-foreground">{d ? `${d.lost_leads_count} leads · ${d.lost_quotes_count} quotes · ${d.cancelled_projects_count} projects` : "Closed outcomes"}</div></Link>
+        <Link to="/reports/lost" className="p-4 transition-colors hover:bg-background/30"><div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Lost & cancelled</div><div className="mt-1 font-mono text-xl font-semibold">{d ? d.lost_leads_count + d.lost_quotes_count + d.cancelled_projects_count + d.lost_tenders_count : "—"}</div><div className="mt-1 text-xs text-muted-foreground">{d ? `${d.lost_leads_count} leads · ${d.lost_quotes_count} quotes · ${d.cancelled_projects_count} projects · ${d.lost_tenders_count} tenders` : "Closed outcomes"}</div></Link>
         <Link to="/reports/lost" className="p-4 transition-colors hover:bg-background/30"><div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{user.role === "coordinator" ? "Loss patterns" : "Lost pipeline value"}</div><div className="mt-1 font-mono text-xl font-semibold text-amber-400">{user.role === "coordinator" ? "Review insights" : d ? inrCompact(d.lost_pipeline_value_inr) : "—"}</div><div className="mt-1 text-xs text-muted-foreground">{user.role === "coordinator" ? "See which follow-ups can prevent repeat losses" : "Estimated / quoted value across recorded losses"}</div></Link>
         <Link to="/quotes" className="p-4 transition-colors hover:bg-background/30"><div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">Decisions pending</div><div className="mt-1 font-mono text-xl font-semibold">{d ? d.quotes_awaiting_response.length : "—"}</div><div className="mt-1 text-xs text-muted-foreground">Sent quotes and negotiations awaiting customer response</div></Link>
         <Link to="/analytics" className="p-4 transition-colors hover:bg-background/30"><div className="text-[10px] font-semibold uppercase tracking-wider text-muted-foreground">{user.role === "coordinator" ? "Team focus" : "Actual revenue tracked"}</div><div className="mt-1 font-mono text-xl font-semibold text-emerald-400">{user.role === "coordinator" ? "Project momentum" : d?.actual_revenue_inr == null ? "Not tracked" : inrCompact(d.actual_revenue_inr)}</div><div className="mt-1 text-xs text-muted-foreground">{user.role === "coordinator" ? "Check your assigned tasks and team priorities" : "From posted sales invoices"}</div></Link>
+      </Panel>
+
+      <Panel className="mb-6 overflow-hidden" testId="dashboard-tenders">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-5 py-4">
+          <div><h2 className="text-base font-semibold">Bid / Tender pipeline</h2><p className="mt-1 text-xs text-muted-foreground">Upcoming due dates and opening dates across your authorized workspace.</p></div>
+          <Link to="/tenders" className="text-xs font-semibold text-primary hover:underline">Open Bid / Tenders</Link>
+        </div>
+        {d?.tenders_due_soon.length ? <div className="divide-y divide-border">{d.tenders_due_soon.map((tender) => <Link key={tender.id} to="/tenders" className="grid gap-2 px-5 py-3 transition-colors hover:bg-muted/30 sm:grid-cols-[1.1fr_1.5fr_1fr_1fr_1fr] sm:items-center">
+          <span className="font-mono text-xs font-semibold text-primary">{tender.tender_number}</span><span className="min-w-0 text-sm"><span className="block truncate font-medium">{tender.customer_company}</span><span className="block truncate text-xs text-muted-foreground">{tender.project_name || tender.quote_number || "No project linked"}</span></span><span className="text-xs"><span className="text-muted-foreground">Due </span>{tender.due_date || "Not set"}</span><span className="text-xs"><span className="text-muted-foreground">Opening </span>{tender.bid_opening_date || "Not set"}</span><span className="flex items-center justify-between gap-2 text-xs"><StatusBadge status={tender.status} /><span className="font-mono text-muted-foreground">{inrCompact(tender.estimated_value)}</span></span>
+        </Link>)}</div> : <div className="p-5 text-sm text-muted-foreground">No open tenders are due in the next 30 days.</div>}
       </Panel>
 
       {d?.coaching && <Panel className="mb-6 overflow-hidden border-primary/20 bg-gradient-to-br from-primary/[0.06] via-card to-card" testId="dashboard-sales-coach">

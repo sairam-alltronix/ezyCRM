@@ -23,6 +23,7 @@ const ENTITY_FILTERS = [
   { key: "all", label: "All types" },
   { key: "lead", label: "Leads" },
   { key: "quote", label: "Quotes" },
+  { key: "tender", label: "Bid / Tenders" },
   { key: "project", label: "Projects" },
 ] as const;
 

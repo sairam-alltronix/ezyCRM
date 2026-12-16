@@ -102,6 +102,18 @@ export default function PrintQuote() {
   const grand = Math.round(exact);
   const roundOff = grand - exact;
   const totalQty = quote?.items.reduce((a, i) => a + i.qty, 0) ?? 0;
+  const importedBaseCostInr = quote ? quote.items.reduce((total, item) => {
+    const importedCost = (cost: { cost_price: number; cost_currency: "INR" | "USD" | "EUR" }) => cost.cost_currency === "USD"
+      ? cost.cost_price * quote.usd_rate
+      : cost.cost_currency === "EUR" ? cost.cost_price * quote.eur_rate : 0;
+    if (item.bom_components?.length) {
+      return total + item.bom_components.reduce((sum, component) => sum + importedCost(component) * component.qty * item.qty, 0);
+    }
+    return total + importedCost(item) * item.qty;
+  }, 0) : 0;
+  const freightCostInr = importedBaseCostInr * (quote?.freight_percent || 0) / 100;
+  const dutyCostInr = importedBaseCostInr * (1 + (quote?.freight_percent || 0) / 100) * (quote?.duty_percent || 0) / 100;
+  const clearingCostInr = importedBaseCostInr * (1 + (quote?.freight_percent || 0) / 100) * (1 + (quote?.duty_percent || 0) / 100) * (quote?.clearing_percent || 0) / 100;
   const currencyAmount = (amount: number, currency: "INR" | "USD" | "EUR") => new Intl.NumberFormat("en-IN", {
     style: "currency", currency, minimumFractionDigits: 2, maximumFractionDigits: 2,
   }).format(amount || 0);
@@ -184,6 +196,12 @@ export default function PrintQuote() {
                 <div className="border-r border-slate-400 p-3"><div className="text-slate-500">Quote subtotal (ex GST)</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.subtotal)}</div></div>
                 <div className="border-r border-slate-400 p-3"><div className="text-slate-500">GST</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.tax)}</div></div>
                 <div className="p-3"><div className="text-slate-500">Quote total (incl GST)</div><div className="mt-1 font-mono font-semibold">₹ {n2(grand)}</div></div>
+              </div>
+              <div className="grid grid-cols-3 border-b border-slate-500 bg-amber-50/50 text-[9px]" data-testid="sales-order-landed-charges">
+                <div className="border-r border-slate-300 px-3 py-2" data-testid="sales-order-freight"><div className="text-slate-600">Estimated freight ({n2(quote.freight_percent)}%)</div><div className="mt-0.5 font-mono font-semibold">INR {n2(freightCostInr)}</div></div>
+                <div className="border-r border-slate-300 px-3 py-2" data-testid="sales-order-duty"><div className="text-slate-600">Estimated customs duty ({n2(quote.duty_percent)}%)</div><div className="mt-0.5 font-mono font-semibold">INR {n2(dutyCostInr)}</div></div>
+                <div className="px-3 py-2" data-testid="sales-order-clearing"><div className="text-slate-600">Estimated clearing ({n2(quote.clearing_percent)}%)</div><div className="mt-0.5 font-mono font-semibold">INR {n2(clearingCostInr)}</div></div>
+                <div className="col-span-3 border-t border-slate-300 px-3 py-1.5 text-slate-500">These charges are included in landed product costs above; they are not additional customer charges.</div>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-[9px]" data-testid="sales-order-items-table">

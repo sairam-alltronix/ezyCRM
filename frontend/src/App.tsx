@@ -27,6 +27,7 @@ const UserGuide = lazy(() => import("@/pages/UserGuide"));
 const ProductMaster = lazy(() => import("@/pages/ProductMaster"));
 const BrandReport = lazy(() => import("@/pages/BrandReport"));
 const LostReport = lazy(() => import("@/pages/LostReport"));
+const Tenders = lazy(() => import("@/pages/Tenders"));
 const Customers = lazy(() => import("@/pages/Customers"));
 const CustomerDetail = lazy(() => import("@/pages/CustomerDetail"));
 const CompanyDetail = lazy(() => import("@/pages/CompanyDetail"));
@@ -63,6 +64,7 @@ export default function App() {
           <Route path="customers" element={<Customers />} />
           <Route path="/projects" element={<Projects />} />
           <Route path="/projects/:id" element={<ProjectDetail />} />
+          <Route path="/tenders" element={<Tenders />} />
           <Route path="/quotes" element={<Quotes />} />
           <Route path="/quotes/new" element={<NewQuote />} />
           <Route path="/product-master" element={<ProductMaster />} />

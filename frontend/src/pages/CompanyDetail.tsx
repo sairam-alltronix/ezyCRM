@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, Building2, Printer } from "lucide-react";
 import { apiGet } from "@/lib/api";
-import type { Company, Customer, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder, RMA } from "@/lib/types";
+import type { Company, Customer, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder, RMA, Tender, Delivery } from "@/lib/types";
 import { EmptyState, PageHeader, Panel } from "@/components/Field";
 import { buttonVariants } from "@/components/ui/button";
 import { fmtDate, inr, statusLabel, usd } from "@/lib/format";
@@ -21,6 +21,8 @@ export default function CompanyDetail() {
   const pisQ = useQuery({ queryKey: ["pis"], queryFn: () => apiGet<ProformaInvoice[]>("/proforma-invoices") });
   const posQ = useQuery({ queryKey: ["pos"], queryFn: () => apiGet<PurchaseOrder[]>("/purchase-orders") });
   const rmasQ = useQuery({ queryKey: ["rmas"], queryFn: () => apiGet<RMA[]>("/rmas") });
+  const tendersQ = useQuery({ queryKey: ["tenders"], queryFn: () => apiGet<Tender[]>("/tenders") });
+  const deliveriesQ = useQuery({ queryKey: ["deliveries"], queryFn: () => apiGet<Delivery[]>("/deliveries") });
   const company = companiesQ.data?.find((entry) => entry.id === id);
   const contacts = (customersQ.data ?? []).filter((entry) => entry.company_id === id || (!entry.company_id && entry.company.trim().toLowerCase() === company?.name.trim().toLowerCase()));
   const contactIds = new Set(contacts.map((entry) => entry.id));
@@ -30,16 +32,18 @@ export default function CompanyDetail() {
   const pis = (pisQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || Boolean(entry.project_id && projectIds.has(entry.project_id)));
   const pos = (posQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || projectIds.has(entry.project_id ?? ""));
   const rmas = (rmasQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id) || Boolean(entry.project_id && projectIds.has(entry.project_id)));
+  const tenders = (tendersQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || Boolean(entry.project_id && projectIds.has(entry.project_id)) || entry.customer_company.trim().toLowerCase() === company?.name.trim().toLowerCase());
+  const deliveries = (deliveriesQ.data ?? []).filter((entry) => contactIds.has(entry.customer_id ?? "") || Boolean(entry.project_id && projectIds.has(entry.project_id)) || entry.customer_company.trim().toLowerCase() === company?.name.trim().toLowerCase());
   const loading = companiesQ.isLoading || customersQ.isLoading || projectsQ.isLoading;
   if (!company) return <div><Link to="/customers" className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft className="size-3"/> Customer Master</Link><Panel><EmptyState text={loading ? "Loading company..." : "Company not found or unavailable."}/></Panel></div>;
   const departments = [...new Set(contacts.map((contact) => contact.division_department.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const stats = [
-    ["Contacts", contacts.length], ["Departments", departments.length], ["Projects", projects.length], ["Quotes", quotes.length],
+    ["Contacts", contacts.length], ["Departments", departments.length], ["Projects", projects.length], ["Quotes", quotes.length], ["Bid / Tenders", tenders.length], ["Deliveries", deliveries.length],
   ];
   return <div className="grid gap-5">
     <Link to="/customers" className="inline-flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft className="size-3"/> Customer Master</Link>
     <PageHeader eyebrow="Company account" title={company.name} subtitle="Company-wide contacts, departments, projects, quotations and order records." actions={<div className="flex gap-2"><Link to={`/print/company/${company.id}`} target="_blank" className={buttonVariants({ variant: "default", size: "sm" })} data-testid="company-print-report"><Printer className="size-4"/> Print report</Link><Link to="/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>Customer Master</Link></div>}/>
-    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">{stats.map(([label, value]) => <Panel key={label} className="p-4"><div className="text-xs text-muted-foreground">{label}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div></Panel>)}</div>
+    <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{stats.map(([label, value]) => <Panel key={label} className="p-4"><div className="text-xs text-muted-foreground">{label}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div></Panel>)}</div>
     <Panel>
       <div className="flex items-center justify-between border-b border-border px-5 py-3"><div><h2 className="text-sm font-semibold">Contacts and departments</h2><p className="mt-1 text-xs text-muted-foreground">Company records with their contact and billing details.</p></div><Building2 className="size-4 text-primary"/></div>
       <DataTable headings={["Customer ID", "Contact", "Branch / location", "Department", "Segment", "Email", "Phone", "GSTIN", "Billing address"]} minWidth="min-w-[1250px]">
@@ -60,5 +64,9 @@ export default function CompanyDetail() {
       <Panel><div className="border-b border-border px-4 py-3 text-sm font-semibold">OEM purchase orders ({pos.length})</div>{pos.map((po) => <div key={po.id} className="flex items-center justify-between gap-3 border-b border-border/70 px-4 py-3 text-xs last:border-0"><Link to={`/projects/${po.project_id}`} className="font-mono text-primary hover:underline">{po.number}</Link><span className="min-w-0 flex-1 truncate">{po.oem_name} · {po.project_name}</span><span>{statusLabel(po.status)}</span><span className="font-mono">{usd(po.amount)}</span></div>)}{!pos.length && <EmptyState text="No OEM purchase orders."/>}</Panel>
     </div>
     <Panel><div className="border-b border-border px-4 py-3 text-sm font-semibold">RMA service records ({rmas.length})</div>{rmas.map((rma) => <div key={rma.id} className="flex flex-wrap items-center gap-3 border-b border-border/70 px-4 py-3 text-xs last:border-0"><Link to={`/rmas/${rma.id}`} className="font-mono text-primary hover:underline">{rma.rma_no}</Link><span className="min-w-0 flex-1 truncate">{rma.branch_location || "Branch not specified"} · {rma.project_name || "No project linked"} · {rma.oem_brand}</span><span>{statusLabel(rma.oem_rma_status)}</span><span className="text-muted-foreground">ETA {fmtDate(rma.expected_delivery_date)}</span></div>)}{!rmas.length && <EmptyState text="No company RMA records."/>}</Panel>
+    <div className="grid gap-5 xl:grid-cols-2">
+      <Panel><div className="border-b border-border px-4 py-3 text-sm font-semibold">Bid / Tenders ({tenders.length})</div>{tenders.map((tender) => <div key={tender.id} className="flex flex-wrap items-center gap-3 border-b border-border/70 px-4 py-3 text-xs last:border-0"><Link to="/tenders" className="font-mono text-primary hover:underline">{tender.tender_number}</Link><span className="min-w-0 flex-1 truncate">{tender.project_name || tender.quote_number || "No project linked"}</span><span>{statusLabel(tender.status)}</span><span className="text-muted-foreground">Due {fmtDate(tender.due_date)}</span><span className="font-mono">{tender.status === "lost" ? tender.lost_reason || "Lost reason not recorded" : tender.award_document_number ? `${tender.award_document_type || "Award"} ${tender.award_document_number}` : ""}</span></div>)}{!tenders.length && <EmptyState text="No company Bid / Tender records."/>}</Panel>
+      <Panel><div className="border-b border-border px-4 py-3 text-sm font-semibold">Deliveries ({deliveries.length})</div>{deliveries.map((delivery) => <div key={delivery.id} className="flex flex-wrap items-center gap-3 border-b border-border/70 px-4 py-3 text-xs last:border-0"><Link to="/deliveries" className="font-mono text-primary hover:underline">{delivery.tracking_number || delivery.number}</Link><span className="min-w-0 flex-1 truncate">{delivery.project_name || delivery.description || "Delivery"}</span><span>{statusLabel(delivery.status)}</span><span className="text-muted-foreground">{delivery.delivered_date ? `Delivered ${fmtDate(delivery.delivered_date)}` : `ETA ${fmtDate(delivery.expected_date)}`}</span><span className="font-mono">{delivery.invoice_number}</span></div>)}{!deliveries.length && <EmptyState text="No company delivery records."/>}</Panel>
+    </div>
   </div>;
 }

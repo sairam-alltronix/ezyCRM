@@ -15,7 +15,7 @@ from lib.db import db
 
 RECYCLEABLE_COLLECTIONS = {
     "leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries",
-    "rmas", "invoices", "companies", "customers", "brands", "products", "users", "attachments", "reminders",
+    "rmas", "invoices", "companies", "customers", "brands", "products", "users", "attachments", "reminders", "tenders",
 }
 
 

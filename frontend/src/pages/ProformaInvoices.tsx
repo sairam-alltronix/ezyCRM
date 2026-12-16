@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiGet, downloadExcel } from "@/lib/api";
-import type { Customer, ProjectSummary, ProformaInvoice, PurchaseOrder, UserPublic } from "@/lib/types";
+import type { Customer, ProjectSummary, ProformaInvoice, PurchaseOrder, Tender, UserPublic } from "@/lib/types";
 import { PI_STATUSES, fmtDate, inr, statusLabel } from "@/lib/format";
 import { EmptyState, PageHeader, Panel } from "@/components/Field";
 import { StatusMenu } from "@/components/StatusBadge";
@@ -23,12 +23,14 @@ export default function ProformaInvoices() {
   const customersQ = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers") });
   const posQ = useQuery({ queryKey: ["pos"], queryFn: () => apiGet<PurchaseOrder[]>("/purchase-orders") });
   const projectsQ = useQuery({ queryKey: ["projects"], queryFn: () => apiGet<ProjectSummary[]>("/projects") });
+  const tendersQ = useQuery({ queryKey: ["tenders"], queryFn: () => apiGet<Tender[]>("/tenders") });
   const salespeopleQ = useQuery({ queryKey: ["salespeople"], queryFn: () => apiGet<UserPublic[]>("/auth/salespeople") });
   const settingsQ = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const purchaseOrders = posQ.data ?? [];
   const purchaseOrdersForPi = (piId: string) => purchaseOrders.filter((po) => po.pi_id === piId);
   const customersById = new Map((customersQ.data ?? []).map((customer) => [customer.id, customer]));
   const projectsById = new Map((projectsQ.data ?? []).map((project) => [project.id, project]));
+  const tendersById = new Map((tendersQ.data ?? []).map((tender) => [tender.id, tender]));
   const [filter, setFilter] = useState("all");
   const [search, setSearch] = useState("");
   const [showReportOptions, setShowReportOptions] = useState(false);
@@ -50,7 +52,7 @@ export default function ProformaInvoices() {
   const resetReport = () => { setCustomerFilter("all"); setProjectFilter("all"); setDocumentFilter("all"); setSalespersonFilter("all"); setFromDate(""); setToDate(""); setSearch(""); setFilter("all"); };
   const reportFilterSummary = [filter !== "all" ? `Status: ${statusLabel(filter)}` : "", customerFilter !== "all" ? `Customer: ${customersQ.data?.find((c) => c.id === customerFilter)?.company ?? "Selected"}` : "", projectFilter !== "all" ? `Project: ${projectsById.get(projectFilter)?.name ?? "Selected"}` : "", documentFilter !== "all" ? `Type: ${documentFilter === "pi" ? "Proforma invoice" : "Sales Order / OA"}` : "", salespersonFilter !== "all" ? `Manager: ${salespersonFilter === "unassigned" ? "Unassigned" : salespeopleQ.data?.find((person) => person.id === salespersonFilter)?.name ?? "Selected"}` : "", fromDate || toDate ? `Date: ${fromDate || "Any"} to ${toDate || "Any"}` : "", search ? `Search: ${search}` : ""].filter(Boolean);
   const exportReport = async () => {
-    try { await downloadExcel("EzyCRM_Customer_PI_OA_Report", [{ name: "Customer orders", headers: ["Document type", "Document number", "Document date", "Status", "Customer", "Project", "Sales / Product Manager", "Customer PO", "Customer PO date", "OA number", "OA date", "Order value (INR)", "PI received (INR)", "PI balance (INR)", "Payment terms", "Expected delivery", "Notes"], rows: rows.map((x) => [(x.document_type ?? "pi").toUpperCase(), (x.document_type ?? "pi") === "oa" ? x.oa_number : x.number, (x.document_type ?? "pi") === "oa" ? x.oa_date : x.pi_date, statusLabel(x.status), x.customer_company, x.project_name, x.project_id ? salespeopleQ.data?.find((person) => person.id === projectsById.get(x.project_id ?? "")?.owner_id)?.name ?? "Unassigned" : "Unassigned", x.customer_po_number, x.customer_po_date, x.oa_number, x.oa_date, x.oa_amount || x.amount, (x.document_type ?? "pi") === "oa" ? "" : x.amount_received, (x.document_type ?? "pi") === "oa" ? "" : Math.max(x.amount - x.amount_received, 0), x.payment_terms, x.expected_delivery_date, x.notes]) }]); }
+    try { await downloadExcel("EzyCRM_Customer_PI_OA_Report", [{ name: "Customer orders", headers: ["Document type", "Document number", "Document date", "Status", "Customer", "Project", "Bid / Tender", "Sales / Product Manager", "Customer PO", "Customer PO date", "OA number", "OA date", "Order value (INR)", "PI received (INR)", "PI balance (INR)", "Payment terms", "Expected delivery", "Notes"], rows: rows.map((x) => [(x.document_type ?? "pi").toUpperCase(), (x.document_type ?? "pi") === "oa" ? x.oa_number : x.number, (x.document_type ?? "pi") === "oa" ? x.oa_date : x.pi_date, statusLabel(x.status), x.customer_company, x.project_name, tendersById.get(x.tender_id ?? "")?.tender_number ?? "", x.project_id ? salespeopleQ.data?.find((person) => person.id === projectsById.get(x.project_id ?? "")?.owner_id)?.name ?? "Unassigned" : "Unassigned", x.customer_po_number, x.customer_po_date, x.oa_number, x.oa_date, x.oa_amount || x.amount, (x.document_type ?? "pi") === "oa" ? "" : x.amount_received, (x.document_type ?? "pi") === "oa" ? "" : Math.max(x.amount - x.amount_received, 0), x.payment_terms, x.expected_delivery_date, x.notes]) }]); }
     catch (error) { toast.error(error instanceof Error ? error.message : "Could not export report."); }
   };
   const outstanding = all.filter((x) => (x.document_type ?? "pi") === "pi" && !["paid", "cancelled"].includes(x.status)).reduce((a, x) => a + Math.max(x.amount - x.amount_received, 0), 0);
@@ -121,6 +123,7 @@ export default function ProformaInvoices() {
                   {x.project_id ? <Link to={`/projects/${x.project_id}`} className="font-medium hover:text-sky-300">{x.customer_company || x.project_name}</Link> : <span className="font-medium">{x.customer_company || "No project linked"}</span>}
                   {customersById.get(x.customer_id ?? "")?.division_department && <div className="max-w-48 truncate text-xs text-muted-foreground" title={customersById.get(x.customer_id ?? "")?.division_department}>{customersById.get(x.customer_id ?? "")?.division_department}</div>}
                   <div className="max-w-40 truncate text-xs text-muted-foreground" title={x.payment_terms}>{x.payment_terms || x.project_name}</div>
+                  {tendersById.get(x.tender_id ?? "") && <div className="text-xs"><Link to="/tenders" className="text-primary hover:underline">Bid / Tender · {tendersById.get(x.tender_id ?? "")?.tender_number}</Link></div>}
                 </TableCell>
                 <TableCell>
                   <div className="font-mono text-xs">{x.customer_po_number || "-"}</div>
@@ -165,7 +168,7 @@ export default function ProformaInvoices() {
           </TableBody>
         </Table> : <div className="min-h-0 flex-1 overflow-y-auto"><EmptyState testId="pis-empty" text={q.isLoading ? "Loading PIs..." : q.isError ? "PIs unavailable right now." : "No PI / OA records in this view."} /></div>}
       </Panel></div>
-      <TrackingPrintReport title="Customer PI & Sales Order Report" settings={settingsQ.data} filterSummary={reportFilterSummary} headers={["Document type / no.", "Date", "Customer", "Project", "Sales / Product Manager", "Customer PO", "OEM PO / brand", "Material ETA", "OA no.", "Order value (INR)", "Received (INR)", "Balance (INR)", "Status"]} rows={rows.map((x) => [(x.document_type ?? "pi") === "oa" ? `Sales Order / OA · ${x.oa_number}` : `Proforma invoice · ${x.number}`, fmtDate((x.document_type ?? "pi") === "oa" ? x.oa_date : x.pi_date), x.customer_company, x.project_name, x.project_id ? salespeopleQ.data?.find((person) => person.id === projectsById.get(x.project_id ?? "")?.owner_id)?.name ?? "Unassigned" : "Unassigned", x.customer_po_number, purchaseOrdersForPi(x.id).map((po) => `${po.number} · ${po.oem_name}`).join(", "), purchaseOrdersForPi(x.id).map((po) => fmtDate(po.expected_date)).join(", "), x.oa_number, inr(x.oa_amount || x.amount), (x.document_type ?? "pi") === "oa" ? "—" : inr(x.amount_received), (x.document_type ?? "pi") === "oa" ? "—" : inr(Math.max(x.amount - x.amount_received, 0)), statusLabel(x.status)])} />
+      <TrackingPrintReport title="Customer PI & Sales Order Report" settings={settingsQ.data} filterSummary={reportFilterSummary} headers={["Document type / no.", "Date", "Customer", "Project", "Bid / Tender", "Sales / Product Manager", "Customer PO", "OEM PO / brand", "Material ETA", "OA no.", "Order value (INR)", "Received (INR)", "Balance (INR)", "Status"]} rows={rows.map((x) => [(x.document_type ?? "pi") === "oa" ? `Sales Order / OA · ${x.oa_number}` : `Proforma invoice · ${x.number}`, fmtDate((x.document_type ?? "pi") === "oa" ? x.oa_date : x.pi_date), x.customer_company, x.project_name, tendersById.get(x.tender_id ?? "")?.tender_number ?? "", x.project_id ? salespeopleQ.data?.find((person) => person.id === projectsById.get(x.project_id ?? "")?.owner_id)?.name ?? "Unassigned" : "Unassigned", x.customer_po_number, purchaseOrdersForPi(x.id).map((po) => `${po.number} · ${po.oem_name}`).join(", "), purchaseOrdersForPi(x.id).map((po) => fmtDate(po.expected_date)).join(", "), x.oa_number, inr(x.oa_amount || x.amount), (x.document_type ?? "pi") === "oa" ? "—" : inr(x.amount_received), (x.document_type ?? "pi") === "oa" ? "—" : inr(Math.max(x.amount - x.amount_received, 0)), statusLabel(x.status)])} />
     </div>
   );
 }

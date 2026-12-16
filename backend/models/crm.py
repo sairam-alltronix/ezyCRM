@@ -203,7 +203,7 @@ PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"]
 PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "partially_received", "received", "cancelled"]
 DELIVERY_STATUSES = ["pending", "dispatched", "in_transit", "delivered"]
 
-EntityType = Literal["general", "lead", "project", "quote", "pi", "po", "delivery", "rma"]
+EntityType = Literal["general", "lead", "project", "quote", "tender", "pi", "po", "delivery", "rma"]
 
 
 # ---------- leads ----------
@@ -266,6 +266,7 @@ def _production_period_sort_key(release: ProjectProductionRelease) -> tuple[int,
 
 class ProjectInput(BaseModel):
     business_type: Literal["trading", "manufacturing"] = "trading"
+    is_tender: bool = False
     items: list[LineItem] = Field(default_factory=list)
     item_alternatives: list[ProjectItemAlternative] = Field(default_factory=list)
     customer_id: Optional[str] = None
@@ -345,6 +346,40 @@ class ProjectSummary(Project):
     approx_forecast_quantity: float = 0
     approx_forecast_basis: str = ""
     approx_forecast_source: str = ""
+
+
+TENDER_STATUSES = ["draft", "published", "bid_submitted", "technical_bid_opened", "financial_bid_opened", "bid_opened", "won", "awarded", "lost", "cancelled"]
+
+
+class TenderInput(BaseModel):
+    tender_number: str = Field(min_length=1, max_length=160)
+    customer_id: Optional[str] = None
+    customer_company: str = Field(min_length=1)
+    project_id: Optional[str] = None
+    project_name: str = ""
+    quote_id: Optional[str] = None
+    quote_number: str = ""
+    due_date: Optional[str] = None
+    bid_opening_date: Optional[str] = None
+    status: Literal["draft", "published", "bid_submitted", "technical_bid_opened", "financial_bid_opened", "bid_opened", "won", "awarded", "lost", "cancelled"] = "draft"
+    lost_reason: str = ""
+    lost_remarks: str = ""
+    competitor_name: str = ""
+    competitor_price: Optional[float] = Field(default=None, ge=0)
+    competitor_currency: Literal["INR", "USD", "EUR"] = "INR"
+    award_document_type: Optional[Literal["LOI", "PO"]] = None
+    award_document_number: str = ""
+    estimated_value: float = Field(default=0, ge=0)
+    notes: str = ""
+
+class Tender(TenderInput):
+    id: str = Field(default_factory=_id)
+    number: str = ""
+    owner_id: Optional[str] = None
+    created_by_id: Optional[str] = None
+    created_by_name: Optional[str] = None
+    created_at: datetime = Field(default_factory=_now)
+    history: list[HistoryEvent] = Field(default_factory=list)
 
 
 class ProjectProgressUpdate(BaseModel):
@@ -460,6 +495,7 @@ class PIInput(BaseModel):
     project_id: Optional[str] = None
     customer_id: Optional[str] = None
     quote_id: Optional[str] = None
+    tender_id: Optional[str] = None
     number: str = ""  # PI number from ERP; blank for credit-only OA records
     pi_date: str = ""
     customer_po_number: str = ""
@@ -928,6 +964,18 @@ class DashboardQuoteSummary(BaseModel):
     total: float
 
 
+class DashboardTenderSummary(BaseModel):
+    id: str
+    tender_number: str
+    customer_company: str
+    project_name: str = ""
+    quote_number: str = ""
+    due_date: Optional[str] = None
+    bid_opening_date: Optional[str] = None
+    status: str
+    estimated_value: float = 0
+
+
 class DashboardCoachAction(BaseModel):
     id: str
     kind: Literal["win", "focus", "opportunity"] = "opportunity"
@@ -966,6 +1014,11 @@ class Dashboard(BaseModel):
     projects: list[ProjectSummary]
     follow_ups: list[DashboardFollowUp]
     quotes_awaiting_response: list[DashboardQuoteSummary]
+    tender_count: int = 0
+    tenders_by_status: dict[str, int] = Field(default_factory=dict)
+    open_tender_value_inr: float = 0
+    tenders_due_soon: list[DashboardTenderSummary] = Field(default_factory=list)
+    lost_tenders_count: int = 0
     focus_company_by_reference: dict[str, str] = Field(default_factory=dict)
     manufacturing_queue: list[ProjectSummary]
     activity: list[ActivityItem]

@@ -11,7 +11,7 @@ import { OptionSelect } from "@/components/ProjectSelect";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
 import { apiGet, apiPost } from "@/lib/api";
 import { fmtDate, inr, statusLabel, usd, useCrmMutation } from "@/lib/format";
-import type { Customer, CustomerInput, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder, RMA } from "@/lib/types";
+import type { Customer, CustomerInput, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder, RMA, Tender } from "@/lib/types";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
 
 function Section({ title, count, children, testId, action }: { title: string; count: number; children: ReactNode; testId: string; action?: ReactNode }) {
@@ -39,6 +39,7 @@ export default function CustomerDetail() {
   const pisQ = useQuery({ queryKey: ["pis"], queryFn: () => apiGet<ProformaInvoice[]>("/proforma-invoices") });
   const posQ = useQuery({ queryKey: ["pos"], queryFn: () => apiGet<PurchaseOrder[]>("/purchase-orders") });
   const rmasQ = useQuery({ queryKey: ["rmas"], queryFn: () => apiGet<RMA[]>("/rmas") });
+  const tendersQ = useQuery({ queryKey: ["tenders"], queryFn: () => apiGet<Tender[]>("/tenders") });
   const customer = customersQ.data?.find((item) => item.id === id);
   const createContact = useCrmMutation((body: CustomerInput) => apiPost<Customer>("/customers", body), {
     success: "Contact added under company",
@@ -54,8 +55,14 @@ export default function CustomerDetail() {
   const pis = (pisQ.data ?? []).filter((item) => isRelated(item.customer_id, item.project_id));
   const pos = (posQ.data ?? []).filter((item) => isRelated(item.customer_id, item.project_id));
   const rmas = (rmasQ.data ?? []).filter((item) => isRelated(item.customer_id, item.project_id));
-  const loading = customersQ.isLoading || projectsQ.isLoading || quotesQ.isLoading || pisQ.isLoading || posQ.isLoading || rmasQ.isLoading;
-  const hasError = customersQ.isError || projectsQ.isError || quotesQ.isError || pisQ.isError || posQ.isError || rmasQ.isError;
+  const sameCompanyContactIds = new Set((customersQ.data ?? []).filter((item) => customer && (customer.company_id ? item.company_id === customer.company_id : matchesCustomer(item.company, customer.company))).map((item) => item.id));
+  const tenders = (tendersQ.data ?? []).filter((item) => Boolean(customer && (
+    (item.customer_id && sameCompanyContactIds.has(item.customer_id))
+    || (!!item.project_id && projectIds.has(item.project_id))
+    || matchesCustomer(item.customer_company, customer.company)
+  )));
+  const loading = customersQ.isLoading || projectsQ.isLoading || quotesQ.isLoading || pisQ.isLoading || posQ.isLoading || rmasQ.isLoading || tendersQ.isLoading;
+  const hasError = customersQ.isError || projectsQ.isError || quotesQ.isError || pisQ.isError || posQ.isError || rmasQ.isError || tendersQ.isError;
 
   if (!customer) return <div>
     <Link to="/customers" className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3" /> Customer Master</Link>
@@ -114,6 +121,17 @@ export default function CustomerDetail() {
         <Link to={`/projects/${project.id}`} className="font-mono text-xs text-sky-500 hover:underline">{project.number}</Link><Link to={`/projects/${project.id}`} className="min-w-40 flex-1 font-medium hover:text-sky-400">{project.name}</Link><span className="text-xs text-muted-foreground">{project.business_type === "manufacturing" ? "Manufacturing" : "Trading"}</span><span className="text-xs">{statusLabel(project.status)}</span><span className="font-mono text-xs">{project.approx_forecast_value_inr > 0 ? inr(project.approx_forecast_value_inr) : "—"}</span><span className="text-xs text-muted-foreground">{fmtDate(project.created_at)}</span>
       </RecordRow>)}
       {!loading && projects.length === 0 && <EmptyState text="No projects are linked to this customer." />}
+    </Section>
+
+    <Section title="Bid / Tenders" count={tenders.length} testId="customer-tenders">
+      {tenders.map((tender) => <RecordRow key={tender.id} testId={`customer-tender-${tender.id}`}>
+        <Link to="/tenders" className="font-mono text-xs text-sky-500 hover:underline">{tender.tender_number}</Link>
+        <span className="min-w-40 flex-1 truncate">{tender.project_name || tender.quote_number || "Customer tender"}{tender.quote_number ? ` · ${tender.quote_number}` : ""}</span>
+        <span className="rounded-full bg-primary/10 px-2 py-1 text-xs">{statusLabel(tender.status)}</span>
+        <span className="text-xs text-muted-foreground">Due {tender.due_date ? fmtDate(tender.due_date) : "—"}</span>
+        {tender.status === "lost" && <span className="text-xs text-rose-600">{tender.lost_reason || "Lost"}{tender.competitor_price != null ? ` · competitor ${tender.competitor_currency} ${tender.competitor_price.toLocaleString()}` : ""}</span>}
+      </RecordRow>)}
+      {!loading && tenders.length === 0 && <EmptyState text="No tenders are linked to this customer or its projects." />}
     </Section>
 
     <Section title="Quotes" count={quotes.length} testId="customer-quotes">

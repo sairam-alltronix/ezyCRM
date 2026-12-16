@@ -24,7 +24,7 @@ AGENTS = {
 }
 
 TOOL_NAMES = [
-    "get_my_daily_tasks", "get_pending_followups", "get_customer_summary", "get_quotation_status",
+    "get_my_daily_tasks", "get_pending_followups", "get_customer_summary", "get_quotation_status", "get_tender_summary",
     "get_sales_pipeline", "get_sales_target_achievement", "get_sales_team_performance",
     "get_opportunity_conversion", "get_customer_growth_opportunities", "get_project_summary",
     "get_project_risks", "get_product_performance", "get_brand_performance", "get_supplier_performance",
@@ -37,6 +37,7 @@ TOOL_DESCRIPTIONS = {
     "get_pending_followups": "Overdue and upcoming follow-ups on leads, quotes, and tasks.",
     "get_customer_summary": "Customer contacts, related projects, active quotations, and recent order context.",
     "get_quotation_status": "Quotation status, validity, follow-up, totals, and matching customer/product context.",
+    "get_tender_summary": "Bid and tender pipeline by status, upcoming due and opening dates, awarded values, and recorded losses including competitor pricing feedback.",
     "get_sales_pipeline": "Scoped leads, quotes, and project counts and values grouped by stage.",
     "get_sales_target_achievement": "Current-month sales target and recorded customer-order achievement for this workspace.",
     "get_sales_team_performance": "Workspace team pipeline and sales activity; only records visible to the caller are included.",
@@ -93,11 +94,11 @@ def _text_match(row: dict[str, Any], query: str) -> bool:
     terms = query.casefold().strip()
     if not terms:
         return True
-    ignored = {"my", "me", "all", "open", "current", "today", "daily", "task", "tasks", "follow", "followup", "follow-ups", "overdue", "pending", "upcoming", "summary", "summarize", "status", "pipeline", "sales", "target", "achievement", "performance", "team", "conversion", "opportunity", "opportunities", "project", "projects", "quote", "quotes", "quotation", "quotations", "customer", "customers", "product", "products", "brand", "brands", "supplier", "suppliers", "division", "financial", "finance", "company", "business", "risk", "risks", "revenue", "forecast", "growth", "profitability", "profit", "month", "monthly", "week", "quarter", "year", "this", "last", "what", "which", "how", "show", "get", "need", "attention", "help", "please", "for", "and", "with", "about", "in", "from", "by", "of", "is", "are", "the", "to", "a", "an"}
+    ignored = {"my", "me", "all", "open", "current", "today", "daily", "task", "tasks", "follow", "followup", "follow-ups", "overdue", "pending", "upcoming", "summary", "summarize", "status", "pipeline", "sales", "target", "achievement", "performance", "team", "conversion", "opportunity", "opportunities", "project", "projects", "quote", "quotes", "quotation", "quotations", "customer", "customers", "product", "products", "brand", "brands", "supplier", "suppliers", "division", "financial", "finance", "company", "business", "risk", "risks", "revenue", "forecast", "growth", "profitability", "profit", "month", "monthly", "week", "quarter", "year", "tender", "tenders", "bid", "bids", "won", "lost", "awarded", "stage", "stages", "deadline", "deadlines", "reason", "reasons", "rate", "win", "opening", "openings", "submission", "submitted", "technical", "financial", "price", "pricing", "competitor", "competitors", "outcome", "outcomes", "value", "values", "award", "date", "dates", "next", "milestone", "within", "days", "30", "this", "last", "what", "which", "how", "show", "get", "need", "attention", "help", "please", "for", "and", "with", "about", "in", "from", "by", "of", "is", "are", "the", "to", "a", "an"}
     tokens = [term for term in terms.split() if len(term) > 1 and term not in ignored]
     if not tokens:
         return True
-    fields = ("id", "number", "company", "customer_company", "name", "contact_name", "subject", "title", "requirement", "brand", "oem_name", "division_department", "part_number", "status")
+    fields = ("id", "number", "tender_number", "quote_number", "company", "customer_company", "name", "project_name", "contact_name", "subject", "title", "requirement", "brand", "oem_name", "division_department", "part_number", "status", "lost_reason", "competitor_name")
     haystack = " ".join(str(row.get(key, "")) for key in fields).casefold()
     return all(term in haystack for term in tokens)
 
@@ -105,7 +106,7 @@ def _text_match(row: dict[str, Any], query: str) -> bool:
 def _safe_row(row: dict[str, Any]) -> dict[str, Any]:
     # Keep tool payloads useful for reasoning while omitting credentials,
     # private notes, attachments, histories, and large revision snapshots.
-    allowed = ("id", "number", "status", "company", "customer_company", "project_name", "name", "contact_name", "subject", "requirement", "segment", "division_department", "project_type", "initial_customer_volume", "initial_volume_basis", "poc_quantity", "poc_order_status", "technical_evaluation_status", "mass_production_status", "mass_production_quantity_basis", "mass_production_total_quantity", "mass_production_total_status", "mass_production_releases", "follow_up_date", "valid_until", "due_date", "payment_due_date", "due_time", "priority", "done", "totals", "items", "lost_reason", "lost_remarks", "lost_competitor_name", "lost_competitor_price", "lost_competitor_currency", "owner_id", "assigned_to_id", "assigned_to_name", "created_at", "updated_at", "expected_date", "expected_material_arrival", "oem_name", "po_value_usd", "customer_id", "project_id", "quote_id", "document_type", "invoice_date", "pi_date", "oa_date", "customer_po_date", "po_date", "pi_number", "oa_number", "customer_po_number", "revenue_ex_gst_inr", "actual_cost_inr", "lines", "amount", "amount_received", "oa_amount", "automation_rule", "automated")
+    allowed = ("id", "number", "tender_number", "quote_number", "status", "company", "customer_company", "project_name", "name", "contact_name", "subject", "requirement", "segment", "division_department", "project_type", "initial_customer_volume", "initial_volume_basis", "poc_quantity", "poc_order_status", "technical_evaluation_status", "mass_production_status", "mass_production_quantity_basis", "mass_production_total_quantity", "mass_production_total_status", "mass_production_releases", "follow_up_date", "valid_until", "due_date", "bid_opening_date", "award_document_type", "award_document_number", "estimated_value", "competitor_name", "competitor_price", "competitor_currency", "payment_due_date", "due_time", "priority", "done", "totals", "items", "lost_reason", "lost_remarks", "lost_competitor_name", "lost_competitor_price", "lost_competitor_currency", "owner_id", "assigned_to_id", "assigned_to_name", "created_at", "updated_at", "expected_date", "expected_material_arrival", "oem_name", "po_value_usd", "customer_id", "project_id", "quote_id", "document_type", "invoice_date", "pi_date", "oa_date", "customer_po_date", "po_date", "pi_number", "oa_number", "customer_po_number", "revenue_ex_gst_inr", "actual_cost_inr", "lines", "amount", "amount_received", "oa_amount", "automation_rule", "automated")
     result = {key: row.get(key) for key in allowed if row.get(key) is not None}
     result = {key: (value[:500] if isinstance(value, str) else value) for key, value in result.items()}
     for key in ("items", "lines"):
@@ -136,21 +137,26 @@ async def execute_tool(name: str, args: dict[str, Any], user: dict[str, Any]) ->
         project_risks = await execute_tool("get_project_risks", {"query": query}, user)
         invoices = await _rows("proforma_invoices", user, 5000)
         overdue_payments = [_safe_row(row) for row in invoices if row.get("status") not in {"paid", "cancelled"} and row.get("payment_due_date") and row["payment_due_date"] < today and float(row.get("amount_received") or 0) < float(row.get("amount") or 0) and _text_match(row, query)][:25]
-        return {"tool": name, "as_of": today, "pending_followups": followups, "project_risks": project_risks.get("risk_flags", []), "overdue_payments": overdue_payments}
+        tenders = await _rows("tenders", user, 5000)
+        deadline = (date.fromisoformat(today) + timedelta(days=30)).isoformat()
+        tender_deadlines = [_safe_row(row) for row in tenders if row.get("status") not in {"won", "awarded", "lost", "cancelled"} and row.get("due_date") and str(row["due_date"])[:10] <= deadline and _text_match(row, query)]
+        return {"tool": name, "as_of": today, "pending_followups": followups, "project_risks": project_risks.get("risk_flags", []), "overdue_payments": overdue_payments, "tender_deadlines_within_30_days": tender_deadlines[:25]}
     if name == "get_pending_followups":
         result: dict[str, Any] = {"as_of": today}
-        for collection in ("leads", "quotes", "reminders"):
+        for collection in ("leads", "quotes", "reminders", "tenders"):
             rows = await _rows(collection, user, 5000)
             selected = []
             for row in rows:
                 if collection == "reminders" and row.get("done"):
                     continue
-                due = row.get("follow_up_date") if collection != "reminders" else row.get("due_date")
+                due = row.get("due_date") if collection in {"reminders", "tenders"} else row.get("follow_up_date")
                 if not due or due > (date.fromisoformat(today) + timedelta(days=14)).isoformat():
                     continue
                 if collection == "quotes" and row.get("status") not in {"draft", "sent", "negotiation"}:
                     continue
                 if collection == "leads" and row.get("status") in {"lost", "converted"}:
+                    continue
+                if collection == "tenders" and row.get("status") in {"won", "awarded", "lost", "cancelled"}:
                     continue
                 if _text_match(row, query): selected.append(_safe_row(row))
             result[collection] = selected[:20]
@@ -162,13 +168,13 @@ async def execute_tool(name: str, args: dict[str, Any], user: dict[str, Any]) ->
         return {"tool": name, "proposal_only": True, "write_performed": False, "matching_tasks": [_safe_row(t) for t in tasks if _text_match(t, query)][:10], "eligible_assignees": candidates, "next_step": "Review the task and assignee, then use the CRM task form to confirm the assignment."}
 
     collections_by_tool = {
-        "get_customer_summary": ("customers", "companies", "projects", "quotes", "proforma_invoices"),
-        "get_quotation_status": ("quotes",), "get_sales_pipeline": ("leads", "quotes", "projects"),
-        "get_sales_target_achievement": ("proforma_invoices",), "get_sales_team_performance": ("users", "leads", "quotes", "projects", "proforma_invoices"),
+        "get_customer_summary": ("customers", "companies", "projects", "quotes", "tenders", "proforma_invoices"),
+        "get_quotation_status": ("quotes", "tenders"), "get_tender_summary": ("tenders",), "get_sales_pipeline": ("leads", "quotes", "projects", "tenders"),
+        "get_sales_target_achievement": ("proforma_invoices",), "get_sales_team_performance": ("users", "leads", "quotes", "projects", "tenders", "proforma_invoices"),
         "get_opportunity_conversion": ("leads", "quotes", "projects"), "get_customer_growth_opportunities": ("customers", "projects", "quotes"),
-        "get_project_summary": ("projects",), "get_project_risks": ("projects",), "get_product_performance": ("quotes", "projects"),
-        "get_brand_performance": ("quotes", "projects", "purchase_orders"), "get_supplier_performance": ("purchase_orders",),
-        "get_customer_profitability": ("invoices",), "get_division_performance": ("customers", "projects", "quotes"),
+        "get_project_summary": ("projects", "tenders"), "get_project_risks": ("projects", "tenders"), "get_product_performance": ("quotes", "projects"),
+        "get_brand_performance": ("quotes", "projects", "purchase_orders", "tenders"), "get_supplier_performance": ("purchase_orders",),
+        "get_customer_profitability": ("invoices",), "get_division_performance": ("customers", "projects", "quotes", "tenders"),
         "get_company_financial_summary": ("invoices", "proforma_invoices"), "get_revenue_forecast": ("quotes", "proforma_invoices"),
         "simulate_business_scenario": ("quotes", "projects", "invoices"),
     }
@@ -190,7 +196,21 @@ async def execute_tool(name: str, args: dict[str, Any], user: dict[str, Any]) ->
         result.setdefault("record_counts", {})[collection] = len(matching)
         result.setdefault("status_counts", {})[collection] = dict(Counter(str(row.get("status", "unspecified")) for row in matching))
 
-    if name == "get_sales_target_achievement":
+    if name == "get_tender_summary":
+        tenders = full_rows.get("tenders", [])
+        active = [row for row in tenders if row.get("status") not in {"won", "awarded", "lost", "cancelled"}]
+        due_soon = [row for row in active if row.get("due_date") and today <= str(row["due_date"])[:10] <= (date.fromisoformat(today) + timedelta(days=30)).isoformat()]
+        result["tender_pipeline"] = {
+            "total": len(tenders),
+            "by_status": dict(Counter(str(row.get("status", "draft")) for row in tenders)),
+            "open_count": len(active),
+            "open_estimated_value_inr": round(sum(float(row.get("estimated_value") or 0) for row in active), 2),
+            "won_count": sum(row.get("status") in {"won", "awarded"} for row in tenders),
+            "lost_count": sum(row.get("status") == "lost" for row in tenders),
+            "due_within_30_days": [_safe_row(row) for row in sorted(due_soon, key=lambda row: row.get("due_date") or "9999-12-31")[:25]],
+            "recorded_losses": [_safe_row(row) for row in tenders if row.get("status") == "lost"][:25],
+        }
+    elif name == "get_sales_target_achievement":
         settings = await db.settings.find_one({"_id": "company"}, {"_id": 0, "monthly_sales_targets": 1}) or {}
         month = today[:7]
         targets = settings.get("monthly_sales_targets", [])
@@ -213,15 +233,19 @@ async def execute_tool(name: str, args: dict[str, Any], user: dict[str, Any]) ->
         leads = full_rows.get("leads", [])
         quotes = full_rows.get("quotes", [])
         projects = full_rows.get("projects", [])
+        tenders = full_rows.get("tenders", [])
         result["pipeline_summary"] = {
             "leads_by_status": dict(Counter(str(row.get("status", "unspecified")) for row in leads)),
             "open_lead_estimated_value": round(sum(float(row.get("estimated_value") or 0) for row in leads if row.get("status") not in {"converted", "lost"}), 2),
             "quotes_by_status": dict(Counter(str(row.get("status", "unspecified")) for row in quotes)),
             "open_quote_value_inr": round(sum(float((row.get("totals") or {}).get("total") or 0) for row in quotes if row.get("status") in {"draft", "sent", "negotiation"}), 2),
             "projects_by_status": dict(Counter(str(row.get("status", "unspecified")) for row in projects)),
+            "tenders_by_status": dict(Counter(str(row.get("status", "draft")) for row in tenders)),
+            "open_tender_value_inr": round(sum(float(row.get("estimated_value") or 0) for row in tenders if row.get("status") not in {"won", "awarded", "lost", "cancelled"}), 2),
         }
     elif name == "get_project_risks":
         rows = full_rows.get("projects", [])
+        tenders = full_rows.get("tenders", [])
         risk_flags = []
         for row in rows:
             if row.get("status") in {"completed", "cancelled"}:
@@ -232,6 +256,9 @@ async def execute_tool(name: str, args: dict[str, Any], user: dict[str, Any]) ->
             if any(release.get("status") == "on_hold" for release in row.get("mass_production_releases", []) if isinstance(release, dict)): reasons.append("One or more production releases are on hold")
             changed = str(row.get("updated_at") or row.get("created_at") or "")[:10]
             if changed and changed < (date.fromisoformat(today) - timedelta(days=21)).isoformat(): reasons.append("No progress recorded in the last 21 days")
+            linked_tenders = [tender for tender in tenders if tender.get("project_id") == row.get("id") and tender.get("status") not in {"won", "awarded", "lost", "cancelled"}]
+            if any(tender.get("due_date") and str(tender["due_date"])[:10] < today for tender in linked_tenders): reasons.append("A linked tender deadline has passed")
+            if any(tender.get("due_date") and today <= str(tender["due_date"])[:10] <= (date.fromisoformat(today) + timedelta(days=7)).isoformat() for tender in linked_tenders): reasons.append("A linked tender deadline is within 7 days")
             if reasons: risk_flags.append({"id": row.get("id"), "number": row.get("number"), "name": row.get("name"), "status": row.get("status"), "risk_reasons": reasons})
         result["risk_flags"] = risk_flags[:25]
     elif name == "get_customer_profitability":

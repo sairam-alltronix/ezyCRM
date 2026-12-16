@@ -32,7 +32,7 @@ const tomorrow = () => {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 };
 
-export function ReminderDialog({ entityType = "general", entityId = null, entityLabel, defaultTitle = "", triggerLabel = "Reminder", triggerTestId, compact, triggerClassName, assigneeIds, taskMode = false }: Props) {
+export function ReminderDialog({ entityType = "general", entityId = null, entityLabel, defaultTitle = "", triggerLabel = "Reminder", triggerTestId, icon, compact, triggerClassName, assigneeIds, taskMode = false }: Props) {
   const { user } = useAuth();
   const team = useQuery({ queryKey: ["task-assignees"], queryFn: () => apiGet<UserPublic[]>("/auth/users"), enabled: user.role === "admin" || user.role === "manager" });
   const [open, setOpen] = useState(false);
@@ -57,7 +57,7 @@ export function ReminderDialog({ entityType = "general", entityId = null, entity
         render={<Button variant={compact ? "ghost" : "outline"} size={compact ? "icon-sm" : "sm"} className={cn(compact ? "size-9 sm:size-7" : undefined, triggerClassName)} data-testid={triggerTestId} aria-label={compact ? triggerLabel : undefined} title={compact ? triggerLabel : undefined} />}
         onClick={(e) => e.stopPropagation()}
       >
-        <BellPlus className="size-3.5" />
+        {icon ?? <BellPlus className="size-3.5" />}
         {!compact && triggerLabel}
       </DialogTrigger>
       <DialogContent className="sm:max-w-md" onClick={(e) => e.stopPropagation()}>

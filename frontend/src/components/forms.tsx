@@ -18,7 +18,7 @@ import { apiGet, apiPost, apiPut } from "@/lib/api";
 import { errMsg, inr, useCrmMutation } from "@/lib/format";
 import type {
   Delivery, DeliveryInput, HistoryEvent, Lead, LeadInput, PIInput, POInput, ProformaInvoice, Project, ProjectInput,
-  Brand, Company, Customer, CustomerInput, Product, PurchaseOrder, PurchaseOrderLine, Quote, SendResult, OperationalSettings, UserPublic,
+  Brand, Company, Customer, CustomerInput, Product, PurchaseOrder, PurchaseOrderLine, Quote, Tender, SendResult, OperationalSettings, UserPublic,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
@@ -211,7 +211,7 @@ export function LeadDialog({ lead, trigger }: { lead?: Lead; trigger: ReactEleme
 
 // ---------------- Project ----------------
 const blankProject: ProjectInput = {
-  business_type: "trading", items: [], name: "", customer_id: null, branch_location: "", division_department: "", volume_forecast_quantity: 0, volume_forecast_basis: "annual", poc_order_status: "not_planned", poc_quantity: 0, technical_evaluation_status: "not_started", technical_support_notes: "", mass_production_status: "not_started", mass_production_quantity_basis: "total", mass_production_total_quantity: 0, mass_production_total_status: "planned", mass_production_releases: [], customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", description: "", salesperson_name: "", salesperson_email: "", manufacturing_status: "not_started", team_member_ids: [],
+  business_type: "trading", is_tender: false, items: [], name: "", customer_id: null, branch_location: "", division_department: "", volume_forecast_quantity: 0, volume_forecast_basis: "annual", poc_order_status: "not_planned", poc_quantity: 0, technical_evaluation_status: "not_started", technical_support_notes: "", mass_production_status: "not_started", mass_production_quantity_basis: "total", mass_production_total_quantity: 0, mass_production_total_status: "planned", mass_production_releases: [], customer_company: "", contact_name: "", contact_email: "", contact_phone: "", billing_address: "", customer_gstin: "", description: "", salesperson_name: "", salesperson_email: "", manufacturing_status: "not_started", team_member_ids: [],
 };
 
 export function CustomerContactCreator({ companyName = "", onCreated, disabled = false }: { companyName?: string; onCreated: (customer: Customer) => void; disabled?: boolean }) {
@@ -307,6 +307,7 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
           <SelectContent><SelectItem value="trading">Trading — procure from OEM and deliver</SelectItem><SelectItem value="manufacturing">Manufacturing — discussion and manufacturing stages</SelectItem></SelectContent>
         </Select>
       </Field>
+      <Field label="Opportunity type *"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={f.is_tender ? "tender" : "non_tender"} onChange={(event) => setF({ ...f, is_tender: event.target.value === "tender" })} data-testid="project-opportunity-type"><option value="non_tender">Non-tender</option><option value="tender">Tender</option></select></Field>
       <Grid>
         <Field label="Project name *"><Input data-testid="project-name-input" required value={f.name} onChange={(e) => setF({ ...f, name: e.target.value })} /></Field>
         <Field label="Customer company *"><Combobox.Root<string>
@@ -428,15 +429,16 @@ export function ProjectDialog({ project, trigger, onCreated }: { project?: Proje
 }
 
 // ---------------- Customer PI + OA (tracking only — documents come from the ERP) ----------------
-export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaInvoice; projectId?: string; fromQuote?: Quote; trigger: ReactElement }) {
+export function PIDialog({ pi, projectId, fromQuote, fromTender, trigger }: { pi?: ProformaInvoice; projectId?: string; fromQuote?: Quote; fromTender?: Tender; trigger: ReactElement }) {
   const [open, setOpen] = useState(false);
   const quotes = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes"), enabled: open });
   const pis = useQuery({ queryKey: ["pis"], queryFn: () => apiGet<ProformaInvoice[]>("/proforma-invoices"), enabled: open });
   const customers = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers"), enabled: open });
+  const tenders = useQuery({ queryKey: ["tenders"], queryFn: () => apiGet<Tender[]>("/tenders"), enabled: open });
   const settings = useSettings();
   const blank = (): PIInput => ({
-    document_type: "pi", project_id: fromQuote?.project_id ?? projectId ?? "", quote_id: fromQuote?.id ?? null, number: "", pi_date: today(),
-    customer_po_number: "", customer_po_date: null, oa_number: "", oa_date: null, amount: fromQuote ? Math.round(fromQuote.totals.total) : 0,
+    document_type: "pi", project_id: fromTender?.project_id ?? fromQuote?.project_id ?? projectId ?? "", customer_id: fromTender?.customer_id ?? fromQuote?.customer_id ?? null, quote_id: fromTender?.quote_id ?? fromQuote?.id ?? null, tender_id: fromTender?.id ?? null, number: "", pi_date: today(),
+    customer_po_number: fromTender?.status === "won" && fromTender.award_document_type === "PO" ? fromTender.award_document_number ?? "" : "", customer_po_date: null, oa_number: "", oa_date: null, amount: fromQuote ? Math.round(fromQuote.totals.total) : 0,
     oa_amount: 0, amount_received: 0, payment_terms: "", payment_due_date: null, expected_delivery_date: null, mode_of_despatch: "", notes: "",
   });
   const [f, setF] = useState<PIInput>(blank);
@@ -473,14 +475,27 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
     onSuccess: () => setOpen(false),
   });
   const availableQuotes = (quotes.data ?? []).filter((q) => !f.project_id || q.project_id === f.project_id);
+  const selectedCustomer = customers.data?.find((customer) => customer.id === f.customer_id);
+  const selectedQuote = quotes.data?.find((quote) => quote.id === f.quote_id);
+  const selectedTender = tenders.data?.find((tender) => tender.id === f.tender_id);
+  const tenderAwardedPo = selectedTender?.status === "won" && selectedTender.award_document_type === "PO"
+    ? selectedTender.award_document_number?.trim() || ""
+    : "";
+  const availableTenders = (tenders.data ?? []).filter((tender) => {
+    if (f.project_id) return tender.project_id === f.project_id;
+    if (selectedQuote?.project_id) return tender.project_id === selectedQuote.project_id;
+    if (f.quote_id) return tender.quote_id === f.quote_id;
+    if (selectedCustomer) return tender.customer_id === selectedCustomer.id || tender.customer_company.trim().toLocaleLowerCase() === selectedCustomer.company.trim().toLocaleLowerCase();
+    return true;
+  });
   const date = (k: keyof PIInput, label: string, testId: string, required = false) => (
     <Field label={label}>
       <Input data-testid={testId} type="date" required={required} value={(f[k] as string | null) ?? ""} onChange={(e) => setF({ ...f, [k]: e.target.value || (required ? "" : null) })} />
     </Field>
   );
-  const text = (k: keyof PIInput, label: string, testId: string, opts: { required?: boolean; mono?: boolean; placeholder?: string; className?: string } = {}) => (
+  const text = (k: keyof PIInput, label: string, testId: string, opts: { required?: boolean; mono?: boolean; placeholder?: string; className?: string; readOnly?: boolean } = {}) => (
     <Field label={label}>
-      <Input data-testid={testId} required={opts.required} placeholder={opts.placeholder} className={cn(opts.mono && "font-mono", opts.className)} value={f[k] as string} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
+      <Input data-testid={testId} required={opts.required} readOnly={opts.readOnly} placeholder={opts.placeholder} className={cn(opts.mono && "font-mono", opts.className)} value={f[k] as string} onChange={(e) => setF({ ...f, [k]: e.target.value })} />
     </Field>
   );
   return (
@@ -491,15 +506,41 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
       onOpen={() => setF(pi ? { ...pi, document_type: pi.document_type ?? "pi", oa_amount: pi.oa_amount ?? (pi.document_type === "oa" ? pi.amount : 0) } : blank())} onSubmit={() => { if (duplicateOa) { toast.error("This Sales Order / OA number is already recorded."); return; } if (!!f.payment_terms.trim() && (documentType === "pi" ? !!f.number.trim() && !!f.pi_date && (!(f.oa_amount > 0) || (!!f.oa_number.trim() && !!f.oa_date)) : !!f.oa_number.trim() && !!f.oa_date && f.oa_amount > 0)) m.mutate({ ...f, project_id: f.project_id || null, amount: documentType === "oa" ? f.oa_amount : f.amount }); }}
     >
       <div className="grid gap-3 sm:grid-cols-2">
-        <Field label="Project (optional)"><ProjectSelect optional testId="pi-project-select" value={f.project_id ?? ""} onChange={(v, project) => setF({ ...f, project_id: v || null, customer_id: v ? project?.customer_id ?? null : null, quote_id: null })} /></Field>
-        {!f.project_id && !f.quote_id && <Field label="Customer (optional)"><OptionSelect testId="pi-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.division_department, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null }))} /></Field>}
+        <Field label="Project (optional)"><ProjectSelect optional testId="pi-project-select" value={f.project_id ?? ""} onChange={(v, project) => setF({ ...f, project_id: v || null, customer_id: v ? project?.customer_id ?? null : null, quote_id: null, tender_id: null })} /></Field>
+        {!f.project_id && !f.quote_id && <Field label="Customer (optional)"><OptionSelect testId="pi-customer-select" allowNone placeholder="Select customer" value={f.customer_id ?? ""} options={(customers.data ?? []).map((customer) => ({ value: customer.id, label: [customer.company, customer.branch_location, customer.division_department, customer.contact_name || customer.customer_number].filter(Boolean).join(" | ") }))} onChange={(value) => setF((current) => ({ ...current, customer_id: value || null, tender_id: null }))} /></Field>}
         <Field label="Against quote">
           <OptionSelect
             testId="pi-quote-select" allowNone placeholder="No quote" value={f.quote_id ?? ""}
             options={availableQuotes.map((q) => ({ value: q.id, label: `${q.number} Rev ${q.revision} · ${q.customer_company} · ${inr(q.totals.total)}` }))}
             onChange={(v) => {
               const q = availableQuotes.find((x) => x.id === v);
-              setF({ ...f, quote_id: v || null, project_id: q?.project_id ?? f.project_id, customer_id: q?.customer_id ?? f.customer_id, amount: q && !f.amount ? Math.round(q.totals.total) : f.amount });
+              setF({ ...f, quote_id: v || null, project_id: q?.project_id ?? f.project_id, customer_id: q?.customer_id ?? f.customer_id, tender_id: null, amount: q && !f.amount ? Math.round(q.totals.total) : f.amount });
+            }}
+          />
+        </Field>
+        <Field label="Against Bid / Tender (optional)">
+          <OptionSelect
+            testId="pi-tender-select" allowNone placeholder="No Bid / Tender linked" value={f.tender_id ?? ""}
+            options={availableTenders.map((tender) => ({ value: tender.id, label: `${tender.tender_number} · ${tender.customer_company}${tender.project_name ? ` · ${tender.project_name}` : ""} · ${tender.status.replaceAll("_", " ")}` }))}
+            onChange={(value) => {
+              const tender = availableTenders.find((item) => item.id === value);
+              setF((current) => {
+                const previousTender = tenders.data?.find((item) => item.id === current.tender_id);
+                const previousAwardedPo = previousTender?.status === "won" && previousTender.award_document_type === "PO"
+                  ? previousTender.award_document_number?.trim() || ""
+                  : "";
+                const awardedPo = tender?.status === "won" && tender.award_document_type === "PO"
+                  ? tender.award_document_number?.trim() || ""
+                  : "";
+                return {
+                  ...current,
+                  tender_id: value || null,
+                  project_id: tender?.project_id ?? current.project_id,
+                  customer_id: tender?.customer_id ?? current.customer_id,
+                  quote_id: tender?.quote_id ?? current.quote_id,
+                  customer_po_number: awardedPo || (previousAwardedPo && current.customer_po_number === previousAwardedPo ? "" : current.customer_po_number),
+                };
+              });
             }}
           />
         </Field>
@@ -531,7 +572,9 @@ export function PIDialog({ pi, projectId, fromQuote, trigger }: { pi?: ProformaI
       <div className="rounded-lg border border-border p-4">
         <div className="mb-3 text-[11px] font-medium uppercase tracking-[0.15em] text-sky-300">Customer PO &amp; OA/SO</div>
         <div className="grid gap-3 sm:grid-cols-4">
-          {text("customer_po_number", "Customer PO no.", "pi-customer-po-input", { required: documentType === "oa", mono: true, placeholder: "Enter Customer PO No", className: "placeholder:text-muted-foreground/50" })}
+          <div>
+            {text("customer_po_number", "Customer PO no.", "pi-customer-po-input", { required: documentType === "oa", mono: true, placeholder: "Enter Customer PO No", className: "placeholder:text-muted-foreground/50", readOnly: !!tenderAwardedPo })}
+          </div>
           {date("customer_po_date", "Customer PO date", "pi-customer-po-date-input", documentType === "oa")}
           <div>{text("oa_number", documentType === "oa" ? "Sales Order / OA number *" : "Sales Order / OA number", "pi-oa-number-input", { required: documentType === "oa", mono: true, placeholder: "Enter OA/SO No", className: "placeholder:text-muted-foreground/50" })}{duplicateOa && <p className="mt-1 text-xs text-destructive">This Sales Order / OA number is already recorded.</p>}</div>
           {date("oa_date", "Sales Order / OA date", "pi-oa-date-input", documentType === "oa")}

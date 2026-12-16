@@ -58,6 +58,43 @@ async def _ensure_unique_oa_number(oa_number: str, exclude_id: str | None = None
         raise HTTPException(status_code=409, detail=f"Sales Order / OA number {normalized} is already recorded")
 
 
+async def _resolve_pi_links(body: PIInput):
+    tender = await db.tenders.find_one(scoped_query({"id": body.tender_id}), {"_id": 0}) if body.tender_id else None
+    if body.tender_id and not tender:
+        raise HTTPException(status_code=422, detail="Selected Bid / Tender is not available in this workspace")
+    if tender and body.project_id and tender.get("project_id") and body.project_id != tender["project_id"]:
+        raise HTTPException(status_code=422, detail="Selected Bid / Tender belongs to a different project")
+    if tender and body.quote_id and tender.get("quote_id") and body.quote_id != tender["quote_id"]:
+        raise HTTPException(status_code=422, detail="Selected Bid / Tender is linked to a different quote")
+    project_id = body.project_id or (tender or {}).get("project_id")
+    quote_id = body.quote_id or (tender or {}).get("quote_id")
+    project = await project_or_400(project_id) if project_id else None
+    quote = await db.quotes.find_one(scoped_query({"id": quote_id}), {"_id": 0, "id": 1, "project_id": 1, "project_name": 1, "customer_id": 1, "customer_company": 1}) if quote_id else None
+    if quote_id and not quote:
+        raise HTTPException(status_code=422, detail="Selected quote is not available in this workspace")
+    if project and quote and quote.get("project_id") and quote["project_id"] != project["id"]:
+        raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected project")
+    if not project and quote and quote.get("project_id"):
+        project = await project_or_400(quote["project_id"])
+    customer_id = body.customer_id or (tender or {}).get("customer_id")
+    selected_customer = await db.customers.find_one(scoped_query({"id": customer_id}), {"_id": 0, "id": 1, "company": 1}) if customer_id else None
+    if customer_id and not selected_customer:
+        raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
+    company_keys = {" ".join(name.casefold().split()) for name in [
+        (project or {}).get("customer_company", ""), (quote or {}).get("customer_company", ""),
+        (tender or {}).get("customer_company", ""), (selected_customer or {}).get("company", ""),
+    ] if name}
+    if len(company_keys) > 1:
+        raise HTTPException(status_code=422, detail="Customer, project, quote, and Bid / Tender must belong to the same company")
+    return project, quote, tender, selected_customer
+
+
+def _tender_customer_po(tender: dict | None) -> str | None:
+    if tender and tender.get("status") == "won" and tender.get("award_document_type") == "PO":
+        return (tender.get("award_document_number") or "").strip() or None
+    return None
+
+
 @router.get("/proforma-invoices", response_model=list[ProformaInvoice])
 async def list_pis():
     return [ProformaInvoice(**d) for d in await list_docs("proforma_invoices")]
@@ -66,30 +103,22 @@ async def list_pis():
 @router.post("/proforma-invoices", response_model=ProformaInvoice)
 async def create_pi(body: PIInput):
     await _ensure_unique_oa_number(body.oa_number)
-    project = await project_or_400(body.project_id) if body.project_id else None
-    quote = await db.quotes.find_one(scoped_query({"id": body.quote_id}), {"_id": 0, "id": 1, "project_id": 1, "project_name": 1, "customer_id": 1, "customer_company": 1}) if body.quote_id else None
-    if body.quote_id and not quote:
-        raise HTTPException(status_code=422, detail="Selected quote is not available in this workspace")
-    if project and quote and quote.get("project_id") and quote["project_id"] != project["id"]:
-        raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected project")
-    if not project and quote and quote.get("project_id"):
-        project = await project_or_400(quote["project_id"])
-    selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
-    if body.customer_id and not selected_customer:
-        raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
+    project, quote, tender, selected_customer = await _resolve_pi_links(body)
     reference = f"PI {body.number}" if body.document_type == "pi" else f"Sales Order / OA {body.oa_number}"
     note = reference + (f", OA {body.oa_number}" if body.document_type == "pi" and body.oa_number else "")
     pi = ProformaInvoice(
         **{**body.model_dump(), "project_id": project["id"] if project else None,
-           "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id") or (selected_customer or {}).get("id")},
-        customer_company=(project or {}).get("customer_company") or (quote or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
+           "quote_id": (quote or {}).get("id"), "tender_id": (tender or {}).get("id"),
+           "customer_po_number": _tender_customer_po(tender) or body.customer_po_number,
+           "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id") or (tender or {}).get("customer_id") or (selected_customer or {}).get("id")},
+        customer_company=(project or {}).get("customer_company") or (quote or {}).get("customer_company") or (tender or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
         project_name=(project or {}).get("name") or (quote or {}).get("project_name", ""),
         history=[HistoryEvent(status="sent", note=note)],
     )
     stored = stamp_owner(pi.model_dump())
     await db.proforma_invoices.insert_one(stored)
     await audit_created("proforma_invoices", stored)
-    await _mark_quote_won(body.quote_id, body.number if body.document_type == "pi" else body.oa_number)
+    await _mark_quote_won((quote or {}).get("id"), body.number if body.document_type == "pi" else body.oa_number)
     return pi
 
 
@@ -102,24 +131,16 @@ async def get_pi(id: str):
 async def update_pi(id: str, body: PIInput):
     before = await get_or_404("proforma_invoices", id, "PI")
     await _ensure_unique_oa_number(body.oa_number, exclude_id=id)
-    project = await project_or_400(body.project_id) if body.project_id else None
-    quote = await db.quotes.find_one(scoped_query({"id": body.quote_id}), {"_id": 0, "id": 1, "project_id": 1, "project_name": 1, "customer_id": 1, "customer_company": 1}) if body.quote_id else None
-    if body.quote_id and not quote:
-        raise HTTPException(status_code=422, detail="Selected quote is not available in this workspace")
-    if project and quote and quote.get("project_id") and quote["project_id"] != project["id"]:
-        raise HTTPException(status_code=422, detail="Selected quote does not belong to the selected project")
-    if not project and quote and quote.get("project_id"):
-        project = await project_or_400(quote["project_id"])
-    selected_customer = await db.customers.find_one(scoped_query({"id": body.customer_id}), {"_id": 0, "id": 1, "company": 1}) if body.customer_id else None
-    if body.customer_id and not selected_customer:
-        raise HTTPException(status_code=422, detail="Selected customer is not available in this workspace")
+    project, quote, tender, selected_customer = await _resolve_pi_links(body)
     await db.proforma_invoices.update_one({"id": id}, {"$set": {
         **body.model_dump(), "project_id": project["id"] if project else None,
-        "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id") or (selected_customer or {}).get("id"),
-        "customer_company": (project or {}).get("customer_company") or (quote or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
+        "quote_id": (quote or {}).get("id"), "tender_id": (tender or {}).get("id"),
+        "customer_po_number": _tender_customer_po(tender) or body.customer_po_number,
+        "customer_id": (project or {}).get("customer_id") or (quote or {}).get("customer_id") or (tender or {}).get("customer_id") or (selected_customer or {}).get("id"),
+        "customer_company": (project or {}).get("customer_company") or (quote or {}).get("customer_company") or (tender or {}).get("customer_company") or (selected_customer or {}).get("company", ""),
         "project_name": (project or {}).get("name") or (quote or {}).get("project_name", ""),
     }})
-    await _mark_quote_won(body.quote_id, body.number if body.document_type == "pi" else body.oa_number)
+    await _mark_quote_won((quote or {}).get("id"), body.number if body.document_type == "pi" else body.oa_number)
     updated = await get_or_404("proforma_invoices", id)
     await audit_updated("proforma_invoices", before, updated)
     return ProformaInvoice(**updated)

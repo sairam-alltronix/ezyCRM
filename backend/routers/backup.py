@@ -19,6 +19,7 @@ router = APIRouter(tags=["backup"], dependencies=[Depends(admin_user)])
 BACKUP_COLLECTIONS = (
     "leads",
     "projects",
+    "tenders",
     "quotes",
     "proforma_invoices",
     "purchase_orders",

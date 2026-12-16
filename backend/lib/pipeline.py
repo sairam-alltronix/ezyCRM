@@ -11,13 +11,29 @@ def _latest(docs: list[dict]) -> dict | None:
     return max(docs, key=lambda d: d["created_at"]) if docs else None
 
 
-def compute_steps(project: dict, quotes: list[dict], pis: list[dict], pos: list[dict], dels: list[dict]):
+def compute_steps(project: dict, quotes: list[dict], pis: list[dict], pos: list[dict], dels: list[dict], tenders: list[dict] | None = None):
     steps: list[ExecutionStep] = [
         ExecutionStep(
             key="lead", label="Lead", state="done",
             detail="Converted from lead" if project.get("lead_id") else "Direct project",
         )
     ]
+
+    if project.get("is_tender"):
+        tender = _latest(tenders or [])
+        if not tender:
+            steps.append(ExecutionStep(key="tender", label="Tender", state="active", detail="Tender record not linked yet"))
+        else:
+            tender_status = tender.get("status", "draft")
+            tender_state = "done" if tender_status in {"won", "awarded", "lost", "cancelled"} else "active" if tender_status != "draft" else "pending"
+            details = [tender.get("tender_number", ""), tender_status.replace("_", " ").title()]
+            if tender.get("due_date"):
+                details.append(f"Due {tender['due_date']}")
+            if tender.get("bid_opening_date"):
+                details.append(f"Opening {tender['bid_opening_date']}")
+            if tender.get("award_document_number"):
+                details.append(f"{tender.get('award_document_type') or 'Award'} {tender['award_document_number']}")
+            steps.append(ExecutionStep(key="tender", label="Tender", state=tender_state, detail=" · ".join(part for part in details if part)))
 
     forecast_qty = project.get("volume_forecast_quantity", 0) or 0
     forecast_basis = {"total": "total project quantity", "annual": "annual quantity", "yoy": "year-on-year forecast"}.get(project.get("volume_forecast_basis", "annual"), "annual quantity")
@@ -135,14 +151,19 @@ async def summarize_projects(projects: list[dict], owner_id: str | None = None) 
     members = await db.users.find({"id": {"$in": member_ids}, "is_active": True}, {"_id": 0, "id": 1, "name": 1, "role": 1, "manager_type": 1}).to_list(1000) if member_ids else []
     members_by_id = {member["id"]: member for member in members}
     q = {"project_id": {"$in": ids}}
-    groups: dict[str, dict[str, list[Any]]] = {i: {"q": [], "pi": [], "po": [], "d": []} for i in ids}
+    groups: dict[str, dict[str, list[Any]]] = {i: {"q": [], "pi": [], "po": [], "d": [], "tender": []} for i in ids}
     for key, coll in (("q", "quotes"), ("pi", "proforma_invoices"), ("po", "purchase_orders"), ("d", "deliveries")):
         for doc in await list_docs(coll, q, owner_id=owner_id):
             groups[doc["project_id"]][key].append(doc)
+    # A project can be explicitly shared with a product manager outside the
+    # owning sales workspace. Its linked tender stage follows that project access.
+    for doc in await db.tenders.find(q, {"_id": 0}).to_list(5000):
+        if doc.get("project_id") in groups:
+            groups[doc["project_id"]]["tender"].append(doc)
     out = []
     for p in projects:
         g = groups[p["id"]]
-        steps, current = compute_steps(p, g["q"], g["pi"], g["po"], g["d"])
+        steps, current = compute_steps(p, g["q"], g["pi"], g["po"], g["d"], g["tender"])
         # Use current line-item sell rates as a per-project-unit estimate, then
         # multiply by the best recorded demand quantity.
         forecast_quantity = float(p.get("volume_forecast_quantity", 0) or 0)

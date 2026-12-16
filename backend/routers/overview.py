@@ -13,7 +13,7 @@ from lib.dates import today_iso
 from lib.db import db
 from lib.pipeline import summarize_projects
 from lib.order_values import customer_order_amount, customer_order_amounts_by_quote, selected_customer_orders
-from models.crm import ActivityItem, CompanySettings, Dashboard, DashboardCoachAction, DashboardCoaching, DashboardFollowUp, DashboardQuoteSummary, LostReasonStat, Quote, SettingsOut, landed_factor, unit_cost_inr
+from models.crm import ActivityItem, CompanySettings, Dashboard, DashboardCoachAction, DashboardCoaching, DashboardFollowUp, DashboardQuoteSummary, DashboardTenderSummary, LostReasonStat, Quote, SettingsOut, landed_factor, unit_cost_inr
 from routers.reminders import to_out
 
 router = APIRouter(tags=["overview"])
@@ -134,6 +134,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
     leads = await list_docs("leads", owner_id=owner_id)
     projects = await list_docs("projects", owner_id=owner_id)
     quotes = await list_docs("quotes", owner_id=owner_id)
+    tenders = await list_docs("tenders", owner_id=owner_id)
     pis = await list_docs("proforma_invoices", owner_id=owner_id)
     customer_orders = selected_customer_orders(pis)
     order_amounts_by_quote = customer_order_amounts_by_quote(pis)
@@ -289,6 +290,10 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
             is_current_loss = q["status"] == "lost" and index == len(reasons) - 1
             current_total = float((q.get("totals") or {}).get("total") or 0) if is_current_loss else 0
             add_lost_reason(reason, current_total)
+
+    lost_tenders = [tender for tender in tenders if tender.get("status") == "lost"]
+    for tender in lost_tenders:
+        add_lost_reason(tender.get("lost_reason") or "Not recorded", float(tender.get("estimated_value") or 0))
 
     active_projects = [p for p in projects if p["status"] == "active"]
     project_summaries = await summarize_projects(projects, owner_id=owner_id) if projects else []
@@ -685,7 +690,7 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         actions=project_actions[:5],
     )
     focus_company_by_reference: dict[str, str] = {}
-    for document in [*quotes, *projects]:
+    for document in [*quotes, *projects, *tenders]:
         reference = str(document.get("number") or "").strip()
         company = str(document.get("customer_company") or "").strip()
         if reference and company:
@@ -695,6 +700,31 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
     for lead in leads:
         if lead.get("id") and lead.get("company"):
             focus_company_by_reference[str(lead["id"])] = str(lead["company"])
+    tender_status_counts: dict[str, int] = {}
+    for tender in tenders:
+        status = str(tender.get("status") or "draft")
+        tender_status_counts[status] = tender_status_counts.get(status, 0) + 1
+    open_tenders = [tender for tender in tenders if tender.get("status") not in {"won", "awarded", "lost", "cancelled"}]
+    today_date = date.fromisoformat(today)
+    tender_deadline_rows: list[tuple[date, dict]] = []
+    for tender in open_tenders:
+        due_text = tender.get("due_date")
+        if not due_text:
+            continue
+        try:
+            due_date = date.fromisoformat(str(due_text)[:10])
+        except ValueError:
+            continue
+        if today_date <= due_date <= today_date + timedelta(days=30):
+            tender_deadline_rows.append((due_date, tender))
+    tender_deadline_rows.sort(key=lambda item: item[0])
+    tenders_due_soon = [DashboardTenderSummary(
+        id=tender["id"], tender_number=tender.get("tender_number", ""),
+        customer_company=tender.get("customer_company", ""), project_name=tender.get("project_name", ""),
+        quote_number=tender.get("quote_number", ""), due_date=tender.get("due_date"),
+        bid_opening_date=tender.get("bid_opening_date"), status=tender.get("status", "draft"),
+        estimated_value=float(tender.get("estimated_value") or 0),
+    ) for _, tender in tender_deadline_rows[:8]]
     return Dashboard(
         today=today,
         leads_open=sum(1 for lead in leads if lead["status"] in ("new", "contacted", "qualified")),
@@ -716,6 +746,11 @@ async def dashboard(manager_id: str | None = Query(default=None), user: dict = D
         projects=active_summaries[:8],
         follow_ups=follow_ups[:12],
         quotes_awaiting_response=quotes_awaiting_response[:10],
+        tender_count=len(tenders),
+        tenders_by_status=tender_status_counts,
+        open_tender_value_inr=round(sum(float(tender.get("estimated_value") or 0) for tender in open_tenders), 2),
+        tenders_due_soon=tenders_due_soon,
+        lost_tenders_count=len(lost_tenders),
         focus_company_by_reference=focus_company_by_reference,
         manufacturing_queue=manufacturing_queue[:10],
         activity=activity[:12],

@@ -18,12 +18,13 @@ ENTITY_COLLECTIONS = {
     "lead": ("leads", lambda d: f"{d['company']} · {d['contact_name']}"),
     "project": ("projects", lambda d: f"{d['number']} · {d['name']}"),
     "quote": ("quotes", lambda d: f"{d['number']} · {d['customer_company']}"),
+    "tender": ("tenders", lambda d: f"{d['tender_number']} · {d['customer_company']}"),
     "pi": ("proforma_invoices", lambda d: f"{d.get('number') or d.get('oa_number') or 'Customer order'} · {d['customer_company']}"),
     "po": ("purchase_orders", lambda d: f"{d['number']} · {d['oem_name']}"),
     "delivery": ("deliveries", lambda d: f"{d['number']} · {d['customer_company']}"),
     "rma": ("rmas", lambda d: f"{d['rma_no']} · {d['customer_company']}"),
 }
-ENTITY_NAMES = {"general": "General", "lead": "Lead", "project": "Project", "quote": "Quote",
+ENTITY_NAMES = {"general": "General", "lead": "Lead", "project": "Project", "quote": "Quote", "tender": "Bid / Tender",
                 "pi": "Customer PI / Sales Order", "po": "OEM PO", "delivery": "Delivery", "rma": "RMA"}
 
 

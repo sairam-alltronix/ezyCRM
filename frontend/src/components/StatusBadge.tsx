@@ -16,11 +16,11 @@ const TONE: Record<Tone, string> = {
   accent: "bg-violet-500/10 text-violet-300 ring-violet-400/20",
 };
 
-export function StatusBadge({ status, className, testId }: { status: string; className?: string; testId?: string }) {
+export function StatusBadge({ status, label, className, testId }: { status: string; label?: string; className?: string; testId?: string }) {
   const tone = STATUS[status]?.tone ?? "neutral";
   return (
     <span data-testid={testId} className={cn("inline-flex items-center gap-1.5 rounded-md px-2 py-0.5 text-xs font-medium ring-1 ring-inset whitespace-nowrap", TONE[tone], className)}>
-      <span className="size-1.5 rounded-full bg-current" />{statusLabel(status)}
+      <span className="size-1.5 rounded-full bg-current" />{label ?? statusLabel(status)}
     </span>
   );
 }

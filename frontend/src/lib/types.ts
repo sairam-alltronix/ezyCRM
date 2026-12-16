@@ -269,7 +269,7 @@ export interface NoteInput {
   assigned_to_id?: string | null;
 }
 
-export type EntityType = "general" | "lead" | "project" | "quote" | "pi" | "po" | "delivery" | "rma";
+export type EntityType = "general" | "lead" | "project" | "quote" | "tender" | "pi" | "po" | "delivery" | "rma";
 
 export interface LeadInput {
   customer_id: string | null;
@@ -308,6 +308,7 @@ export interface Lead extends LeadInput {
 
 export interface ProjectInput {
   business_type: "trading" | "manufacturing";
+  is_tender: boolean;
   items: LineItem[];
   item_alternatives?: ProjectItemAlternative[];
   customer_id?: string | null;
@@ -372,6 +373,36 @@ export interface ProjectSummary extends Project {
   approx_forecast_quantity: number;
   approx_forecast_basis: string;
   approx_forecast_source: string;
+}
+
+export type TenderStatus = "draft" | "published" | "bid_submitted" | "technical_bid_opened" | "financial_bid_opened" | "bid_opened" | "won" | "awarded" | "lost" | "cancelled";
+export interface TenderInput {
+  tender_number: string;
+  customer_id?: string | null;
+  customer_company: string;
+  project_id?: string | null;
+  project_name: string;
+  quote_id?: string | null;
+  quote_number: string;
+  due_date?: string | null;
+  bid_opening_date?: string | null;
+  status: TenderStatus;
+  lost_reason: string;
+  lost_remarks: string;
+  competitor_name: string;
+  competitor_price?: number | null;
+  competitor_currency: "INR" | "USD" | "EUR";
+  award_document_type?: "LOI" | "PO" | null;
+  award_document_number: string;
+  estimated_value: number;
+  notes: string;
+}
+export interface Tender extends TenderInput {
+  id: string;
+  number: string;
+  owner_id?: string | null;
+  created_at: string;
+  history: HistoryEvent[];
 }
 
 export interface QuoteCustomerInput {
@@ -478,6 +509,7 @@ export interface PIInput {
   project_id: string | null;
   customer_id?: string | null;
   quote_id: string | null;
+  tender_id?: string | null;
   number: string;
   pi_date: string;
   customer_po_number: string;
@@ -835,6 +867,11 @@ export interface Dashboard {
   projects: ProjectSummary[];
   follow_ups: DashboardFollowUp[];
   quotes_awaiting_response: DashboardQuoteSummary[];
+  tender_count: number;
+  tenders_by_status: Record<string, number>;
+  open_tender_value_inr: number;
+  tenders_due_soon: DashboardTenderSummary[];
+  lost_tenders_count: number;
   focus_company_by_reference?: Record<string, string>;
   manufacturing_queue: ProjectSummary[];
   activity: ActivityItem[];
@@ -892,6 +929,18 @@ export interface DashboardQuoteSummary {
   total: number;
 }
 
+export interface DashboardTenderSummary {
+  id: string;
+  tender_number: string;
+  customer_company: string;
+  project_name: string;
+  quote_number: string;
+  due_date: string | null;
+  bid_opening_date: string | null;
+  status: string;
+  estimated_value: number;
+}
+
 export interface LostReasonStat {
   reason: string;
   count: number;
@@ -900,6 +949,7 @@ export interface LostReasonStat {
 
 export interface ProjectDetail {
   project: ProjectSummary;
+  tenders: Tender[];
   quotes: Quote[];
   pis: ProformaInvoice[];
   pos: PurchaseOrder[];

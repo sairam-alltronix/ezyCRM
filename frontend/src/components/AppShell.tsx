@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BarChart3, Bell, BellRing, BookOpen, Bot, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, ShoppingBag, Trash2, Truck, UserCheck, UsersRound, Wrench, X,
+  BarChart3, Bell, BellRing, BookOpen, Bot, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, ShoppingBag, Trash2, Truck, UserCheck, UsersRound, Wrench, X, Gavel,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
@@ -25,6 +25,7 @@ const NAV = [
   { name: "Leads", path: "/leads", icon: UserCheck, id: "leads" },
   { name: "Customers", path: "/customers", icon: Building2, id: "customers" },
   { name: "Projects", path: "/projects", icon: GitMerge, id: "projects" },
+  { name: "Bid / Tenders", path: "/tenders", icon: Gavel, id: "tenders" },
   { name: "Quotes", path: "/quotes", icon: FileSpreadsheet, id: "quotes", tag: "INR" },
   { name: "Product Master", path: "/product-master", icon: Boxes, id: "product-master" },
   { name: "Brand / OEM report", path: "/reports/brands", icon: FileBarChart, id: "brand-report" },
@@ -42,7 +43,7 @@ const NAV = [
 const NAV_SECTIONS = [
   { name: "Workspace", ids: ["overview", "analytics", "ai-agent"] },
   { name: "Sales", ids: ["leads", "customers", "quotes"] },
-  { name: "Execution", ids: ["projects", "pi", "po", "rmas", "deliveries"] },
+  { name: "Execution", ids: ["projects", "tenders", "pi", "po", "rmas", "deliveries"] },
   { name: "Catalog & reports", ids: ["product-master", "brand-report", "lost-report"] },
   { name: "Tools & help", ids: ["reminders", "recycle-bin", "user-guide"] },
   { name: "Administration", ids: ["settings", "users"] },

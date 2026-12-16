@@ -11,7 +11,7 @@ import {
 } from "@/lib/format";
 import { EmptyState, Field, Panel } from "@/components/Field";
 import { AuditTimeline, ExecutionStepper, HistoryTimeline } from "@/components/Execution";
-import { StatusMenu } from "@/components/StatusBadge";
+import { StatusBadge, StatusMenu } from "@/components/StatusBadge";
 import { DeliveryDialog, PIDialog, PODialog, ProjectDialog } from "@/components/forms";
 import { ReminderDialog } from "@/components/ReminderDialog";
 import { DeleteButton } from "@/components/DeleteButton";
@@ -115,6 +115,7 @@ export default function ProjectDetail() {
               </div>
               <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]" data-testid="project-name">{p.name}</h1>
               <p className="text-sm font-normal text-muted-foreground" data-testid="project-customer">{p.customer_company}</p>
+              {p.is_tender && <span className="mt-1 inline-flex w-fit rounded-full bg-amber-500/10 px-2 py-0.5 text-xs font-medium text-amber-700 dark:text-amber-300">Tender project</span>}
               {p.branch_location && <p className="text-sm text-muted-foreground" data-testid="project-branch-location">Branch / location: {p.branch_location}</p>}
               {p.division_department && <p className="text-sm text-muted-foreground" data-testid="project-division-department">Division / Department: {p.division_department}</p>}
               <p className="mt-1 text-xs text-muted-foreground">
@@ -135,7 +136,7 @@ export default function ProjectDetail() {
 
           <Panel className="mb-6 p-4 sm:p-6" testId="project-execution">
             <div className="mb-4 flex flex-col gap-1.5 sm:flex-row sm:items-center sm:justify-between">
-              <div className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">{p.business_type === "manufacturing" ? "Manufacturing execution" : "Trading execution"}</div>
+              <div className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">{p.is_tender ? "Tender execution" : p.business_type === "manufacturing" ? "Manufacturing execution" : "Trading execution"}</div>
               <div className="text-xs">Next step: <span className="text-sky-300" data-testid="project-current-stage">{p.current_stage}</span></div>
             </div>
             <ExecutionStepper steps={p.steps} testId="project-stepper" />
@@ -221,6 +222,24 @@ export default function ProjectDetail() {
 
           <div className="grid gap-6 xl:grid-cols-12">
             <div className="grid gap-6 xl:col-span-8">
+              {(p.is_tender || d.tenders.length > 0) && <Section
+                testId="project-tenders"
+                title={`Bid / Tenders · ${d.tenders.length}`}
+                action={<Link to="/tenders" className="text-xs text-primary hover:underline">Manage bids / tenders</Link>}
+              >
+                {d.tenders.map((tender) => (
+                  <Row key={tender.id} testId={`project-tender-${tender.id}`}>
+                    <div className="min-w-36"><div className="font-mono text-xs font-semibold text-sky-300">{tender.tender_number}</div><div className="mt-0.5 text-[11px] text-muted-foreground">{tender.customer_company}</div></div>
+                    <div className="min-w-32 flex-1 text-xs text-muted-foreground">{tender.quote_id ? <Link to={`/quotes/${tender.quote_id}`} className="text-sky-300 hover:underline">{tender.quote_number || "Linked quote"}</Link> : tender.quote_number || "No quote linked"}</div>
+                    <div className="text-xs"><div><span className="text-muted-foreground">Due </span>{fmtDate(tender.due_date)}</div><div className="mt-0.5"><span className="text-muted-foreground">Opening </span>{fmtDate(tender.bid_opening_date)}</div></div>
+                    <StatusBadge status={tender.status} />
+                    <span className="font-mono text-xs text-inr tabular">{inr(tender.estimated_value)}</span>
+                    {(tender.award_document_number || tender.lost_reason) && <div className="basis-full pl-0 text-xs text-muted-foreground sm:pl-1">{tender.award_document_number ? `${tender.award_document_type || "Award"} · ${tender.award_document_number}` : `Lost · ${tender.lost_reason}`}{tender.competitor_name ? ` · ${tender.competitor_name}` : ""}{tender.competitor_price != null ? ` · ${tender.competitor_currency} ${tender.competitor_price.toLocaleString()}` : ""}</div>}
+                  </Row>
+                ))}
+                {d.tenders.length === 0 && <div className="flex flex-wrap items-center justify-between gap-3 px-5 py-4"><EmptyState text="No bid / tender is linked to this project yet." /><Link to="/tenders" className={buttonVariants({ variant: "outline", size: "sm" })}><Plus className="size-3.5" />Record tender</Link></div>}
+              </Section>}
+
               <Section
                 testId="project-quotes"
                 title={`1 · Quotes to customer (INR) · ${d.quotes.length}`}

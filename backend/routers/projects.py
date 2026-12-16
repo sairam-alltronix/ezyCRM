@@ -12,7 +12,7 @@ from lib.task_notifications import notify_project_assigned
 from lib.product_ownership import product_managers_for_lines
 from models.crm import (
     PROJECT_STATUSES, LOST_REASONS, Delivery, HistoryEvent, NoteInput, ProjectProgressUpdate, ProformaInvoice, Project, ProjectInput, ProjectSummary,
-    PurchaseOrder, Quote, ReminderOut, RMA, StatusUpdate,
+    PurchaseOrder, Quote, ReminderOut, RMA, StatusUpdate, Tender,
 )
 from routers.reminders import to_out
 
@@ -81,6 +81,7 @@ async def _project_workspace_owner(member_ids: list[str], existing_owner_id: str
 
 class ProjectDetail(BaseModel):
     project: ProjectSummary
+    tenders: list[Tender]
     quotes: list[Quote]
     pis: list[ProformaInvoice]
     pos: list[PurchaseOrder]
@@ -149,23 +150,26 @@ async def get_project(id: str, user: dict = Depends(current_user)):
     if is_shared:
         async def project_children(collection: str) -> list[dict]:
             return await db[collection].find(q, {"_id": 0}).to_list(2000)
-        quotes, pis, pos, dels, rmas = await asyncio.gather(
+        tenders, quotes, pis, pos, dels, rmas = await asyncio.gather(
+            project_children("tenders"),
             project_children("quotes"), project_children("proforma_invoices"), project_children("purchase_orders"),
             project_children("deliveries"), project_children("rmas"),
         )
     else:
+        tenders = await list_docs("tenders", q)
         quotes = await list_docs("quotes", q)
         pis = await list_docs("proforma_invoices", q)
         pos = await list_docs("purchase_orders", q)
         dels = await list_docs("deliveries", q)
         rmas = await list_docs("rmas", q)
-    for group in (quotes, pis, pos, dels, rmas):
+    for group in (tenders, quotes, pis, pos, dels, rmas):
         entity_ids += [d["id"] for d in group]
     reminder_query = {"entity_id": {"$in": entity_ids}} if is_shared else scoped_query({"entity_id": {"$in": entity_ids}})
     rems = await db.reminders.find(reminder_query, {"_id": 0}).sort("due_date", 1).to_list(500)
     today = today_iso()
     return ProjectDetail(
         project=(await summarize_projects([p]))[0],
+        tenders=[Tender(**d) for d in tenders],
         quotes=[Quote(**d) for d in quotes],
         pis=[ProformaInvoice(**d) for d in pis],
         pos=[PurchaseOrder(**d) for d in pos],
@@ -181,6 +185,8 @@ async def update_project(id: str, body: ProjectInput, user: dict = Depends(curre
     if body.mass_production_status != "not_started" and body.technical_evaluation_status != "successful":
         raise HTTPException(status_code=422, detail="Mark the technical evaluation successful before starting mass production")
     updates = body.model_dump()
+    if not body.is_tender and await db.tenders.find_one({"project_id": id}, {"_id": 1}):
+        updates["is_tender"] = True
     product_managers = await product_managers_for_lines([item.model_dump() for item in body.items])
     product_manager_ids = {manager["id"] for manager in product_managers}
     if user.get("role") == "coordinator":
