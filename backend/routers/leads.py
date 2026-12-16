@@ -1,6 +1,14 @@
+import asyncio
+import io
+import re
 from datetime import datetime, timezone
+from typing import Any
 
-from fastapi import APIRouter, Depends, HTTPException
+import cv2
+import numpy as np
+from fastapi import APIRouter, Depends, File, HTTPException, UploadFile
+from PIL import Image, ImageEnhance, ImageFilter, ImageOps
+import pytesseract
 from pymongo import ReturnDocument
 from pymongo.errors import DuplicateKeyError
 
@@ -11,6 +19,136 @@ from models.crm import LEAD_STATUSES, LOST_REASONS, HistoryEvent, Lead, LeadInpu
 from models.customers import Company, Customer
 
 router = APIRouter(tags=["leads"])
+
+
+def _business_card_fields(text: str) -> dict[str, str]:
+    lines = [re.sub(r"\s+", " ", line).strip(" |·•\t") for line in text.splitlines()]
+    lines = [line for line in lines if len(line) > 1]
+    email_match = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", text, re.I)
+    website_match = re.search(r"(?:https?://)?(?:www\.)?[A-Z0-9][A-Z0-9.-]*\.[A-Z]{2,}(?:/[^\s]*)?", text, re.I)
+    phone_match = re.search(r"(?<!\w)(?:\+?\d[\d\s()./-]{7,}\d)(?!\w)", text)
+    email = email_match.group(0).strip(".,;:") if email_match else ""
+    website = website_match.group(0).strip(".,;:") if website_match else ""
+    phone = re.sub(r"\s+", " ", phone_match.group(0)).strip() if phone_match else ""
+    company_terms = ("limited", "ltd", "pvt", "private", "inc", "corp", "corporation", "company", "co.", "llp", "llc", "technologies", "technology", "electronics", "systems", "solutions", "industries", "networks", "semiconductor", "communications")
+    title_terms = ("manager", "director", "engineer", "executive", "officer", "founder", "ceo", "cto", "president", "procurement", "marketing", "business development", "sales", "consultant", "specialist")
+    company_index = next((i for i, line in enumerate(lines) if any(term in line.lower() for term in company_terms)), -1)
+    title_index = next((i for i, line in enumerate(lines) if any(term in line.lower() for term in title_terms)), -1)
+    company = lines[company_index] if company_index >= 0 else ""
+    job_title = lines[title_index] if title_index >= 0 else ""
+    excluded = {company_index, title_index}
+    name_index = next((i for i, line in enumerate(lines) if i not in excluded and "@" not in line and not re.search(r"\d{5,}", line) and not re.search(r"https?://|www\.|\.com\b|\.in\b", line, re.I) and not any(term in line.lower() for term in company_terms + title_terms)), -1)
+    contact_name = lines[name_index] if name_index >= 0 else ""
+    excluded.add(name_index)
+    leftovers = [line for i, line in enumerate(lines) if i not in excluded and not (email and email.lower() in line.lower()) and not (website and website.lower() in line.lower()) and not (phone and re.sub(r"\D", "", phone) in re.sub(r"\D", "", line))]
+    address_index = next((i for i, line in enumerate(leftovers) if re.search(r"\b(address|road|street|rd\.?|st\.?|floor|suite|industrial area|pin\s*code|\d{6})\b", line, re.I)), -1)
+    address = leftovers.pop(address_index) if address_index >= 0 else ""
+    return {
+        "contact_name": contact_name[:500], "job_title": job_title[:500], "company": company[:500],
+        "email": email[:500], "phone": phone[:500], "website": website[:500],
+        "address": address[:500], "other_details": "\n".join(leftovers)[:2000],
+    }
+
+
+def _auto_crop_business_card(image: Image.Image) -> tuple[Image.Image, bool]:
+    """Find a likely card quadrilateral and correct perspective; retain the photo if uncertain."""
+    rgb = np.asarray(image.convert("RGB"))
+    height, width = rgb.shape[:2]
+    scale = min(1.0, 1200 / max(width, height))
+    working = cv2.resize(rgb, (int(width * scale), int(height * scale)), interpolation=cv2.INTER_AREA) if scale < 1 else rgb
+    gray = cv2.cvtColor(working, cv2.COLOR_RGB2GRAY)
+    blurred = cv2.GaussianBlur(gray, (5, 5), 0)
+    edges = cv2.Canny(blurred, 40, 130)
+    contours, _ = cv2.findContours(edges, cv2.RETR_LIST, cv2.CHAIN_APPROX_SIMPLE)
+    frame_area = working.shape[0] * working.shape[1]
+    candidates: list[tuple[float, np.ndarray]] = []
+    for contour in sorted(contours, key=cv2.contourArea, reverse=True)[:60]:
+        area = cv2.contourArea(contour)
+        if area < frame_area * 0.08:
+            continue
+        perimeter = cv2.arcLength(contour, True)
+        polygon = cv2.approxPolyDP(contour, 0.02 * perimeter, True)
+        if len(polygon) != 4 or not cv2.isContourConvex(polygon):
+            continue
+        points = polygon.reshape(4, 2).astype(np.float32)
+        top_left = points[np.argmin(points.sum(axis=1))]
+        bottom_right = points[np.argmax(points.sum(axis=1))]
+        top_right = points[np.argmin(np.diff(points, axis=1))]
+        bottom_left = points[np.argmax(np.diff(points, axis=1))]
+        ordered = np.array([top_left, top_right, bottom_right, bottom_left], dtype=np.float32)
+        card_width = max(np.linalg.norm(top_right - top_left), np.linalg.norm(bottom_right - bottom_left))
+        card_height = max(np.linalg.norm(bottom_left - top_left), np.linalg.norm(bottom_right - top_right))
+        if card_width < 160 * scale or card_height < 100 * scale:
+            continue
+        aspect = max(card_width, card_height) / max(1, min(card_width, card_height))
+        if not 1.25 <= aspect <= 2.1:
+            continue
+        area_ratio = area / frame_area
+        aspect_score = max(0.2, 1 - abs(np.log(aspect / 1.586)) / 1.5)
+        candidates.append((area_ratio * aspect_score, ordered))
+    if not candidates:
+        return image, False
+
+    score, points = max(candidates, key=lambda candidate: candidate[0])
+    if score < 0.09:
+        return image, False
+    points /= scale
+    card_width = int(max(np.linalg.norm(points[1] - points[0]), np.linalg.norm(points[2] - points[3])))
+    card_height = int(max(np.linalg.norm(points[3] - points[0]), np.linalg.norm(points[2] - points[1])))
+    output_width, output_height = min(card_width, card_height), max(card_width, card_height)
+    if card_width >= card_height:
+        output_width, output_height = card_width, card_height
+    destination = np.array([[0, 0], [output_width - 1, 0], [output_width - 1, output_height - 1], [0, output_height - 1]], dtype=np.float32)
+    transform = cv2.getPerspectiveTransform(points, destination)
+    warped = cv2.warpPerspective(rgb, transform, (output_width, output_height), borderMode=cv2.BORDER_REPLICATE)
+    return Image.fromarray(warped), True
+
+
+def _read_card_image(image_bytes: bytes) -> dict[str, Any]:
+    with Image.open(io.BytesIO(image_bytes)) as original:
+        image = ImageOps.exif_transpose(original).convert("RGB")
+        if image.width * image.height > 30_000_000:
+            raise ValueError("Image dimensions are too large")
+    image, auto_cropped = _auto_crop_business_card(image)
+    image.thumbnail((2400, 2400), Image.Resampling.LANCZOS)
+    grayscale = ImageOps.grayscale(image)
+    enhanced = ImageOps.autocontrast(grayscale, cutoff=1)
+    enhanced = ImageEnhance.Contrast(enhanced).enhance(1.35)
+    threshold = enhanced.point(lambda value: 255 if value > 165 else 0).filter(ImageFilter.MedianFilter(size=3))
+
+    def recognize(candidate: Image.Image) -> tuple[float, str]:
+        data = pytesseract.image_to_data(candidate, lang="eng", config="--psm 11", output_type=pytesseract.Output.DICT, timeout=8)
+        words = [word.strip() for word in data["text"] if word.strip()]
+        confidences = [float(value) for value, word in zip(data["conf"], data["text"]) if word.strip() and str(value).replace(".", "", 1).isdigit()]
+        grouped: dict[tuple[int, int, int, int], list[str]] = {}
+        for index, word in enumerate(data["text"]):
+            if word.strip():
+                key = tuple(int(data[field][index]) for field in ("block_num", "par_num", "line_num", "page_num"))
+                grouped.setdefault(key, []).append(word.strip())
+        line_keys = sorted(grouped, key=lambda key: (key[3], key[0], key[1], key[2]))
+        text = "\n".join(" ".join(grouped[key]) for key in line_keys)
+        avg_confidence = sum(confidences) / len(confidences) if confidences else 0
+        score = avg_confidence + min(len(words), 80) * 0.25
+        score += 30 if re.search(r"\b[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}\b", text, re.I) else 0
+        score += 15 if re.search(r"\+?\d[\d\s()./-]{7,}\d", text) else 0
+        return score, text
+
+    candidates: list[tuple[float, str, int]] = []
+    for angle in (0, 90, 180, 270):
+        rotated = enhanced.rotate(angle, expand=True) if angle else enhanced
+        score, text = recognize(rotated)
+        candidates.append((score, text, angle))
+    best_score, best_text, best_angle = max(candidates, key=lambda candidate: candidate[0])
+    if best_score < 55:
+        threshold_rotated = threshold.rotate(best_angle, expand=True) if best_angle else threshold
+        threshold_score, threshold_text = recognize(threshold_rotated)
+        if threshold_score > best_score:
+            best_text = threshold_text
+    fields = _business_card_fields(best_text)
+    if best_text.strip():
+        fields["other_details"] = "\n".join(filter(None, (fields["other_details"], "OCR text:\n" + best_text.strip())))[:2000]
+    fields["auto_cropped"] = auto_cropped
+    return fields
 
 
 @router.get("/leads", response_model=list[Lead])
@@ -26,6 +164,27 @@ async def list_leads(user: dict = Depends(current_user)):
         docs.sort(key=lambda doc: doc.get("created_at", datetime.min.replace(tzinfo=timezone.utc)), reverse=True)
     await backfill_creator_names("leads", docs)
     return [Lead(**d) for d in docs]
+
+
+@router.post("/leads/read-business-card")
+async def read_business_card(file: UploadFile = File(...), user: dict = Depends(current_user)):
+    """Read the card locally with Tesseract; the image is discarded after extraction."""
+    if (file.content_type or "").lower() not in {"image/jpeg", "image/png", "image/webp"}:
+        raise HTTPException(status_code=415, detail="Upload a JPG, PNG, or WebP business card image")
+    image = await file.read(8 * 1024 * 1024 + 1)
+    if len(image) > 8 * 1024 * 1024:
+        raise HTTPException(status_code=413, detail="Business card images must be 8 MB or smaller")
+    if not image:
+        raise HTTPException(status_code=400, detail="Choose a business card image first")
+    try:
+        fields = await asyncio.to_thread(_read_card_image, image)
+    except pytesseract.TesseractNotFoundError as exc:
+        raise HTTPException(status_code=503, detail="Local OCR is unavailable on this server. Contact your administrator.") from exc
+    except (OSError, ValueError) as exc:
+        raise HTTPException(status_code=422, detail="The image could not be read. Try a clear JPG, PNG, or WebP photo.") from exc
+    if not any(fields.values()):
+        raise HTTPException(status_code=422, detail="No readable text was found. Try a closer, clearer photo or enter the lead manually.")
+    return fields
 
 
 @router.post("/leads/{id}/claim", response_model=Lead)

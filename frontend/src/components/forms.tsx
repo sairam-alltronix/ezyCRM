@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactElement, type ReactNode } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { History, Plus, Trash2 } from "lucide-react";
+import { useMutation, useQuery } from "@tanstack/react-query";
+import { Camera, History, LoaderCircle, Plus, RotateCw, ScanText, Trash2, Upload } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
 import { Sheet, SheetContent, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -14,7 +14,7 @@ import { Field } from "@/components/Field";
 import { HistoryTimeline } from "@/components/Execution";
 import { LineItemsEditor } from "@/components/LineItemsEditor";
 import { OptionSelect, ProjectSelect, useProjects } from "@/components/ProjectSelect";
-import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { apiGet, apiPost, apiPut, apiSubmitForm } from "@/lib/api";
 import { errMsg, inr, useCrmMutation } from "@/lib/format";
 import type {
   Delivery, DeliveryInput, HistoryEvent, Lead, LeadInput, PIInput, POInput, ProformaInvoice, Project, ProjectInput,
@@ -207,6 +207,121 @@ export function LeadDialog({ lead, trigger }: { lead?: Lead; trigger: ReactEleme
       <Field label="Notes"><Textarea data-testid="lead-notes-input" value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
     </FormDialog>
   );
+}
+
+type BusinessCardFields = {
+  contact_name: string; job_title: string; company: string; email: string; phone: string;
+  website: string; address: string; other_details: string; auto_cropped: boolean;
+};
+
+async function prepareBusinessCardImage(file: File, rotation: number): Promise<File> {
+  const bitmap = await createImageBitmap(file);
+  const scale = Math.min(1, 2400 / Math.max(bitmap.width, bitmap.height));
+  const width = Math.max(1, Math.round(bitmap.width * scale));
+  const height = Math.max(1, Math.round(bitmap.height * scale));
+  const sideways = Math.abs(rotation % 180) === 90;
+  const canvas = document.createElement("canvas");
+  canvas.width = sideways ? height : width;
+  canvas.height = sideways ? width : height;
+  const context = canvas.getContext("2d");
+  if (!context) { bitmap.close(); throw new Error("Could not prepare this image. Please choose another photo."); }
+  context.filter = "brightness(1.06) contrast(1.12)";
+  context.translate(canvas.width / 2, canvas.height / 2);
+  context.rotate((rotation * Math.PI) / 180);
+  context.drawImage(bitmap, -width / 2, -height / 2, width, height);
+  bitmap.close();
+  const blob = await new Promise<Blob>((resolve, reject) => canvas.toBlob((value) => value ? resolve(value) : reject(new Error("Could not prepare this image.")), "image/jpeg", 0.9));
+  return new File([blob], "business-card.jpg", { type: "image/jpeg" });
+}
+
+export function BusinessCardReaderDialog({ floating = false }: { floating?: boolean } = {}) {
+  const [open, setOpen] = useState(false);
+  const [file, setFile] = useState<File | null>(null);
+  const [previewUrl, setPreviewUrl] = useState("");
+  const [rotation, setRotation] = useState(0);
+  const [lead, setLead] = useState<LeadInput>(blankLead);
+  const [scanned, setScanned] = useState(false);
+  const [scanStage, setScanStage] = useState<"preparing" | "reading" | null>(null);
+  const scan = useMutation({ mutationFn: (form: FormData) => apiSubmitForm<BusinessCardFields>("/leads/read-business-card", form) });
+  const create = useCrmMutation((value: LeadInput) => apiPost<Lead>("/leads", value), {
+    success: "Business card saved as a lead",
+    onSuccess: () => { setOpen(false); reset(); },
+  });
+
+  function reset() {
+    setFile(null); setPreviewUrl(""); setRotation(0); setLead(blankLead); setScanned(false); setScanStage(null); scan.reset();
+  }
+
+  useEffect(() => {
+    if (!file) { setPreviewUrl(""); return; }
+    const url = URL.createObjectURL(file);
+    setPreviewUrl(url);
+    return () => URL.revokeObjectURL(url);
+  }, [file]);
+
+  async function readCard() {
+    if (!file) return;
+    setScanStage("preparing");
+    try {
+      const normalized = await prepareBusinessCardImage(file, rotation);
+      if (normalized.size > 8 * 1024 * 1024) throw new Error("This photo is still over 8 MB after resizing. Please choose a smaller image.");
+      const form = new FormData();
+      form.append("file", normalized);
+      setScanStage("reading");
+      const extracted = await scan.mutateAsync(form);
+      const extraNotes = [extracted.job_title && `Title: ${extracted.job_title}`, extracted.website && `Website: ${extracted.website}`, extracted.address && `Address: ${extracted.address}`, extracted.other_details].filter(Boolean).join("\n");
+      setLead({ ...blankLead, contact_name: extracted.contact_name, company: extracted.company, email: extracted.email, phone: extracted.phone, source: "Expo", notes: extraNotes });
+      setScanned(true);
+    } catch (error) {
+      toast.error(errMsg(error));
+    } finally {
+      setScanStage(null);
+    }
+  }
+
+  function setLeadField<K extends keyof LeadInput>(key: K, value: LeadInput[K]) {
+    setLead((current) => ({ ...current, [key]: value }));
+  }
+
+  return <Dialog open={open} onOpenChange={(next) => { setOpen(next); if (!next) reset(); }}>
+    <DialogTrigger render={<Button variant={floating ? "default" : "outline"} aria-label={floating ? "Scan business card" : undefined} title={floating ? "Scan business card" : undefined} data-testid={floating ? "business-card-floating-button" : "business-card-reader-trigger"} className={floating ? "pointer-events-auto fixed bottom-[calc(env(safe-area-inset-bottom)+12.5rem)] right-4 z-[55] size-12 rounded-full shadow-lg transition-transform hover:scale-105 md:bottom-[9rem] md:right-6 print:hidden" : undefined}>{floating ? <ScanText className="size-5" /> : <><ScanText className="size-4" /> Business card</>}</Button>} />
+    <DialogContent className="max-h-[92vh] overflow-y-auto sm:max-w-2xl">
+      <DialogHeader>
+        <DialogTitle>Read a business card</DialogTitle>
+        <DialogDescription>Take a photo or upload a card image. Local OCR detects and straightens the card where possible, then extracts details into an editable lead form. The image is not saved or sent to an AI provider.</DialogDescription>
+      </DialogHeader>
+      <div className="grid gap-4">
+        <div className="grid gap-3 rounded-xl border border-border bg-muted/20 p-4 sm:grid-cols-[minmax(0,1fr)_auto] sm:items-center">
+          <div className="min-w-0">
+            <label className="inline-flex cursor-pointer items-center gap-2 rounded-lg border border-border bg-background px-3 py-2 text-sm font-medium hover:bg-muted">
+              <Camera className="size-4" /> Take or choose a card photo
+              <input className="sr-only" type="file" accept="image/jpeg,image/png,image/webp" capture="environment" onChange={(event) => { const next = event.currentTarget.files?.[0] ?? null; setFile(next); setScanned(false); scan.reset(); event.currentTarget.value = ""; }} data-testid="business-card-image-input" />
+            </label>
+            <p className="mt-2 text-xs text-muted-foreground">JPG, PNG, or WebP · up to 8 MB. Rotate the preview if needed.</p>
+          </div>
+          {file && <Button type="button" variant="outline" size="sm" onClick={() => setRotation((value) => (value + 90) % 360)}><RotateCw className="size-4" /> Rotate</Button>}
+          {previewUrl && <div className="flex min-h-32 items-center justify-center overflow-hidden rounded-lg border border-border bg-background p-3 sm:col-span-2"><img src={previewUrl} alt="Selected business card" className="max-h-52 max-w-full object-contain transition-transform" style={{ transform: `rotate(${rotation}deg)` }} /></div>}
+          <div className="sm:col-span-2"><Button type="button" disabled={!file || scan.isPending} onClick={() => void readCard()} data-testid="business-card-read-button">{scan.isPending ? <><LoaderCircle className="size-4 animate-spin" /> Reading card…</> : <><Upload className="size-4" /> Read card details</>}</Button></div>
+          {scanStage && <div className="sm:col-span-2" role="status" aria-live="polite" data-testid="business-card-progress">
+            <div className="mb-2 flex items-center gap-2 text-xs font-medium text-muted-foreground"><LoaderCircle className="size-3.5 animate-spin text-primary" />{scanStage === "preparing" ? "Preparing and enhancing image…" : "Detecting card edges and reading text…"}</div>
+            <div role="progressbar" aria-label="Business card reading progress" aria-valuetext={scanStage === "preparing" ? "Preparing image" : "Reading card text"} className="h-2 overflow-hidden rounded-full bg-muted"><div className="h-full w-2/5 rounded-full bg-primary animate-card-progress" /></div>
+          </div>}
+        </div>
+        {scanned && <>
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/[0.06] px-3 py-2 text-xs text-muted-foreground">{scan.data?.auto_cropped ? "Card edges were detected and perspective corrected. " : "Card edges were not confidently detected, so the full photo was used. "}Review every extracted field before saving; glare, shadows, low resolution, and unusual fonts can affect OCR.</div>
+          <Grid>
+            <Field label="Company *"><Input required value={lead.company} onChange={(event) => setLeadField("company", event.target.value)} /></Field>
+            <Field label="Contact name *"><Input required value={lead.contact_name} onChange={(event) => setLeadField("contact_name", event.target.value)} /></Field>
+            <Field label="Email"><Input type="email" value={lead.email} onChange={(event) => setLeadField("email", event.target.value)} /></Field>
+            <Field label="Phone"><Input value={lead.phone} onChange={(event) => setLeadField("phone", event.target.value)} /></Field>
+          </Grid>
+          <Field label="Customer requirements"><Textarea placeholder="Record the products, quantities, application, timing, and next steps discussed." value={lead.requirement} onChange={(event) => setLeadField("requirement", event.target.value)} /></Field>
+          <Field label="Other card details / notes"><Textarea value={lead.notes} onChange={(event) => setLeadField("notes", event.target.value)} /></Field>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setScanned(false)}>Back to photo</Button><Button type="button" disabled={!lead.company.trim() || !lead.contact_name.trim() || create.isPending} onClick={() => create.mutate(lead)} data-testid="business-card-save-lead">{create.isPending ? "Saving…" : "Add lead"}</Button></DialogFooter>
+        </>}
+      </div>
+    </DialogContent>
+  </Dialog>;
 }
 
 // ---------------- Project ----------------

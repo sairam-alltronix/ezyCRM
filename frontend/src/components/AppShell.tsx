@@ -11,6 +11,7 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import { Button } from "@/components/ui/button";
 import { ReminderDialog } from "@/components/ReminderDialog";
+import { BusinessCardReaderDialog } from "@/components/forms";
 import { DailyFocusDialog } from "@/components/DailyFocusDialog";
 import AICopilot from "@/components/AICopilot";
 import { ThemeToggle } from "@/components/ThemeToggle";
@@ -358,6 +359,7 @@ export default function AppShell() {
           </article>;
         })}
       </div>
+      <BusinessCardReaderDialog floating />
       <AICopilot />
       <DailyFocusDialog user={user} dashboard={dash.data} />
     </div>
