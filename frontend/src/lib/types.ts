@@ -68,6 +68,7 @@ export interface CustomerInput {
   segment: string;
   division_department: string;
   contact_name: string;
+  job_title?: string;
   email: string;
   phone: string;
   gstin: string;
@@ -77,6 +78,7 @@ export interface CustomerInput {
 
 export interface Company {
   id: string;
+  company_number: string;
   name: string;
   customer_count: number;
   created_at: string;
@@ -123,6 +125,8 @@ export interface Totals {
   subtotal: number;
   tax: number;
   total: number;
+  subtotal_before_discount?: number;
+  discount_amount?: number;
 }
 
 export interface HistoryEvent {
@@ -239,6 +243,8 @@ export interface StatusUpdate {
   competitor_name?: string;
   competitor_price?: number | null;
   competitor_currency?: "INR" | "USD" | "EUR";
+  award_document_type?: "LOI" | "PO";
+  award_document_number?: string;
 }
 
 export interface QuotePriceHistoryItem {
@@ -432,6 +438,8 @@ export interface QuoteInput {
   freight_percent: number;
   duty_percent: number;
   clearing_percent: number;
+  discount_type: "percent" | "amount";
+  discount_value: number;
   items: LineItem[];
   product_manager_ids?: string[];
 }
@@ -445,6 +453,8 @@ export interface QuoteRevise {
   freight_percent: number;
   duty_percent: number;
   clearing_percent: number;
+  discount_type: "percent" | "amount";
+  discount_value: number;
 }
 
 export interface QuoteRevision {
@@ -456,6 +466,8 @@ export interface QuoteRevision {
   freight_percent: number;
   duty_percent: number;
   clearing_percent: number;
+  discount_type: "percent" | "amount";
+  discount_value: number;
   note: string;
   created_at: string;
 }

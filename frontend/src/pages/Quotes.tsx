@@ -9,7 +9,7 @@ import { apiGet } from "@/lib/api";
 import type { Quote } from "@/lib/types";
 import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, statusLabel } from "@/lib/format";
 import { EmptyState, LoadingState, PageHeader, Panel } from "@/components/Field";
-import { StatusMenu } from "@/components/StatusBadge";
+import { StatusBadge, StatusMenu } from "@/components/StatusBadge";
 import { cn } from "@/lib/utils";
 import { useAuth } from "@/lib/auth";
 import type { UserPublic } from "@/lib/types";
@@ -59,7 +59,7 @@ export default function Quotes() {
           {rows.map((x) => <article key={x.id} data-testid={`quote-mobile-card-${x.id}`} className="space-y-3 p-4 transition-colors hover:bg-muted/40">
             <div className="flex items-start justify-between gap-3">
               <div className="min-w-0"><div className="break-words font-mono text-xs font-semibold text-primary">{x.number}</div><div className="mt-1 break-words text-sm font-semibold">{x.customer_company}</div><div className="mt-0.5 break-words text-xs text-muted-foreground">{x.subject || x.project_name}</div></div>
-              <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`quote-mobile-status-${x.id}`} />
+              {x.status === "won" || x.history.some((entry) => entry.status === "won") ? <StatusBadge status={x.status} testId={`quote-mobile-status-${x.id}`} /> : <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`quote-mobile-status-${x.id}`} />}
             </div>
             <div className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3 text-xs">
               <div><div className="text-muted-foreground">Total</div><div className="mt-0.5 font-mono font-medium tabular-nums text-inr">{inr(x.totals.total)}</div></div>
@@ -110,7 +110,7 @@ export default function Quotes() {
                 <TableCell className="font-mono text-xs">{fmtDate(x.valid_until)}</TableCell>
                 <TableCell className="font-mono text-xs">{fmtDate(x.follow_up_date)}</TableCell>
                 <TableCell>
-                  <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`quote-status-${x.id}`} />
+                  {x.status === "won" || x.history.some((entry) => entry.status === "won") ? <StatusBadge status={x.status} testId={`quote-status-${x.id}`} /> : <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`quote-status-${x.id}`} />}
                   {x.lost_reason && <div className="mt-1 max-w-40 truncate text-[11px] text-red-500" title={[x.lost_reason, x.lost_remarks].filter(Boolean).join(" · ")} data-testid={`quote-lost-reason-${x.id}`}>{x.lost_reason}{x.lost_remarks ? ` · ${x.lost_remarks}` : ""}</div>}
                 </TableCell>
               </TableRow>

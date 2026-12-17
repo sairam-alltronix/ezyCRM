@@ -285,7 +285,7 @@ async def convert_lead_to_customer(id: str):
     company_query = {"name_key": name_key}
     company = await db.companies.find_one(company_query, {"_id": 0})
     if not company:
-        parent = Company(name=name)
+        parent = Company(name=name, company_number=await next_number("COMP"))
         parent_doc = {**parent.model_dump(), "name_key": name_key, **({"owner_id": owner_id} if owner_id else {})}
         try:
             await db.companies.insert_one(parent_doc)

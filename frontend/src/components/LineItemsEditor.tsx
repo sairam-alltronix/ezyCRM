@@ -1,4 +1,4 @@
-import { Boxes, Check, PackagePlus, Pencil, Plus, Search, Trash2, Undo2 } from "lucide-react";
+import { Boxes, Check, PackagePlus, Pencil, Plus, Printer, Search, Trash2, Undo2 } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -8,7 +8,7 @@ import { Field } from "@/components/Field";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { apiGet, apiPost } from "@/lib/api";
 import type { BOMComponent, Brand, LineItem, OperationalSettings, Product } from "@/lib/types";
-import { costInr, emptyItem, inr, lineTotals, money, priceItem, useCrmMutation } from "@/lib/format";
+import { costInr, emptyItem, inr, lineTotals, maxQuoteDiscountAmount, money, priceItem, useCrmMutation } from "@/lib/format";
 import { cn } from "@/lib/utils";
 import { useState } from "react";
 
@@ -22,17 +22,22 @@ interface Props {
   defaultTax?: number;
   defaultMargin?: number;
   companyName?: string;
+  discountType?: "percent" | "amount";
+  discountValue?: number;
+  onDiscountChange?: (type: "percent" | "amount", value: number) => void;
+  quoteId?: string;
   testId?: string;
 }
 
 /** Quote line items: cost in INR, USD, or EUR + markup % → INR selling rate. Cost & margin stay internal. */
-export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedFactor = 1, minMargin = 0, defaultTax = 18, defaultMargin = 0, companyName = "Your company", testId = "line-items" }: Props) {
+export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedFactor = 1, minMargin = 0, defaultTax = 18, defaultMargin = 0, companyName = "Your company", discountType = "percent", discountValue = 0, onDiscountChange, quoteId, testId = "line-items" }: Props) {
   const [selectedRows, setSelectedRows] = useState<Set<number>>(new Set());
   const [bomOpen, setBomOpen] = useState(false);
   const [productMasterOpen, setProductMasterOpen] = useState(false);
   const [productMasterIndex, setProductMasterIndex] = useState<number | null>(null);
   const [productMasterForm, setProductMasterForm] = useState({ brand: "", model_no: "", part_no: "", description: "", hsn: "", unit: "Nos", cost_currency: "INR" as "INR" | "USD" | "EUR", cost_price: 0 });
   const [editingBomIndex, setEditingBomIndex] = useState<number | null>(null);
+  const [viewBomIndex, setViewBomIndex] = useState<number | null>(null);
   const [bomComponents, setBomComponents] = useState<BOMComponent[]>([]);
   const [bomComponentQtys, setBomComponentQtys] = useState<Record<number, number>>({});
   const [bomForm, setBomForm] = useState({ brand: "", model_no: "", part_number: "", product: "", lead_time: "", qty: 1, unit: "Set", margin_percent: defaultMargin, tax_percent: defaultTax });
@@ -53,6 +58,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
   };
   const configuredUnits = settingsQuery.data?.unit_options?.length ? settingsQuery.data.unit_options : ["Nos", "Set", "Piece", "Unit", "Kg", "Meter", "Litre"];
   const unitOptions = Array.from(new Set([...configuredUnits, ...items.map((item) => item.unit).filter(Boolean), bomForm.unit].filter(Boolean)));
+  const viewBomItem = viewBomIndex === null ? null : items[viewBomIndex] ?? null;
   const reserveBomPartNumber = useCrmMutation(
     () => apiPost<{ part_number: string }>("/products/next-bom-part-number", {}),
     { onSuccess: ({ part_number }) => setBomForm((form) => isCompanyBomBrand(form.brand) ? { ...form, part_number } : form) },
@@ -207,8 +213,21 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
   const low = (it: LineItem) => minMargin > 0 && !!(it.part_number?.trim() || it.product?.trim()) && (it.margin_percent || 0) < minMargin;
   const num = (v: string) => (v === "" ? 0 : Number(v));
   const t = lineTotals(items);
+  const discountBase = t.subtotal;
+  const requestedDiscount = Math.min(discountBase, discountType === "percent" ? discountBase * Math.max(discountValue, 0) / 100 : Math.max(discountValue, 0));
+  const maxCostSafeDiscount = maxQuoteDiscountAmount(items, usdRate, landedFactor, eurRate);
+  const discountAmount = Math.min(requestedDiscount, maxCostSafeDiscount);
+  const discountOverCost = requestedDiscount > maxCostSafeDiscount + 0.01;
+  const netSubtotal = discountBase - discountAmount;
+  const tax = discountBase > 0 ? t.tax * netSubtotal / discountBase : t.tax;
+  const grandTotal = netSubtotal + tax;
   const cost = items.reduce((a, i) => a + costInr(i, usdRate, landedFactor, eurRate) * (i.qty || 0), 0);
-  const margin = t.subtotal - cost;
+  const quotedMargin = discountBase - cost;
+  const margin = netSubtotal - cost;
+  const quotedMarkup = cost > 0 ? quotedMargin / cost * 100 : 0;
+  const discountedMarkup = cost > 0 ? margin / cost * 100 : 0;
+  const minMarginBreached = cost > 0 && minMargin > 0 && discountedMarkup < minMargin - 0.01;
+  const maxDiscountValue = discountType === "percent" ? (discountBase > 0 ? maxCostSafeDiscount / discountBase * 100 : 0) : maxCostSafeDiscount;
   const hasUsd = items.some((i) => i.cost_currency === "USD" || i.bom_components?.some((component) => component.cost_currency === "USD"));
   const hasEur = items.some((i) => i.cost_currency === "EUR" || i.bom_components?.some((component) => component.cost_currency === "EUR"));
   const th = "px-2 py-2 font-medium";
@@ -294,13 +313,8 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
                 </td>
                 <td className="w-80 min-w-80 px-2 py-1.5">
                   <Input data-testid={`${testId}-product-${i}`} value={it.product} placeholder="Product / description" onChange={(e) => set(i, { product: e.target.value, product_id: null })} />
-                  {!!it.bom_components?.length && <details className="mt-1 text-[10px] text-muted-foreground">
-                    <summary className="cursor-pointer">BOM · {it.bom_components.length} components</summary>
-                    <ul className="mt-1 list-inside list-disc">
-                      {it.bom_components.map((component, componentIndex) => <li key={componentIndex}>{component.qty} {component.unit} · {component.part_number || component.model_no} · {component.product}</li>)}
-                    </ul>
-                  </details>}
-                  {!!it.bom_components?.length && <button type="button" className="mt-1 inline-flex items-center gap-1 text-[10px] text-sky-500 hover:text-sky-400" data-testid={`${testId}-edit-bom-${i}`} onClick={() => editBomLine(i)}><Pencil className="size-3" /> Edit BOM</button>}
+                  {!!it.bom_components?.length && <a href={`#${testId}-bom-components-${i}`} role="button" className="mt-1 inline-flex text-[10px] text-muted-foreground underline-offset-2 hover:text-sky-500 hover:underline" data-testid={`${testId}-view-bom-${i}`} onClick={(event) => { event.preventDefault(); setViewBomIndex(i); }}>BOM · {it.bom_components.length} components</a>}
+                  {!!it.bom_components?.length && <button type="button" className="mt-1 flex w-fit items-center gap-1 text-[10px] text-sky-500 hover:text-sky-400" data-testid={`${testId}-edit-bom-${i}`} onClick={() => editBomLine(i)}><Pencil className="size-3" /> Edit BOM</button>}
                 </td>
                 <td className="w-28 min-w-28 max-w-28 px-2 py-1.5">
                   <Input data-testid={`${testId}-lead-time-${i}`} value={it.lead_time ?? ""} className="w-20 min-w-20 max-w-20 tabular" placeholder="e.g. 4-6" onChange={(e) => set(i, { lead_time: e.target.value })} />
@@ -368,26 +382,71 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
           {hasUsd && !usdRate && <span className="text-xs text-amber-300">Enter the USD → INR rate to price USD lines.</span>}
           {hasEur && !eurRate && <span className="text-xs text-amber-300">Enter the EUR → INR rate to price EUR lines.</span>}
         </div>
-        <div className="flex flex-wrap gap-8">
+        <div className="flex flex-wrap items-end justify-end gap-4">
+          {onDiscountChange && <div className="grid min-w-[250px] gap-2 rounded-md border border-border bg-background p-3 sm:grid-cols-[minmax(130px,1fr)_110px] sm:items-end">
+            <Field label="Overall discount">
+              <select value={discountType} onChange={(event) => onDiscountChange(event.target.value as "percent" | "amount", discountValue)} className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" data-testid={`${testId}-discount-type`}>
+                <option value="percent">Percentage (%)</option><option value="amount">Value (INR)</option>
+              </select>
+            </Field>
+            <Field label={discountType === "percent" ? "Discount %" : "Discount INR"}>
+              <Input type="number" min={0} max={maxDiscountValue} step="0.01" value={discountValue} onChange={(event) => onDiscountChange(discountType, num(event.target.value))} data-testid={`${testId}-discount-value`} />
+            </Field>
+            <p className="text-[10px] text-muted-foreground sm:col-span-2">Maximum to keep every line at or above unit cost: {discountType === "percent" ? `${maxDiscountValue.toFixed(2)}%` : inr(maxDiscountValue)}</p>
+          </div>}
           <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-0.5 rounded-md border border-dashed border-border px-3 py-2 text-sm" data-testid={`${testId}-internal`}>
             <dt className="col-span-2 mb-1 text-[10px] uppercase tracking-[0.15em] text-muted-foreground">Internal, not printed</dt>
             <dt className="text-muted-foreground">Cost (INR)</dt>
             <dd className="text-right font-mono tabular" data-testid={`${testId}-cost-total`}>{inr(cost)}</dd>
+            <dt className="text-muted-foreground">Quoted margin</dt>
+            <dd className="text-right font-mono tabular">{inr(quotedMargin)} <span className="text-xs text-muted-foreground">({quotedMarkup.toFixed(1)}% markup)</span></dd>
+            <dt className="text-muted-foreground">Discount impact</dt>
+            <dd className="text-right font-mono text-amber-600 tabular">−{inr(discountAmount)}</dd>
             <dt className="text-muted-foreground">Margin</dt>
             <dd className="text-right font-mono text-emerald-300 tabular" data-testid={`${testId}-margin-total`}>
-              {inr(margin)} <span className="text-xs text-muted-foreground">({t.subtotal > 0 ? ((margin / t.subtotal) * 100).toFixed(1) : "0.0"}%)</span>
+              {inr(margin)} <span className="text-xs text-muted-foreground">({discountedMarkup.toFixed(1)}% markup)</span>
             </dd>
+            <dt className="text-muted-foreground">Minimum margin</dt>
+            <dd className={cn("text-right font-mono tabular", minMarginBreached && "font-semibold text-red-600")}>{minMargin.toFixed(1)}% markup</dd>
           </dl>
           <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-0.5 text-sm">
             <dt className="text-muted-foreground">Subtotal</dt>
-            <dd className="text-right font-mono tabular" data-testid={`${testId}-subtotal`}>{inr(t.subtotal)}</dd>
+            <dd className="text-right font-mono tabular" data-testid={`${testId}-subtotal`}>{inr(discountBase)}</dd>
+            {discountAmount > 0 && <><dt className="text-muted-foreground">Discount</dt><dd className="text-right font-mono text-emerald-300 tabular" data-testid={`${testId}-discount-total`}>−{inr(discountAmount)}</dd></>}
+            <dt className="text-muted-foreground">Taxable subtotal</dt>
+            <dd className="text-right font-mono tabular">{inr(netSubtotal)}</dd>
             <dt className="text-muted-foreground">GST</dt>
-            <dd className="text-right font-mono tabular" data-testid={`${testId}-tax-total`}>{inr(t.tax)}</dd>
+            <dd className="text-right font-mono tabular" data-testid={`${testId}-tax-total`}>{inr(tax)}</dd>
             <dt className="font-medium">Total</dt>
-            <dd className="text-right font-mono font-semibold text-primary tabular" data-testid={`${testId}-grand-total`}>{inr(t.total)}</dd>
+            <dd className="text-right font-mono font-semibold text-primary tabular" data-testid={`${testId}-grand-total`}>{inr(grandTotal)}</dd>
           </dl>
         </div>
+        {discountOverCost && <p className="w-full text-right text-xs font-medium text-red-600" role="alert" data-testid={`${testId}-discount-cost-warning`}>Discount is limited to {discountType === "percent" ? `${maxDiscountValue.toFixed(2)}%` : inr(maxCostSafeDiscount)} to keep every quoted line at or above unit cost. Totals preview uses that maximum.</p>}
+        {minMarginBreached && <p className="w-full text-right text-xs font-medium text-amber-600" role="status" data-testid={`${testId}-discount-min-margin-warning`}>After discount, margin is {discountedMarkup.toFixed(1)}%, below the {minMargin.toFixed(1)}% minimum. Quoted margin was {quotedMarkup.toFixed(1)}%; the discount reduced it by {(quotedMarkup - discountedMarkup).toFixed(1)} percentage points.</p>}
       </div>
+      <Dialog open={viewBomIndex !== null} onOpenChange={(open) => { if (!open) setViewBomIndex(null); }}>
+        <DialogContent className="max-h-[85vh] overflow-y-auto sm:max-w-4xl" data-testid={`${testId}-bom-components-dialog`}>
+          <DialogHeader>
+            <DialogTitle>BOM components</DialogTitle>
+            <DialogDescription>{viewBomItem ? `${viewBomItem.product} · ${viewBomItem.qty} ${viewBomItem.unit} per BOM` : "Component list"}</DialogDescription>
+          </DialogHeader>
+          {viewBomItem?.bom_components?.length ? <div className="overflow-x-auto rounded-md border border-border">
+            <table className="w-full min-w-[720px] border-collapse text-sm">
+              <thead><tr className="border-b border-border bg-muted/40 text-left text-[10px] uppercase tracking-wide text-muted-foreground"><th className="px-3 py-2">#</th><th className="px-3 py-2">Part number</th><th className="px-3 py-2">Model</th><th className="px-3 py-2">Component / description</th><th className="px-3 py-2 text-right">Qty / BOM</th><th className="px-3 py-2 text-right">Total qty</th><th className="px-3 py-2">Unit</th></tr></thead>
+              <tbody className="divide-y divide-border/70">{viewBomItem.bom_components.map((component, index) => <tr key={`${component.product_id ?? "component"}-${index}`}>
+                <td className="px-3 py-2 text-muted-foreground">{index + 1}</td>
+                <td className="whitespace-nowrap px-3 py-2 font-mono">{component.part_number || "—"}</td>
+                <td className="whitespace-nowrap px-3 py-2">{component.model_no || "—"}</td>
+                <td className="px-3 py-2">{component.product || "—"}</td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums">{component.qty}</td>
+                <td className="px-3 py-2 text-right font-mono tabular-nums">{component.qty * viewBomItem.qty}</td>
+                <td className="px-3 py-2">{component.unit}</td>
+              </tr>)}</tbody>
+            </table>
+          </div> : <p className="text-sm text-muted-foreground">No BOM components found.</p>}
+          <DialogFooter>{quoteId && <Button type="button" variant="outline" onClick={() => window.open(`/print/quote/${encodeURIComponent(quoteId)}?bomOnly=1`, "_blank", "noopener,noreferrer")}><Printer className="size-4" /> Print BOM quotation</Button>}<Button type="button" variant="outline" onClick={() => setViewBomIndex(null)}>Close</Button></DialogFooter>
+        </DialogContent>
+      </Dialog>
       <Dialog open={bomOpen} onOpenChange={setBomOpen}>
         <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
           <DialogHeader>

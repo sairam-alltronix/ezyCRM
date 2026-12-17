@@ -250,7 +250,7 @@ export default function ProjectDetail() {
                     <Link to={`/quotes/${x.id}`} className="font-mono text-xs text-sky-300 hover:underline">{x.number} · Rev {x.revision}</Link>
                     <span className="flex-1 truncate text-muted-foreground">{x.subject}</span>
                     <span className="font-mono text-inr tabular">{inr(x.totals.total)}</span>
-                    <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`project-quote-status-${x.id}`} />
+                    {x.status === "won" ? <StatusBadge status={x.status} testId={`project-quote-status-${x.id}`} /> : <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`project-quote-status-${x.id}`} />}
                     <AttachmentsPanel compact entityType="quote" entityId={x.id} title={x.number} />
                     <Link to={`/print/quote/${x.id}`} target="_blank" title="Print quotation" className="text-muted-foreground hover:text-foreground" data-testid={`project-quote-print-${x.id}`}><Printer className="size-3.5" /></Link>
                   </Row>

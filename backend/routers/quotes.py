@@ -15,7 +15,7 @@ from lib.email import send_email
 from lib.quotation_pdf import build_quote_pdf
 from models.crm import (
     QUOTE_STATUSES, HistoryEvent, Quote, QuoteFollowUpInput, QuoteFollowUpUpdate, QuoteInput, QuoteReplyInput, QuoteConversationReply, QuoteRevise,
-    LOST_REASONS, LineItem, MarginReport, MarginRow, NoteInput, Project, ProjectConversionInput, Reminder, QuoteRevision, StatusUpdate, QuotePricingIntelligence, QuotePriceHistoryItem, compute_totals, landed_factor, price_items,
+    QUOTE_LOST_REASONS, LineItem, MarginReport, MarginRow, NoteInput, Project, ProjectConversionInput, Reminder, QuoteRevision, StatusUpdate, QuotePricingIntelligence, QuotePriceHistoryItem, compute_totals, landed_factor, price_items,
     unit_cost_inr, SendResult,
 )
 from models.auth import UserPublic
@@ -26,6 +26,29 @@ from lib.product_ownership import add_project_product_managers, notify_product_c
 
 
 router = APIRouter(tags=["quotes"])
+
+
+def _validated_quote_totals(body: QuoteInput | QuoteRevise):
+    items = body.items
+    subtotal = sum(item.qty * item.unit_price for item in items)
+    if body.discount_type == "percent" and body.discount_value > 100:
+        raise HTTPException(status_code=422, detail="Discount percentage cannot exceed 100%")
+    if body.discount_type == "amount" and body.discount_value > subtotal:
+        raise HTTPException(status_code=422, detail="Discount cannot exceed the quote subtotal")
+    discount = subtotal * body.discount_value / 100 if body.discount_type == "percent" else body.discount_value
+    ratio = discount / subtotal if subtotal > 0 else 0
+    factor = landed_factor(body.freight_percent, body.duty_percent, body.clearing_percent)
+    for item in items:
+        discounted_price = item.unit_price * (1 - ratio)
+        unit_cost = unit_cost_inr(item, body.usd_rate, factor, body.eur_rate)
+        if discounted_price < unit_cost - 0.01:
+            label = item.product.strip() or item.part_number.strip() or "A quote line"
+            raise HTTPException(status_code=422, detail=f"Discount would reduce {label} below its unit cost ({unit_cost:,.2f} INR)")
+    return compute_totals(items, body.discount_type, body.discount_value)
+
+
+def _quote_has_award(quote: dict) -> bool:
+    return quote.get("status") == "won" or any(entry.get("status") == "won" for entry in quote.get("history", []))
 
 
 async def _quote_conversation_members(doc: dict) -> list[dict]:
@@ -375,7 +398,7 @@ async def create_quote(body: QuoteInput, user: dict = Depends(current_user)):
         number=await next_quote_number(),
         customer_company=customer_company,
         project_name=project_name,
-        totals=compute_totals(body.items),
+        totals=_validated_quote_totals(body),
         history=[HistoryEvent(status="draft", note="Quote created (Rev 1)")],
     )
     stored_quote = stamp_owner(q.model_dump())
@@ -530,6 +553,8 @@ async def email_quote(id: str, user: dict = Depends(current_user)):
 @router.put("/quotes/{id}", response_model=Quote)
 async def update_quote(id: str, body: QuoteInput, user: dict = Depends(current_user)):
     current = await get_or_404("quotes", id, "Quote")
+    if _quote_has_award(current):
+        raise HTTPException(status_code=409, detail="Awarded quote details are locked and cannot be edited")
     project = await project_or_400(body.project_id) if body.project_id else None
     body.items = _priced(body.items, body)
     update = body.model_dump(exclude={"lead_id"})
@@ -565,7 +590,7 @@ async def update_quote(id: str, body: QuoteInput, user: dict = Depends(current_u
         **update,
         "customer_company": customer_company,
         "project_name": project_name,
-        "totals": compute_totals(body.items).model_dump(),
+        "totals": _validated_quote_totals(body).model_dump(),
         "updated_at": now,
     }
     await db.quotes.update_one({"id": id}, {"$set": set_values})
@@ -580,6 +605,8 @@ async def update_quote(id: str, body: QuoteInput, user: dict = Depends(current_u
 @router.post("/quotes/{id}/convert-to-project", response_model=Quote)
 async def convert_quote_to_project(id: str, body: ProjectConversionInput = ProjectConversionInput()):
     quote = await get_or_404("quotes", id, "Quote")
+    if _quote_has_award(quote):
+        raise HTTPException(status_code=409, detail="Awarded quotes cannot be changed")
     if quote.get("project_id"):
         return Quote(**quote)
 
@@ -772,19 +799,23 @@ async def delete_quote_update(id: str, update_id: str, user: dict = Depends(curr
 async def revise_quote(id: str, body: QuoteRevise):
     """Snapshot the current revision into history and make the new items Rev N+1."""
     doc = await get_or_404("quotes", id, "Quote")
+    if _quote_has_award(doc):
+        raise HTTPException(status_code=409, detail="Awarded quotes are locked and cannot be revised")
     body.items = _priced(body.items, body)
-    snapshot = QuoteRevision(revision=doc["revision"], items=doc["items"], totals=doc["totals"], usd_rate=doc.get("usd_rate", 0), eur_rate=doc.get("eur_rate", 0), freight_percent=doc.get("freight_percent", 0), duty_percent=doc.get("duty_percent", 0), clearing_percent=doc.get("clearing_percent", 0), note="", created_at=doc["updated_at"])
+    snapshot = QuoteRevision(revision=doc["revision"], items=doc["items"], totals=doc["totals"], usd_rate=doc.get("usd_rate", 0), eur_rate=doc.get("eur_rate", 0), freight_percent=doc.get("freight_percent", 0), duty_percent=doc.get("duty_percent", 0), clearing_percent=doc.get("clearing_percent", 0), discount_type=doc.get("discount_type", "percent"), discount_value=doc.get("discount_value", 0), note="", created_at=doc["updated_at"])
     new_rev = doc["revision"] + 1
     ev = HistoryEvent(status=doc["status"], note=f"Revised to Rev {new_rev}" + (f": {body.note}" if body.note else ""))
     update = {
         "items": [i.model_dump() for i in body.items],
-        "totals": compute_totals(body.items).model_dump(),
+        "totals": _validated_quote_totals(body).model_dump(),
         "revision": new_rev,
         "usd_rate": body.usd_rate,
         "eur_rate": body.eur_rate,
         "freight_percent": body.freight_percent,
         "duty_percent": body.duty_percent,
         "clearing_percent": body.clearing_percent,
+        "discount_type": body.discount_type,
+        "discount_value": body.discount_value,
         "updated_at": datetime.now(timezone.utc),
     }
     if body.valid_until:
@@ -797,8 +828,49 @@ async def revise_quote(id: str, body: QuoteRevise):
 
 @router.patch("/quotes/{id}/status", response_model=Quote)
 async def update_quote_status(id: str, body: StatusUpdate):
+    quote = await get_or_404("quotes", id, "Quote")
+    has_award = _quote_has_award(quote)
+    if has_award:
+        if quote.get("status") != "won" or body.status != "lost":
+            raise HTTPException(status_code=409, detail="An awarded quote can only be moved to Lost once to record an order cancellation")
+        if body.reason not in QUOTE_LOST_REASONS:
+            raise HTTPException(status_code=422, detail="Select why the customer cancelled or changed the awarded order")
+        remarks = (body.remarks or body.note).strip()
+        if not remarks:
+            raise HTTPException(status_code=422, detail="Add notes explaining why the customer cancelled or changed the awarded order")
+        if body.reason == "Price too high" and (not body.competitor_name.strip() or body.competitor_price is None or body.competitor_price <= 0):
+            raise HTTPException(status_code=422, detail="Enter the competitor and the price shared by the customer")
+        note = f"Award cancelled: {body.reason} · {remarks}"
+        return Quote(**await set_status("quotes", id, "lost", note, QUOTE_STATUSES, {
+            "lost_reason": body.reason, "lost_remarks": remarks,
+            "lost_competitor_name": body.competitor_name.strip(),
+            "lost_competitor_price": body.competitor_price,
+            "lost_competitor_currency": body.competitor_currency,
+        }))
+    if body.status == "won":
+        award_number = body.award_document_number.strip()
+        if not body.award_document_type or not award_number:
+            raise HTTPException(status_code=422, detail="Enter the customer LOI or PO type and number before marking this quote Won")
+
+        # A won quote linked to a tender also records the award on that tender.
+        tender = await db.tenders.find_one(
+            scoped_query({"quote_id": id, "status": {"$nin": ["lost", "cancelled"]}}),
+            {"_id": 0}, sort=[("created_at", -1)],
+        )
+        if tender:
+            tender_before = tender
+            tender_event = HistoryEvent(status="won", note=f"Award recorded from quote {quote.get('number', '')}: {body.award_document_type} {award_number}")
+            await db.tenders.update_one({"id": tender["id"]}, {"$set": {
+                "status": "won", "award_document_type": body.award_document_type,
+                "award_document_number": award_number, "updated_at": datetime.now(timezone.utc),
+            }, "$push": {"history": tender_event.model_dump()}})
+            tender_after = await get_or_404("tenders", tender["id"], "Bid / Tender")
+            await audit_updated("tenders", tender_before, tender_after, "award_recorded_from_quote")
+            if body.award_document_type == "PO":
+                await db.proforma_invoices.update_many({"tender_id": tender["id"]}, {"$set": {"customer_po_number": award_number}})
+        body.note = (body.note + " · " if body.note else "") + f"Award recorded: {body.award_document_type} {award_number}"
     if body.status == "lost":
-        if body.reason not in LOST_REASONS:
+        if body.reason not in QUOTE_LOST_REASONS or body.reason == "Customer cancelled PO / LOI":
             raise HTTPException(status_code=422, detail="Pick a reason for losing this quote")
         if body.reason == "Price too high" and (not body.competitor_name.strip() or body.competitor_price is None or body.competitor_price <= 0):
             raise HTTPException(status_code=422, detail="Enter the competitor and the price shared by the customer")
@@ -818,9 +890,12 @@ async def update_quote_status(id: str, body: StatusUpdate):
 
 @router.get("/quotes-meta/lost-reasons", response_model=list[str])
 async def lost_reasons():
-    return LOST_REASONS
+    return QUOTE_LOST_REASONS
 
 
 @router.delete("/quotes/{id}")
 async def delete_quote(id: str):
+    quote = await get_or_404("quotes", id, "Quote")
+    if _quote_has_award(quote):
+        raise HTTPException(status_code=409, detail="Awarded quotes are locked and cannot be deleted")
     return await delete_or_404("quotes", id)

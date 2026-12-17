@@ -61,6 +61,7 @@ INDEXES["companies"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
     IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
     IndexModel([("name_key", ASCENDING)], name="company_name_unique", unique=True),
+    IndexModel([("company_number", ASCENDING)], name="company_number_unique", unique=True, sparse=True),
 ]
 INDEXES["products"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),

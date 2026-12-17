@@ -81,6 +81,8 @@ class Totals(BaseModel):
     subtotal: float
     tax: float
     total: float
+    subtotal_before_discount: float | None = None
+    discount_amount: float = 0
 
 
 class QuoteConversationReply(BaseModel):
@@ -115,6 +117,8 @@ class StatusUpdate(BaseModel):
     competitor_name: str = ""
     competitor_price: Optional[float] = Field(default=None, ge=0)
     competitor_currency: Literal["INR", "USD", "EUR"] = "INR"
+    award_document_type: Optional[Literal["LOI", "PO"]] = None
+    award_document_number: str = Field(default="", max_length=160)
 
 
 class QuotePriceHistoryItem(BaseModel):
@@ -176,10 +180,13 @@ def price_items(items: list[LineItem], usd_rate: float, factor: float = 1, eur_r
     return priced
 
 
-def compute_totals(items: list[LineItem]) -> Totals:
-    subtotal = sum(i.qty * i.unit_price for i in items)
-    tax = sum(i.qty * i.unit_price * i.tax_percent / 100 for i in items)
-    return Totals(subtotal=round(subtotal, 2), tax=round(tax, 2), total=round(subtotal + tax, 2))
+def compute_totals(items: list[LineItem], discount_type: Literal["percent", "amount"] = "percent", discount_value: float = 0) -> Totals:
+    gross_subtotal = sum(i.qty * i.unit_price for i in items)
+    discount = gross_subtotal * discount_value / 100 if discount_type == "percent" else discount_value
+    discount = min(max(discount, 0), gross_subtotal)
+    subtotal = gross_subtotal - discount
+    tax = sum(i.qty * i.unit_price * (subtotal / gross_subtotal if gross_subtotal else 1) * i.tax_percent / 100 for i in items)
+    return Totals(subtotal=round(subtotal, 2), tax=round(tax, 2), total=round(subtotal + tax, 2), subtotal_before_discount=round(gross_subtotal, 2), discount_amount=round(discount, 2))
 
 
 # ---------- statuses ----------
@@ -199,6 +206,7 @@ LOST_REASONS = [
     "Duplicate / invalid opportunity",
     "Other",
 ]
+QUOTE_LOST_REASONS = [*LOST_REASONS, "Customer cancelled PO / LOI"]
 PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"]
 PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "partially_received", "received", "cancelled"]
 DELIVERY_STATUSES = ["pending", "dispatched", "in_transit", "delivered"]
@@ -403,6 +411,8 @@ class QuoteInput(BaseModel):
     freight_percent: float = Field(default=0, ge=0, le=500)
     duty_percent: float = Field(default=0, ge=0, le=500)
     clearing_percent: float = Field(default=0, ge=0, le=500)
+    discount_type: Literal["percent", "amount"] = "percent"
+    discount_value: float = Field(default=0, ge=0)
     items: list[LineItem] = Field(min_length=1)
     product_manager_ids: list[str] = Field(default_factory=list)
 
@@ -431,6 +441,8 @@ class QuoteRevise(BaseModel):
     freight_percent: float = Field(default=0, ge=0, le=500)
     duty_percent: float = Field(default=0, ge=0, le=500)
     clearing_percent: float = Field(default=0, ge=0, le=500)
+    discount_type: Literal["percent", "amount"] = "percent"
+    discount_value: float = Field(default=0, ge=0)
 
 
 class QuoteRevision(BaseModel):
@@ -442,6 +454,8 @@ class QuoteRevision(BaseModel):
     freight_percent: float = 0
     duty_percent: float = 0
     clearing_percent: float = 0
+    discount_type: Literal["percent", "amount"] = "percent"
+    discount_value: float = 0
     note: str = ""
     created_at: datetime = Field(default_factory=_now)
 

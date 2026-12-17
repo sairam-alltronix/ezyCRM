@@ -12,7 +12,7 @@ import { MarginWarning, PricingFields } from "@/components/QuotePricing";
 import { ProjectSelect, useProjects } from "@/components/ProjectSelect";
 import { CustomerContactCreator, useSettings } from "@/components/forms";
 import { apiGet, apiPost } from "@/lib/api";
-import { emptyItem, landedFactor, repriceItems, useCrmMutation } from "@/lib/format";
+import { emptyItem, landedFactor, quoteDiscountExceedsUnitCost, repriceItems, useCrmMutation } from "@/lib/format";
 import type { Customer, Lead, Project, ProjectSummary, Quote, QuoteCustomerInput, QuoteInput } from "@/lib/types";
 import { OptionSelect } from "@/components/ProjectSelect";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
@@ -83,6 +83,7 @@ export default function NewQuote() {
       usd_rate: sourceQuote?.usd_rate ?? settings.data?.default_usd_rate ?? 0, eur_rate: sourceQuote?.eur_rate ?? settings.data?.default_eur_rate ?? 0,
       freight_percent: sourceQuote?.freight_percent ?? settings.data?.default_freight_percent ?? 0,
       duty_percent: sourceQuote?.duty_percent ?? settings.data?.default_duty_percent ?? 0, clearing_percent: sourceQuote?.clearing_percent ?? settings.data?.default_clearing_percent ?? 0,
+      discount_type: sourceQuote?.discount_type ?? "percent", discount_value: sourceQuote?.discount_value ?? 0,
       items: sourceQuote?.items?.length
         ? sourceQuote.items.map((item) => ({ ...item, bom_components: item.bom_components.map((component) => ({ ...component })) }))
         : project?.items?.length
@@ -111,6 +112,7 @@ export default function NewQuote() {
   };
 
   const minMargin = settings.data?.min_margin_percent ?? 0;
+  const discountExceedsUnitCost = !!f && quoteDiscountExceedsUnitCost(f.items, f.discount_type, f.discount_value, f.usd_rate, landedFactor(f), f.eur_rate);
   const create = useCrmMutation((body: QuoteInput) => apiPost<Quote>("/quotes", body), {
     success: "Quote created",
     onSuccess: (quote) => nav(`/quotes/${quote.id}`),
@@ -138,7 +140,7 @@ export default function NewQuote() {
         <div className="flex items-start gap-3"><Copy className="mt-0.5 size-4 shrink-0 text-sky-500" /><div className="text-sm"><div className="font-semibold">Duplicating {duplicateQuote.data.number}</div><p className="mt-1 text-xs text-muted-foreground">Line items, costs, pricing and terms were copied. Customer and project details were cleared. Select the new customer, enter the opportunity, and review pricing before creating the quote.</p></div></div>
       </Panel>}
 
-      <form className="grid min-w-0 gap-5" onSubmit={(event) => { event.preventDefault(); create.mutate(f); }}>
+      <form className="grid min-w-0 gap-5" onSubmit={(event) => { event.preventDefault(); if (!discountExceedsUnitCost) create.mutate(f); }}>
         <Panel className="grid gap-4 p-5" testId="new-quote-details-section">
           <div><h2 className="font-semibold">Quote details</h2><p className="mt-1 text-xs text-muted-foreground">Validity defaults to five days and can be changed.</p></div>
           <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -216,7 +218,7 @@ export default function NewQuote() {
             setF({ ...next, items: repriceItems(next.items, next.usd_rate, landedFactor(next), next.eur_rate) });
           }} />
           <MarginWarning items={f.items} min={minMargin} testId="quote-margin-warning" />
-          <LineItemsEditor testId="quote-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} eurRate={f.eur_rate} landedFactor={landedFactor(f)} minMargin={minMargin} defaultMargin={settings.data?.default_margin_percent ?? 0} items={f.items} onChange={(items) => setF({ ...f, items })} />
+          <LineItemsEditor testId="quote-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} eurRate={f.eur_rate} landedFactor={landedFactor(f)} minMargin={minMargin} defaultMargin={settings.data?.default_margin_percent ?? 0} discountType={f.discount_type} discountValue={f.discount_value} onDiscountChange={(discount_type, discount_value) => setF({ ...f, discount_type, discount_value })} items={f.items} onChange={(items) => setF({ ...f, items })} />
         </Panel>
 
         <Panel className="grid gap-4 p-5" testId="new-quote-notes-section">
@@ -231,7 +233,7 @@ export default function NewQuote() {
 
         <div className="sticky bottom-[4.25rem] z-10 flex w-full min-w-0 flex-wrap items-center justify-between gap-2 border-t border-border bg-background/95 py-3 backdrop-blur md:bottom-0">
           <Button type="button" variant="outline" className="flex-1 sm:flex-none" onClick={back}><ArrowLeft className="size-4" /> Back</Button>
-          <Button type="submit" className="flex-1 sm:flex-none" disabled={create.isPending} data-testid="quote-form-submit-button"><FileSpreadsheet className="size-4" /> {create.isPending ? "Creating quote…" : "Create quote"}</Button>
+          <Button type="submit" className="flex-1 sm:flex-none" disabled={create.isPending || discountExceedsUnitCost} data-testid="quote-form-submit-button"><FileSpreadsheet className="size-4" /> {create.isPending ? "Creating quote…" : "Create quote"}</Button>
         </div>
       </form>
     </div>

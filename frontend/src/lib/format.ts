@@ -100,6 +100,23 @@ export const landedFactor = (l: Landed) =>
 export const costInr = (i: Pick<LineItem, "cost_price" | "cost_currency">, usdRate: number, factor = 1, eurRate = 0) =>
   (i.cost_price || 0) * (i.cost_currency === "USD" ? (usdRate || 0) * factor : i.cost_currency === "EUR" ? (eurRate || 0) * factor : 1);
 
+/** Maximum quote-wide discount that keeps every line's discounted selling rate at or above its INR unit cost. */
+export const maxQuoteDiscountAmount = (items: LineItem[], usdRate: number, factor = 1, eurRate = 0) => {
+  const subtotal = items.reduce((sum, item) => sum + item.qty * item.unit_price, 0);
+  if (subtotal <= 0) return 0;
+  const maxRatio = items.reduce((ratio, item) => {
+    if (item.unit_price <= 0) return costInr(item, usdRate, factor, eurRate) > 0 ? 0 : ratio;
+    return Math.min(ratio, Math.max(0, 1 - costInr(item, usdRate, factor, eurRate) / item.unit_price));
+  }, 1);
+  return Math.max(0, subtotal * maxRatio);
+};
+
+export const quoteDiscountExceedsUnitCost = (items: LineItem[], discountType: "percent" | "amount", discountValue: number, usdRate: number, factor = 1, eurRate = 0) => {
+  const subtotal = items.reduce((sum, item) => sum + item.qty * item.unit_price, 0);
+  const requested = discountType === "percent" ? subtotal * Math.max(0, discountValue) / 100 : Math.max(0, discountValue);
+  return requested > maxQuoteDiscountAmount(items, usdRate, factor, eurRate) + 0.01;
+};
+
 /** Selling rate (INR) = landed cost × (1 + markup %). Mirrors backend price_items. */
 export const priceItem = (i: LineItem, usdRate: number, factor = 1, eurRate = 0): LineItem => {
   const bomCost = i.bom_components?.length
@@ -192,6 +209,7 @@ export const LOST_REASONS = [
   "Duplicate / invalid opportunity",
   "Other",
 ];
+export const QUOTE_LOST_REASONS = [...LOST_REASONS, "Customer cancelled PO / LOI"];
 export const QUOTE_STATUSES = ["draft", "sent", "negotiation", "won", "lost"];
 export const PI_STATUSES = ["sent", "confirmed", "partially_paid", "paid", "cancelled"];
 export const PO_STATUSES = ["sent", "acknowledged", "in_production", "shipped", "partially_received", "received", "cancelled"];

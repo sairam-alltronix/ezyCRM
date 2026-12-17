@@ -7,11 +7,11 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
 import type { AuditLogEntry, Quote, QuoteInput, QuotePricingIntelligence, QuoteRevise, SendResult, UserPublic } from "@/lib/types";
-import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, landedFactor, repriceItems, useCrmMutation } from "@/lib/format";
+import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, landedFactor, quoteDiscountExceedsUnitCost, repriceItems, useCrmMutation } from "@/lib/format";
 import { EmptyState, Field, Panel } from "@/components/Field";
 import { LineItemsEditor } from "@/components/LineItemsEditor";
 import { AuditTimeline, HistoryTimeline } from "@/components/Execution";
-import { StatusMenu } from "@/components/StatusBadge";
+import { StatusBadge, StatusMenu } from "@/components/StatusBadge";
 import { ReminderDialog } from "@/components/ReminderDialog";
 import { DeleteButton } from "@/components/DeleteButton";
 import { QuoteFollowUpBox } from "@/components/UpdateBox";
@@ -30,6 +30,9 @@ import type { Customer } from "@/lib/types";
 function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string }) {
   const nav = useNavigate();
   const { user } = useAuth();
+  const isWon = quote.status === "won";
+  const wasAwarded = quote.history.some((entry) => entry.status === "won");
+  const isLocked = isWon || wasAwarded;
   const quoteUpdates = [
     ...quote.history.flatMap((entry, index) => entry.user_id || entry.user_name ? [{ id: `legacy-${index}`, note: entry.note, user_id: entry.user_id, user_name: entry.user_name ?? "", at: entry.at, replies: entry.replies ?? [], legacy: true }] : []),
     ...(quote.updates ?? []),
@@ -47,6 +50,8 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
     freight_percent: quote.freight_percent ?? 0,
     duty_percent: quote.duty_percent ?? 0,
     clearing_percent: quote.clearing_percent ?? 0,
+    discount_type: quote.discount_type ?? "percent",
+    discount_value: quote.discount_value ?? 0,
     items: quote.items.map((i) => ({ ...i })),
   });
   const customers = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers") });
@@ -89,6 +94,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
   const convertToProject = useCrmMutation((business_type: "trading" | "manufacturing") => apiPost<Quote>(`/quotes/${quote.id}/convert-to-project`, { business_type }), { success: "Quote converted to project" });
   const settings = useSettings();
   const minMargin = settings.data?.min_margin_percent ?? 0;
+  const discountExceedsUnitCost = quoteDiscountExceedsUnitCost(f.items, f.discount_type, f.discount_value, f.usd_rate, landedFactor(f), f.eur_rate);
   const revise = useCrmMutation((b: QuoteRevise) => apiPost<Quote>(`/quotes/${quote.id}/revise`, b), {
     success: `Saved as Rev ${quote.revision + 1}`,
     onSuccess: () => setNote(""),
@@ -109,7 +115,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs text-sky-400" data-testid="quote-number">{quote.number}</span>
             <span className="rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] text-sky-300" data-testid="quote-revision">Rev {quote.revision}</span>
-            <StatusMenu path={`/quotes/${quote.id}`} status={quote.status} options={QUOTE_STATUSES} testId="quote-detail-status" />
+            {isWon ? <StatusMenu path={`/quotes/${quote.id}`} status={quote.status} options={["won", "lost"]} testId="quote-detail-status" /> : wasAwarded ? <StatusBadge status={quote.status} testId="quote-detail-status" /> : <StatusMenu path={`/quotes/${quote.id}`} status={quote.status} options={QUOTE_STATUSES} testId="quote-detail-status" />}
             {quote.lost_reason && <span className="text-xs text-red-300" data-testid="quote-lost-reason">Lost: {quote.lost_reason}</span>}
           </div>
           <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]">{quote.customer_company}</h1>
@@ -147,22 +153,24 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           </Button>
           {quote.project_id
             ? <PIDialog fromQuote={quote} trigger={<Button variant="secondary" size="sm" data-testid="quote-record-pi-button"><FileInput className="size-3.5" /> Record PI / OA</Button>} />
-            : <DropdownMenu>
+            : !isLocked && <DropdownMenu>
               <DropdownMenuTrigger render={<Button variant="secondary" size="sm" data-testid="quote-convert-project-button" disabled={convertToProject.isPending}><FileInput className="size-3.5" /> Convert to project <ChevronDown className="size-3" /></Button>} />
               <DropdownMenuContent align="end">
                 <DropdownMenuItem data-testid="quote-convert-trading" onClick={() => convertToProject.mutate("trading")}>Trading project</DropdownMenuItem>
                 <DropdownMenuItem data-testid="quote-convert-manufacturing" onClick={() => convertToProject.mutate("manufacturing")}>Manufacturing project</DropdownMenuItem>
               </DropdownMenuContent>
             </DropdownMenu>}
-          <DeleteButton path={`/quotes/${quote.id}`} label="Quote" testId="quote-delete-button" onDeleted={() => nav("/quotes")} />
+          {!isLocked && <DeleteButton path={`/quotes/${quote.id}`} label="Quote" testId="quote-delete-button" onDeleted={() => nav("/quotes")} />}
           </div>
         </div>
       </div>
 
+      {isLocked && <Panel className="border-emerald-500/25 bg-emerald-500/[0.04] p-4" testId="quote-won-lock-notice"><div className="text-sm font-semibold">{isWon ? "Won quote locked" : "Awarded quote locked"}</div><p className="mt-1 text-xs text-muted-foreground">{isWon ? "This finalized quotation is shown below in read-only mode." : `Award cancellation recorded: ${quote.lost_reason}${quote.lost_remarks ? ` · ${quote.lost_remarks}` : ""}. The finalized quotation remains read-only.`}</p></Panel>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-12">
         <Panel className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 p-5 xl:col-span-12" testId="quote-editor">
+          <fieldset disabled={isLocked} className="contents" aria-label={isLocked ? "Finalized quote details, read only" : "Quote editor"}>
           <section className="grid gap-4 rounded-xl border border-border p-4" data-testid="quote-edit-customer-project">
-            <div><h2 className="text-sm font-semibold">Customer and project information</h2><p className="mt-1 text-xs text-muted-foreground">Update the project link and the customer details saved on this quotation, then use Save changes below.</p></div>
+            <div><h2 className="text-sm font-semibold">Customer and project information</h2><p className="mt-1 text-xs text-muted-foreground">{isLocked ? "Finalized customer and project details." : "Update the project link and the customer details saved on this quotation, then use Save changes below."}</p></div>
             <div className="grid gap-3 sm:grid-cols-2">
               <Field label="Linked project (optional)"><ProjectSelect testId="quote-edit-project-select" value={f.project_id ?? ""} onChange={(projectId, project) => {
                 const linkedCustomer = customers.data?.find((item) => item.id === project?.customer_id);
@@ -188,23 +196,24 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
             setF({ ...n, items: repriceItems(n.items, n.usd_rate, landedFactor(n), n.eur_rate) });
           }} />
           <MarginWarning items={f.items} min={minMargin} testId="quote-edit-margin-warning" />
-          <LineItemsEditor testId="quote-edit-items" companyName={settings.data?.company_name} usdRate={f.usd_rate} eurRate={f.eur_rate} landedFactor={landedFactor(f)} minMargin={minMargin} items={f.items} onChange={(items) => setF({ ...f, items })} />
+          <LineItemsEditor testId="quote-edit-items" quoteId={quote.id} companyName={settings.data?.company_name} usdRate={f.usd_rate} eurRate={f.eur_rate} landedFactor={landedFactor(f)} minMargin={minMargin} discountType={f.discount_type} discountValue={f.discount_value} onDiscountChange={(discount_type, discount_value) => setF({ ...f, discount_type, discount_value })} items={f.items} onChange={(items) => setF({ ...f, items })} />
           <Field label="Notes for the quotation PDF"><Textarea data-testid="quote-edit-notes" rows={3} maxLength={4000} placeholder="Add delivery, installation, scope, or other quotation notes..." value={f.notes ?? ""} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
           <Field label="Terms"><Textarea data-testid="quote-edit-terms" value={f.terms} onChange={(e) => setF({ ...f, terms: e.target.value })} /></Field>
           <div className="flex flex-wrap items-end justify-between gap-3 border-t border-border pt-4">
-            <Button variant="outline" data-testid="quote-save-button" disabled={save.isPending} onClick={() => save.mutate(f)}>
+            <Button variant="outline" data-testid="quote-save-button" disabled={isLocked || discountExceedsUnitCost || save.isPending} onClick={() => save.mutate(f)}>
               <Save className="size-4" /> Save changes
             </Button>
             <div className="flex flex-wrap items-end gap-2">
               <Field label="Revision note" className="w-72">
                 <Input data-testid="quote-revision-note" placeholder="e.g. 5% discount on drives" value={note} onChange={(e) => setNote(e.target.value)} />
               </Field>
-              <Button data-testid="quote-revise-button" disabled={revise.isPending} onClick={() => revise.mutate({ items: f.items, note, valid_until: f.valid_until, usd_rate: f.usd_rate, eur_rate: f.eur_rate, freight_percent: f.freight_percent, duty_percent: f.duty_percent, clearing_percent: f.clearing_percent })}>
+              <Button data-testid="quote-revise-button" disabled={isLocked || discountExceedsUnitCost || revise.isPending} onClick={() => revise.mutate({ items: f.items, note, valid_until: f.valid_until, usd_rate: f.usd_rate, eur_rate: f.eur_rate, freight_percent: f.freight_percent, duty_percent: f.duty_percent, clearing_percent: f.clearing_percent, discount_type: f.discount_type, discount_value: f.discount_value })}>
                 <GitBranch className="size-4" /> Save as Rev {quote.revision + 1}
               </Button>
             </div>
           </div>
           <p className="-mt-2 text-xs text-muted-foreground">Save changes updates this revision. Use Save as Rev to create a new revision and keep this version in history.</p>
+          </fieldset>
         </Panel>
 
         <div className="grid content-start gap-6 md:grid-cols-3 xl:col-span-12">

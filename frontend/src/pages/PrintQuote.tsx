@@ -1,5 +1,5 @@
-import { useEffect, useState, type ReactNode } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { Fragment, useEffect, useState, type ReactNode } from "react";
+import { useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,8 @@ const Head = ({ children, className = "" }: { children?: ReactNode; className?: 
 /** Printable company quotation — mirrors the ERP PI letterhead layout. */
 export default function PrintQuote() {
   const { id = "" } = useParams();
+  const [searchParams] = useSearchParams();
+  const bomOnly = searchParams.get("bomOnly") === "1";
   const navigate = useNavigate();
   const { user } = useAuth();
   const [showLinePrices, setShowLinePrices] = useState(true);
@@ -45,9 +47,10 @@ export default function PrintQuote() {
   const quote = quoteQ.isError ? undefined : quoteQ.data;
   const safeCustomerName = quote?.customer_company.replace(/[<>:"/\\|?*]/g, " ").replace(/\s+/g, " ").trim().slice(0, 80) ?? "";
   const suggestedQuoteFilename = quote ? `${safeCustomerName || "Customer"} - ${quote.number}-R${quote.revision}` : "Quotation";
+  const bomSuggestedFilename = quote ? `${safeCustomerName || "Customer"} - ${quote.number}-R${quote.revision} - BOM Quotation` : "BOM Quotation";
   useEffect(() => {
-    if (pricingIntelligence.data?.matches.length) setPriceHistoryOpen(true);
-  }, [pricingIntelligence.data?.matches.length]);
+    if (!bomOnly && pricingIntelligence.data?.matches.length) setPriceHistoryOpen(true);
+  }, [bomOnly, pricingIntelligence.data?.matches.length]);
   const quoteIsWon = quote?.status === "won";
   useEffect(() => {
     if (quote && quote.status !== "won") setPrintView("customer");
@@ -55,16 +58,16 @@ export default function PrintQuote() {
   useEffect(() => {
     if (!quote) return;
     const previousTitle = document.title;
-    document.title = printView === "internal"
-      ? `${safeCustomerName || "Customer"} - ${quote.number}-R${quote.revision} - Internal Sales Order Copy`
+    document.title = bomOnly ? bomSuggestedFilename : printView === "internal"
+      ? `${safeCustomerName || "Customer"} - ${quote.number}-R${quote.revision} - Purchase Preparation Copy`
       : suggestedQuoteFilename;
     return () => { document.title = previousTitle; };
-  }, [suggestedQuoteFilename, safeCustomerName, printView, quote]);
+  }, [suggestedQuoteFilename, bomSuggestedFilename, safeCustomerName, printView, quote, bomOnly]);
   const printQuote = () => {
     if (!quote) return;
     const previousTitle = document.title;
-    document.title = printView === "internal"
-      ? `${safeCustomerName || "Customer"} - ${quote.number}-R${quote.revision} - Internal Sales Order Copy`
+    document.title = bomOnly ? bomSuggestedFilename : printView === "internal"
+      ? `${safeCustomerName || "Customer"} - ${quote.number}-R${quote.revision} - Purchase Preparation Copy`
       : suggestedQuoteFilename;
     const restoreTitle = () => {
       document.title = previousTitle;
@@ -93,9 +96,17 @@ export default function PrintQuote() {
   const contactEmail = p?.contact_email ?? quote?.customer?.contact_email ?? "";
   const customerGstin = p?.customer_gstin ?? quote?.customer?.customer_gstin ?? "";
   const interState = !!theirState && theirState !== ourState;
+  const grossSubtotal = quote ? (quote.totals.subtotal_before_discount ?? quote.totals.subtotal + (quote.totals.discount_amount ?? 0)) : 0;
+  const discountAmount = quote?.totals.discount_amount ?? 0;
+  const taxScale = grossSubtotal > 0 && quote ? quote.totals.subtotal / grossSubtotal : 1;
+  const bomQuoteLines = quote?.items.filter((item) => !!item.bom_components?.length) ?? [];
+  const bomGrossSubtotal = bomQuoteLines.reduce((sum, item) => sum + item.qty * item.unit_price, 0);
+  const bomSubtotal = bomGrossSubtotal * taxScale;
+  const bomTax = bomQuoteLines.reduce((sum, item) => sum + item.qty * item.unit_price * taxScale * item.tax_percent / 100, 0);
+  const bomTotal = bomSubtotal + bomTax;
   const taxByRate = new Map<number, number>();
   quote?.items.forEach((i) => {
-    const t = (i.qty * i.unit_price * i.tax_percent) / 100;
+    const t = (i.qty * i.unit_price * taxScale * i.tax_percent) / 100;
     if (i.tax_percent > 0) taxByRate.set(i.tax_percent, (taxByRate.get(i.tax_percent) ?? 0) + t);
   });
   const exact = quote ? quote.totals.subtotal + quote.totals.tax : 0;
@@ -142,18 +153,18 @@ export default function PrintQuote() {
       />
       <div className={`no-print mx-auto mb-4 flex flex-col gap-2 px-2 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`}>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex min-w-0 flex-wrap items-center gap-2">
+          {bomOnly ? <span className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-medium text-slate-700">Customer BOM quotation · BOM lines only</span> : <div className="flex min-w-0 flex-wrap items-center gap-2">
             <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white p-1">
               <Button type="button" size="sm" variant={printView === "customer" ? "default" : "ghost"} aria-pressed={printView === "customer"} data-testid="print-customer-copy" onClick={() => setPrintView("customer")}>Customer quotation</Button>
-              <Button type="button" size="sm" variant={printView === "internal" ? "default" : "ghost"} aria-pressed={printView === "internal"} data-testid="print-internal-copy" disabled={!quoteIsWon} title={!quoteIsWon ? "Available after the quote is marked Won" : undefined} onClick={() => setPrintView("internal")}>Sales order copy{!quoteIsWon ? " · Won only" : ""}</Button>
+              <Button type="button" size="sm" variant={printView === "internal" ? "default" : "ghost"} aria-pressed={printView === "internal"} data-testid="print-internal-copy" disabled={!quoteIsWon} title={!quoteIsWon ? "Available after the quote is marked Won" : undefined} onClick={() => setPrintView("internal")}>Purchase Preparation Copy{!quoteIsWon ? " · Won only" : ""}</Button>
             </div>
             {p && <Button type="button" size="sm" variant={showProjectPlan ? "default" : "outline"} aria-pressed={showProjectPlan} data-testid="print-toggle-project-plan" onClick={() => setShowProjectPlan((visible) => !visible)}>{showProjectPlan ? "Project plan included" : "Include project plan"}</Button>}
-          </div>
-          <Button className="shrink-0" data-testid="print-button" onClick={printQuote} disabled={!quote || pricingIntelligence.isLoading}>
+          </div>}
+          <Button className="shrink-0" data-testid="print-button" onClick={printQuote} disabled={!quote || (!bomOnly && pricingIntelligence.isLoading)}>
             <Printer className="size-4" /> Print / Save PDF
           </Button>
         </div>
-        {printView === "customer" && <div className="flex flex-wrap items-center gap-2">
+        {!bomOnly && printView === "customer" && <div className="flex flex-wrap items-center gap-2">
           <span className="text-xs font-medium text-slate-600">Print options</span>
           <div className="flex items-center gap-1 rounded-lg border border-slate-300 bg-white p-1">
             <Button type="button" size="sm" variant={showLinePrices ? "default" : "ghost"} aria-pressed={showLinePrices} data-testid="print-show-line-prices" onClick={() => setShowLinePrices(true)}>Show line prices</Button>
@@ -161,15 +172,63 @@ export default function PrintQuote() {
           </div>
         </div>}
       </div>
-      <div className={`print-sheet mx-auto bg-white p-4 text-[11.5px] shadow-xl sm:p-8 ${printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`} data-testid="print-sheet">
+      <div className={`print-sheet mx-auto bg-white p-4 text-[11.5px] shadow-xl sm:p-8 ${!bomOnly && printView === "internal" ? "max-w-[1180px]" : "max-w-[840px]"}`} data-testid="print-sheet">
         <style>{"@media print { @page { margin: 8mm 0 0; } @page :first { margin-top: 0; } }"}</style>
         {!quote ? (
           <div className="py-24 text-center text-sm text-slate-500">{quoteQ.isLoading ? "Loading quotation…" : "Quotation not found or unavailable."}</div>
         ) : (
-          printView === "internal" ? (
+          bomOnly ? (
+            <div className="border border-slate-500 text-[10px]" data-testid="bom-only-print-sheet">
+              <Letterhead s={s} title="BOM Quotation" showCompanyName={false} />
+              <section className="grid grid-cols-2 border-b border-slate-500">
+                <div className="border-r border-slate-500 p-3">
+                  <div className="mb-1 font-semibold uppercase tracking-wider text-slate-500">Customer</div>
+                  <div className="font-semibold">{quote.customer_company}</div>
+                  {branchLocation && <div>Branch / location: {branchLocation}</div>}
+                  {billingAddress && <div className="whitespace-pre-line">{billingAddress}</div>}
+                  {(contactName || contactPhone || contactEmail) && <div className="mt-1">Attention: {[contactName, contactPhone, contactEmail].filter(Boolean).join(" · ")}</div>}
+                  {customerGstin && <div>GSTIN: {customerGstin}</div>}
+                </div>
+                <table className="w-full"><tbody>{[
+                  ["Quotation No.", `${quote.number}${quote.revision > 1 ? ` / Rev ${quote.revision}` : ""}`],
+                  ["Date", fmtDate(quote.updated_at.slice(0, 10))],
+                  ["Valid until", quote.valid_until ? fmtDate(quote.valid_until) : "—"],
+                  ["Project / subject", quote.subject || quote.project_name],
+                  ...(quote.customer?.customer_gstin ? [["Customer GSTIN", quote.customer.customer_gstin] as [string, string]] : []),
+                ].map(([label, value]) => <tr key={label} className="border-b border-slate-300 last:border-0"><td className="w-36 px-3 py-1.5 text-slate-500">{label}</td><td className="px-3 py-1.5 font-medium">{value}</td></tr>)}</tbody></table>
+              </section>
+              {bomQuoteLines.length ? <>
+                <div className="border-b border-slate-500 bg-slate-100 px-3 py-2 font-semibold uppercase tracking-wider text-slate-700">BOM products and quoted prices</div>
+                <div className="overflow-x-auto"><table className="w-full min-w-[760px] border-collapse">
+                  <thead><tr><Head>S.No</Head><Head className="text-left">Model No</Head><Head className="text-left">Part No</Head><Head className="text-left">BOM product / description</Head><Head className="text-right">Qty</Head><Head>UOM</Head><Head className="text-right">Quoted rate (INR)</Head><Head>GST</Head><Head className="text-right">Amount (INR)</Head></tr></thead>
+                  <tbody>{bomQuoteLines.map((item, index) => <Fragment key={`bom-print-${index}`}>
+                    <tr key={`bom-${index}`}>
+                      <Cell className="text-center">{index + 1}</Cell><Cell className="font-mono">{item.model_no || "—"}</Cell><Cell className="font-mono">{item.part_number || "—"}</Cell><Cell>{item.brand && <span className="font-semibold">{item.brand} · </span>}{item.product}</Cell><Cell className="text-right">{item.qty}</Cell><Cell className="text-center">{item.unit}</Cell><Cell className="text-right font-mono">{n2(item.unit_price * taxScale)}</Cell><Cell className="text-center">{item.tax_percent}%</Cell><Cell className="text-right font-mono">{n2(item.qty * item.unit_price * taxScale)}</Cell>
+                    </tr>
+                    <tr key={`components-${index}`}><td colSpan={9} className="border border-slate-400 bg-slate-50 px-3 py-2">
+                      <div className="mb-1 font-semibold text-slate-600">Included components</div>
+                      <table className="w-full border-collapse text-[9px]"><thead><tr><Head>#</Head><Head className="text-left">Part No</Head><Head className="text-left">Model</Head><Head className="text-left">Component</Head><Head className="text-right">Qty / BOM</Head><Head className="text-right">Total qty</Head><Head>Unit</Head></tr></thead>
+                        <tbody>{item.bom_components.map((component, componentIndex) => <tr key={`${component.product_id ?? "component"}-${componentIndex}`}><Cell>{componentIndex + 1}</Cell><Cell className="font-mono">{component.part_number || "—"}</Cell><Cell>{component.model_no || "—"}</Cell><Cell>{component.product || "—"}</Cell><Cell className="text-right">{component.qty}</Cell><Cell className="text-right">{component.qty * item.qty}</Cell><Cell>{component.unit}</Cell></tr>)}</tbody>
+                      </table>
+                    </td></tr>
+                  </Fragment>)}</tbody>
+                  <tfoot>
+                    <tr><td colSpan={8} className="border border-slate-400 px-2 py-1 text-right">BOM subtotal</td><Cell className="text-right font-mono">{n2(bomGrossSubtotal)}</Cell></tr>
+                    {bomGrossSubtotal - bomSubtotal > 0.01 && <tr><td colSpan={8} className="border border-slate-400 px-2 py-1 text-right">Allocated quote discount</td><Cell className="text-right font-mono">-{n2(bomGrossSubtotal - bomSubtotal)}</Cell></tr>}
+                    <tr><td colSpan={8} className="border border-slate-400 px-2 py-1 text-right">Taxable subtotal</td><Cell className="text-right font-mono">{n2(bomSubtotal)}</Cell></tr>
+                    <tr><td colSpan={8} className="border border-slate-400 px-2 py-1 text-right">GST</td><Cell className="text-right font-mono">{n2(bomTax)}</Cell></tr>
+                    <tr className="bg-slate-100 font-semibold"><td colSpan={8} className="border border-slate-400 px-2 py-2 text-right">BOM total (INR)</td><Cell className="text-right font-mono">{n2(Math.round(bomTotal))}</Cell></tr>
+                  </tfoot>
+                </table></div>
+                <div className="border-b border-slate-500 px-4 py-2"><span className="text-slate-500">Amount in words: </span><span className="font-semibold">INDIAN RUPEES {amountInWords(Math.round(bomTotal))} Only</span></div>
+              </> : <div className="p-8 text-center text-slate-500">This quotation does not contain any BOM products.</div>}
+              {quote.notes?.trim() && <div className="border-b border-slate-500 px-4 py-2"><div className="mb-1 font-semibold text-slate-500">Notes</div><div className="whitespace-pre-line">{quote.notes}</div></div>}
+              <footer className="grid grid-cols-2"><div className="border-r border-slate-500 p-3"><div className="mb-1 font-semibold text-slate-500">Terms &amp; conditions</div><div className="whitespace-pre-line">{quote.terms || "—"}</div></div><div className="p-3 text-right"><div className="mb-10 font-semibold">for M/s {s?.company_name || "the company"}</div><div className="border-t border-slate-500 pt-1 text-slate-600">Authorised Signatory</div></div></footer>
+            </div>
+          ) : printView === "internal" ? (
             <div className="border border-slate-500 text-[10px]" data-testid="sales-order-print-sheet">
               <style>{"@media print { @page { size: A4 landscape; margin: 8mm 0 0; } @page :first { margin-top: 0; } .internal-break { break-inside: avoid; } }"}</style>
-              <Letterhead s={s} title="Sales Order Preparation Copy" showCompanyName={false} />
+              <Letterhead s={s} title="Purchase Preparation Copy" showCompanyName={false} />
               <div className="border-b border-slate-500 bg-slate-100 px-3 py-2 text-center font-semibold uppercase tracking-[0.2em] text-slate-700">Internal copy · Not for customer circulation</div>
               <section className="grid grid-cols-2 border-b border-slate-500">
                 <div className="border-r border-slate-500 p-3">
@@ -192,7 +251,9 @@ export default function PrintQuote() {
               </section>
               {projectCommercialPlan}
               {quote.notes?.trim() && <section className="border-b border-slate-500 px-3 py-2" data-testid="print-quote-notes"><div className="mb-1 text-[9px] font-semibold uppercase tracking-wider text-slate-500">Notes</div><div className="whitespace-pre-line">{quote.notes}</div></section>}
-              <div className="grid grid-cols-3 border-b border-slate-500">
+              <div className="grid grid-cols-2 border-b border-slate-500 sm:grid-cols-5">
+                <div className="border-r border-slate-400 p-3"><div className="text-slate-500">Subtotal</div><div className="mt-1 font-mono font-semibold">{n2(grossSubtotal)}</div></div>
+                {discountAmount > 0 && <div className="border-r border-slate-400 p-3"><div className="text-slate-500">Discount {quote.discount_type === "percent" ? `(${n2(quote.discount_value)}%)` : ""}</div><div className="mt-1 font-mono font-semibold text-emerald-700">-{n2(discountAmount)}</div></div>}
                 <div className="border-r border-slate-400 p-3"><div className="text-slate-500">Quote subtotal (ex GST)</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.subtotal)}</div></div>
                 <div className="border-r border-slate-400 p-3"><div className="text-slate-500">GST</div><div className="mt-1 font-mono font-semibold">₹ {n2(quote.totals.tax)}</div></div>
                 <div className="p-3"><div className="text-slate-500">Quote total (incl GST)</div><div className="mt-1 font-mono font-semibold">₹ {n2(grand)}</div></div>
@@ -307,14 +368,22 @@ export default function PrintQuote() {
                     <Cell className="text-right">{totalQty} Nos</Cell>
                     <Cell />
                     <Cell />
-                    <Cell className="text-right font-mono font-medium">{n2(quote.totals.subtotal)}</Cell>
+                    <Cell className="text-right font-mono font-medium">{n2(grossSubtotal)}</Cell>
                   </tr>
                 ) : (
                   <tr>
                     <td colSpan={6} className="border border-slate-400 px-2 py-1 text-right font-medium">Sub Total</td>
-                    <Cell className="text-right font-mono font-medium">{n2(quote.totals.subtotal)}</Cell>
+                    <Cell className="text-right font-mono font-medium">{n2(grossSubtotal)}</Cell>
                   </tr>
                 )}
+                {discountAmount > 0 && <tr>
+                  <td colSpan={showLinePrices ? 8 : 6} className="border border-slate-400 px-2 py-1 text-right">Overall discount {quote.discount_type === "percent" ? `(${n2(quote.discount_value)}%)` : ""}</td>
+                  <Cell className="text-right font-mono">−{n2(discountAmount)}</Cell>
+                </tr>}
+                {discountAmount > 0 && <tr>
+                  <td colSpan={showLinePrices ? 8 : 6} className="border border-slate-400 px-2 py-1 text-right font-medium">Taxable Sub Total</td>
+                  <Cell className="text-right font-mono font-medium">{n2(quote.totals.subtotal)}</Cell>
+                </tr>}
                 {[...taxByRate.entries()].flatMap(([rate, tax]) =>
                   interState
                     ? [[`IGST @ ${rate}%`, tax]]

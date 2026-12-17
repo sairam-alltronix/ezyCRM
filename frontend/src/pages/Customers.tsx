@@ -17,7 +17,7 @@ import { useAuth } from "@/lib/auth";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Combobox } from "@base-ui/react/combobox";
 
-const blankCustomer = (): CustomerInput => ({ company: "", company_id: null, branch_location: "", segment: "", division_department: "", contact_name: "", email: "", phone: "", gstin: "", billing_address: "", notes: "" });
+const blankCustomer = (): CustomerInput => ({ company: "", company_id: null, branch_location: "", segment: "", division_department: "", contact_name: "", job_title: "", email: "", phone: "", gstin: "", billing_address: "", notes: "" });
 
 export default function Customers() {
   const { user } = useAuth();
@@ -39,7 +39,7 @@ export default function Customers() {
   const segmentOptions = [...new Set(customers.map((customer) => customer.segment).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const save = useCrmMutation(({ id, body }: { id?: string; body: CustomerInput }) =>
     id ? apiPut<Customer>(`/customers/${id}`, body) : apiPost<Customer>("/customers", body), {
-    success: editing ? "Customer updated" : "Customer added",
+    success: editing ? "Contact updated" : "Contact added",
     onSuccess: () => setOpen(false),
   });
   const saveCompany = useCrmMutation((body: { name: string }) => apiPost<Company>("/companies", body), {
@@ -58,20 +58,20 @@ export default function Customers() {
     return customers.filter((customer) =>
       (companyFilter === "all" || customer.company_id === companyFilter)
       && (segmentFilter === "all" || customer.segment === segmentFilter)
-      && (!term || `${customer.customer_number} ${customer.company} ${customer.branch_location ?? ""} ${customer.segment} ${customer.division_department} ${customer.contact_name} ${customer.email} ${customer.phone} ${customer.gstin}`.toLowerCase().includes(term)),
+      && (!term || `${customer.customer_number} ${customer.company} ${customer.branch_location ?? ""} ${customer.segment} ${customer.division_department} ${customer.contact_name} ${customer.job_title ?? ""} ${customer.email} ${customer.phone} ${customer.gstin}`.toLowerCase().includes(term)),
     );
   }, [customers, search, companyFilter, segmentFilter]);
   const newCustomer = () => { setEditing(null); setForm(blankCustomer()); setOpen(true); };
   const editCustomer = (customer: Customer) => {
     setEditing(customer);
-    setForm({ company: customer.company, company_id: customer.company_id ?? companies.find((company) => company.name.toLowerCase() === customer.company.toLowerCase())?.id ?? null, branch_location: customer.branch_location ?? "", segment: customer.segment ?? "", division_department: customer.division_department ?? "", contact_name: customer.contact_name, email: customer.email, phone: customer.phone, gstin: customer.gstin, billing_address: customer.billing_address, notes: customer.notes });
+    setForm({ company: customer.company, company_id: customer.company_id ?? companies.find((company) => company.name.toLowerCase() === customer.company.toLowerCase())?.id ?? null, branch_location: customer.branch_location ?? "", segment: customer.segment ?? "", division_department: customer.division_department ?? "", contact_name: customer.contact_name, job_title: customer.job_title ?? "", email: customer.email, phone: customer.phone, gstin: customer.gstin, billing_address: customer.billing_address, notes: customer.notes });
     setOpen(true);
   };
 
   return <div>
-    <PageHeader eyebrow="Customer records" title="Customer Master" subtitle="Manage companies separately, then add multiple customer contacts or divisions under each company." actions={tab === "companies" ? <Button onClick={() => { setCompanyName(""); setCompanyOpen(true); }} data-testid="new-company-button"><Plus className="size-4" /> Add company</Button> : <Button onClick={newCustomer} disabled={!companies.length} title={!companies.length ? "Add a company first" : undefined} data-testid="new-customer-button"><Plus className="size-4" /> Add customer</Button>} />
+    <PageHeader eyebrow="Contact records" title="Contacts" subtitle="Manage company profiles and the people, branches, and divisions you work with." actions={tab === "companies" ? <Button onClick={() => { setCompanyName(""); setCompanyOpen(true); }} data-testid="new-company-button"><Plus className="size-4" /> Add company</Button> : <Button onClick={newCustomer} disabled={!companies.length} title={!companies.length ? "Add a company first" : undefined} data-testid="new-customer-button"><Plus className="size-4" /> Add contact</Button>} />
     <Tabs value={tab} onValueChange={setTab}>
-    <TabsList className="mb-4"><TabsTrigger value="customers" data-testid="customer-master-customers-tab"><Users className="mr-1.5 size-4" />Customers <span className="ml-1 font-mono text-xs">{customers.length}</span></TabsTrigger><TabsTrigger value="companies" data-testid="customer-master-companies-tab"><Building2 className="mr-1.5 size-4" />Companies <span className="ml-1 font-mono text-xs">{companies.length}</span></TabsTrigger></TabsList>
+    <TabsList className="mb-4"><TabsTrigger value="customers" data-testid="customer-master-customers-tab"><Users className="mr-1.5 size-4" />Contacts <span className="ml-1 font-mono text-xs">{customers.length}</span></TabsTrigger><TabsTrigger value="companies" data-testid="customer-master-companies-tab"><Building2 className="mr-1.5 size-4" />Companies <span className="ml-1 font-mono text-xs">{companies.length}</span></TabsTrigger></TabsList>
     <TabsContent value="customers">
     <Panel>
       <div className="grid gap-2 border-b border-border px-4 py-3 sm:grid-cols-2 xl:grid-cols-4">
@@ -87,6 +87,7 @@ export default function Customers() {
               <div className="min-w-0">
                 <Link to={`/customers/${customer.id}`} className="flex min-w-0 items-center gap-1.5 text-sm font-semibold hover:text-primary hover:underline"><Building2 className="size-4 shrink-0 text-sky-500" /><span className="truncate">{customer.company}</span></Link>
                 <Link to={`/customers/${customer.id}`} className="mt-1 block break-words text-sm hover:underline">{customer.contact_name || "Unnamed contact"}</Link>
+                {customer.job_title && <div className="text-xs text-muted-foreground">{customer.job_title}</div>}
                 <div className="mt-0.5 font-mono text-[10px] text-muted-foreground">{customer.customer_number}{isDirector ? ` · Created by ${customer.created_by_name || "Unknown"}` : ""}</div>
               </div>
               <div className="flex shrink-0 items-center gap-1">
@@ -111,7 +112,7 @@ export default function Customers() {
           <tbody className="divide-y divide-border/70">
             {rows.map((customer) => <tr key={customer.id} data-testid={"customer-row-" + customer.id}>
               <td className="min-w-0 px-3 py-2"><Link to={"/customers/" + customer.id} className="flex min-w-0 items-center gap-1.5 font-medium hover:text-sky-400 hover:underline" data-testid={"customer-detail-link-" + customer.id}><Building2 className="size-3.5 shrink-0 text-sky-500" /><span className="min-w-0 truncate">{customer.company}</span></Link></td>
-              <td className="min-w-0 px-3 py-2"><Link to={"/customers/" + customer.id} className="block truncate font-medium hover:underline">{customer.contact_name || "Unnamed contact"}</Link><div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">{customer.customer_number}{isDirector ? " · Created by " + (customer.created_by_name || "Unknown") : ""}</div></td>
+              <td className="min-w-0 px-3 py-2"><Link to={"/customers/" + customer.id} className="block truncate font-medium hover:underline">{customer.contact_name || "Unnamed contact"}</Link>{customer.job_title && <div className="truncate text-[11px] text-muted-foreground">{customer.job_title}</div>}<div className="mt-0.5 truncate font-mono text-[10px] text-muted-foreground">{customer.customer_number}{isDirector ? " · Created by " + (customer.created_by_name || "Unknown") : ""}</div></td>
               <td className="truncate px-3 py-2 text-muted-foreground" title={customer.branch_location || "—"}>{customer.branch_location || "—"}</td>
               <td className="truncate px-3 py-2 text-muted-foreground" title={customer.division_department || "—"}>{customer.division_department || "—"}</td>
               <td className="truncate px-3 py-2" title={customer.segment || "—"}>{customer.segment || "—"}</td>
@@ -120,14 +121,14 @@ export default function Customers() {
           </tbody>
         </table>
         </div>
-      </> : <EmptyState text={customersQuery.isLoading ? "Loading contacts..." : customersQuery.isError ? "Customer records are unavailable." : customers.length ? "No contacts match these filters." : "No customers yet. Add one here, then select it while preparing a quote."} testId="customers-empty" />}
+      </> : <EmptyState text={customersQuery.isLoading ? "Loading contacts..." : customersQuery.isError ? "Contact records are unavailable." : customers.length ? "No contacts match these filters." : "No contacts yet. Add one here, then select it while preparing a quote."} testId="customers-empty" />}
     </Panel>
     </TabsContent>
     <TabsContent value="companies">
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3"><p className="text-sm text-muted-foreground">{companies.length} {companies.length === 1 ? "company" : "companies"}</p><div className="relative w-full sm:w-80"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input className="pl-9" placeholder="Search companies..." value={search} onChange={(event) => setSearch(event.target.value)} data-testid="company-search-input" /></div></div>
-        <div className="divide-y divide-border">{companies.filter((company) => !search.trim() || company.name.toLowerCase().includes(search.trim().toLowerCase())).map((company) => <div key={company.id} className="flex items-center justify-between gap-4 px-4 py-4" data-testid={`company-row-${company.id}`}><Link to={`/companies/${company.id}`} className="flex min-w-0 items-center gap-3 hover:text-primary" data-testid={`company-detail-link-${company.id}`}><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Building2 className="size-4" /></span><div className="min-w-0"><div className="truncate font-medium">{company.name}</div><div className="mt-0.5 text-xs text-muted-foreground">{company.customer_count} customer {company.customer_count === 1 ? "record" : "records"} · View company overview</div></div></Link><DeleteButton path={`/companies/${company.id}`} label="Company" testId={`delete-company-${company.id}`} /></div>)}</div>
-        {!companies.length && <EmptyState text={companiesQuery.isLoading ? "Loading companies..." : companiesQuery.isError ? "Company records are unavailable." : "No companies yet. Add a company, then create customer records under it."} testId="companies-empty" />}
+        <div className="divide-y divide-border">{companies.filter((company) => !search.trim() || `${company.company_number} ${company.name}`.toLowerCase().includes(search.trim().toLowerCase())).map((company) => <div key={company.id} className="flex items-center justify-between gap-4 px-4 py-4" data-testid={`company-row-${company.id}`}><Link to={`/companies/${company.id}`} className="flex min-w-0 items-center gap-3 hover:text-primary" data-testid={`company-detail-link-${company.id}`}><span className="grid size-9 shrink-0 place-items-center rounded-lg bg-primary/10 text-primary"><Building2 className="size-4" /></span><div className="min-w-0"><div className="truncate font-medium">{company.name}</div><div className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground"><span className="font-mono">{company.company_number}</span><span>· {company.customer_count} contact {company.customer_count === 1 ? "record" : "records"} · View company overview</span></div></div></Link><DeleteButton path={`/companies/${company.id}`} label="Company" testId={`delete-company-${company.id}`} /></div>)}</div>
+        {!companies.length && <EmptyState text={companiesQuery.isLoading ? "Loading companies..." : companiesQuery.isError ? "Company records are unavailable." : "No companies yet. Add a company, then create contact records under it."} testId="companies-empty" />}
       </Panel>
     </TabsContent>
     </Tabs>
@@ -140,9 +141,9 @@ export default function Customers() {
 
     <Dialog open={open} onOpenChange={setOpen}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-2xl">
-        <DialogHeader><DialogTitle>{editing ? "Edit customer" : "Add customer"}</DialogTitle><DialogDescription>Customer records can be selected to prefill details on new quotes.</DialogDescription></DialogHeader>
+        <DialogHeader><DialogTitle>{editing ? "Edit contact" : "Add contact"}</DialogTitle><DialogDescription>Contact records can be selected to prefill details on new quotes.</DialogDescription></DialogHeader>
         <form className="grid gap-4" onSubmit={(event) => { event.preventDefault(); save.mutate({ id: editing?.id, body: form }); }}>
-          {editing && <Field label="Customer ID"><Input value={editing.customer_number || "Assigned when saved"} readOnly /></Field>}
+          {editing && <Field label="Contact ID"><Input value={editing.customer_number || "Assigned when saved"} readOnly /></Field>}
           <Field label="Company *"><Combobox.Root<string>
             items={companies.map((company) => company.name)}
             value={companies.find((company) => company.id === form.company_id)?.name ?? null}
@@ -164,10 +165,10 @@ export default function Customers() {
           </Combobox.Root></Field>
           <Field label="Customer segment"><OptionSelect value={form.segment} onChange={(segment) => setForm({ ...form, segment })} options={CUSTOMER_SEGMENTS} placeholder="Select segment" testId="customer-segment-select" allowNone /></Field>
           <div className="grid gap-3 sm:grid-cols-2"><Field label="Branch / location"><Input maxLength={160} value={form.branch_location ?? ""} placeholder="e.g. Bangalore HQ, Chennai plant" onChange={(event) => setForm({ ...form, branch_location: event.target.value })} data-testid="customer-location-input" /></Field><Field label="Division / Department"><Input maxLength={160} value={form.division_department} onChange={(event) => setForm({ ...form, division_department: event.target.value })} data-testid="customer-division-input" /></Field></div><span className="-mt-2 text-[11px] text-muted-foreground">Create one customer record per branch/contact. Keep the company name the same and identify each record by its location, division, and contact.</span>
-          <div className="grid gap-3 sm:grid-cols-2"><Field label="Contact person"><Input maxLength={160} value={form.contact_name} onChange={(event) => setForm({ ...form, contact_name: event.target.value })} data-testid="customer-contact-input" /></Field><Field label="Email"><Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} data-testid="customer-email-input" /></Field><Field label="Phone"><Input maxLength={60} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} data-testid="customer-phone-input" /></Field><Field label="GSTIN"><Input maxLength={30} value={form.gstin} onChange={(event) => setForm({ ...form, gstin: event.target.value })} data-testid="customer-gstin-input" /></Field></div>
+          <div className="grid gap-3 sm:grid-cols-2"><Field label="Contact person"><Input maxLength={160} value={form.contact_name} onChange={(event) => setForm({ ...form, contact_name: event.target.value })} data-testid="customer-contact-input" /></Field><Field label="Job title"><Input maxLength={160} value={form.job_title ?? ""} onChange={(event) => setForm({ ...form, job_title: event.target.value })} placeholder="e.g. Purchase Manager" data-testid="customer-job-title-input" /></Field><Field label="Email"><Input type="email" value={form.email} onChange={(event) => setForm({ ...form, email: event.target.value })} data-testid="customer-email-input" /></Field><Field label="Phone"><Input maxLength={60} value={form.phone} onChange={(event) => setForm({ ...form, phone: event.target.value })} data-testid="customer-phone-input" /></Field><Field label="GSTIN"><Input maxLength={30} value={form.gstin} onChange={(event) => setForm({ ...form, gstin: event.target.value })} data-testid="customer-gstin-input" /></Field></div>
           <Field label="Billing address"><Textarea rows={3} maxLength={2000} value={form.billing_address} onChange={(event) => setForm({ ...form, billing_address: event.target.value })} data-testid="customer-address-input" /></Field>
           <Field label="Notes"><Textarea rows={2} maxLength={2000} value={form.notes} onChange={(event) => setForm({ ...form, notes: event.target.value })} data-testid="customer-notes-input" /></Field>
-          <DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" disabled={save.isPending || !form.company_id} data-testid="save-customer-button">{editing ? "Save customer" : "Add customer"}</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setOpen(false)}>Cancel</Button><Button type="submit" disabled={save.isPending || !form.company_id} data-testid="save-customer-button">{editing ? "Save contact" : "Add contact"}</Button></DialogFooter>
         </form>
       </DialogContent>
     </Dialog>

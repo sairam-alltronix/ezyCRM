@@ -32,7 +32,10 @@ export default function CustomerDetail() {
   const [contactOpen, setContactOpen] = useState(false);
   const [contactSearch, setContactSearch] = useState("");
   const [contactSegmentFilter, setContactSegmentFilter] = useState("all");
-  const [contactForm, setContactForm] = useState<CustomerInput>({ company: "", company_id: null, branch_location: "", segment: "", division_department: "", contact_name: "", email: "", phone: "", gstin: "", billing_address: "", notes: "" });
+  const [contactJobTitleFilter, setContactJobTitleFilter] = useState("all");
+  const [contactBranchFilter, setContactBranchFilter] = useState("all");
+  const [contactDivisionFilter, setContactDivisionFilter] = useState("all");
+  const [contactForm, setContactForm] = useState<CustomerInput>({ company: "", company_id: null, branch_location: "", segment: "", division_department: "", contact_name: "", job_title: "", email: "", phone: "", gstin: "", billing_address: "", notes: "" });
   const customersQ = useQuery({ queryKey: ["customers"], queryFn: () => apiGet<Customer[]>("/customers") });
   const projectsQ = useQuery({ queryKey: ["projects"], queryFn: () => apiGet<ProjectSummary[]>("/projects") });
   const quotesQ = useQuery({ queryKey: ["quotes"], queryFn: () => apiGet<Quote[]>("/quotes") });
@@ -43,7 +46,7 @@ export default function CustomerDetail() {
   const customer = customersQ.data?.find((item) => item.id === id);
   const createContact = useCrmMutation((body: CustomerInput) => apiPost<Customer>("/customers", body), {
     success: "Contact added under company",
-    onSuccess: () => { setContactOpen(false); setContactForm({ company: "", company_id: null, branch_location: "", segment: "", division_department: "", contact_name: "", email: "", phone: "", gstin: "", billing_address: "", notes: "" }); },
+    onSuccess: () => { setContactOpen(false); setContactForm({ company: "", company_id: null, branch_location: "", segment: "", division_department: "", contact_name: "", job_title: "", email: "", phone: "", gstin: "", billing_address: "", notes: "" }); },
   });
   const projects = (projectsQ.data ?? []).filter((item) => customer && (
     item.customer_id === customer.id
@@ -65,44 +68,54 @@ export default function CustomerDetail() {
   const hasError = customersQ.isError || projectsQ.isError || quotesQ.isError || pisQ.isError || posQ.isError || rmasQ.isError || tendersQ.isError;
 
   if (!customer) return <div>
-    <Link to="/customers" className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3" /> Customer Master</Link>
-    <Panel><EmptyState text={customersQ.isLoading ? "Loading customer..." : "Customer not found or unavailable."} testId="customer-detail-empty" /></Panel>
+    <Link to="/customers" className="mb-4 inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground"><ArrowLeft className="size-3" /> Contacts</Link>
+    <Panel><EmptyState text={customersQ.isLoading ? "Loading contact..." : "Contact not found or unavailable."} testId="customer-detail-empty" /></Panel>
   </div>;
 
   const companyContacts = (customersQ.data ?? []).filter((item) => item.id !== customer.id && (customer.company_id ? item.company_id === customer.company_id : matchesCustomer(item.company, customer.company)));
   const companyContactSegments = [...new Set(companyContacts.map((contact) => contact.segment).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+  const companyContactJobTitles = [...new Set(companyContacts.map((contact) => contact.job_title?.trim()).filter((value): value is string => Boolean(value)))].sort((a, b) => a.localeCompare(b));
+  const companyContactBranches = [...new Set(companyContacts.map((contact) => contact.branch_location?.trim()).filter((value): value is string => Boolean(value)))].sort((a, b) => a.localeCompare(b));
+  const companyContactDivisions = [...new Set(companyContacts.map((contact) => contact.division_department.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   const contactRows = companyContacts.filter((contact) => {
     const term = contactSearch.trim().toLocaleLowerCase();
     return (contactSegmentFilter === "all" || contact.segment === contactSegmentFilter)
-      && (!term || `${contact.contact_name} ${contact.branch_location ?? ""} ${contact.division_department} ${contact.email} ${contact.phone} ${contact.customer_number} ${contact.segment}`.toLocaleLowerCase().includes(term));
+      && (contactJobTitleFilter === "all" || contact.job_title === contactJobTitleFilter)
+      && (contactBranchFilter === "all" || contact.branch_location === contactBranchFilter)
+      && (contactDivisionFilter === "all" || contact.division_department === contactDivisionFilter)
+      && (!term || `${contact.contact_name} ${contact.job_title} ${contact.branch_location ?? ""} ${contact.division_department} ${contact.email} ${contact.phone} ${contact.customer_number} ${contact.segment}`.toLocaleLowerCase().includes(term));
   });
   const openAddContact = () => {
-    setContactForm({ company: customer.company, company_id: customer.company_id ?? null, branch_location: "", segment: "", division_department: "", contact_name: "", email: "", phone: "", gstin: "", billing_address: customer.billing_address || "", notes: "" });
+    setContactForm({ company: customer.company, company_id: customer.company_id ?? null, branch_location: "", segment: "", division_department: "", contact_name: "", job_title: "", email: "", phone: "", gstin: "", billing_address: customer.billing_address || "", notes: "" });
     setContactOpen(true);
   };
 
   return <div className="grid gap-5">
-    <Link to="/customers" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="customer-detail-back"><ArrowLeft className="size-3" /> Customer Master</Link>
-    <PageHeader eyebrow={`Customer record · ${customer.customer_number}`} title={customer.company} subtitle={[customer.branch_location, customer.division_department, "Customer activity and related commercial records."].filter(Boolean).join(" | ")} actions={<div className="flex flex-wrap items-center gap-2">{customer.company_id && <Link to={`/companies/${customer.company_id}`} className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="customer-company-page-link"><Building2 className="size-4" /> Company overview</Link>}<AttachmentsPanel compact entityType="customer" entityId={customer.id} title={customer.company} /><Link to={`/print/customer/${customer.id}`} target="_blank" className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="customer-print-report"><Printer className="size-4" /> Print report</Link><Link to="/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>Back to customers</Link></div>} />
+    <Link to="/customers" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="customer-detail-back"><ArrowLeft className="size-3" /> Contacts</Link>
+    <PageHeader eyebrow={`Contact record · ${customer.customer_number}`} title={customer.company} subtitle={[customer.branch_location, customer.division_department, "Contact activity and related commercial records."].filter(Boolean).join(" | ")} actions={<div className="flex flex-wrap items-center gap-2">{customer.company_id && <Link to={`/companies/${customer.company_id}`} className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="customer-company-page-link"><Building2 className="size-4" /> Company overview</Link>}<AttachmentsPanel compact entityType="customer" entityId={customer.id} title={customer.company} /><Link to={`/print/customer/${customer.id}`} target="_blank" className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="customer-print-report"><Printer className="size-4" /> Print report</Link><Link to="/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>Back to contacts</Link></div>} />
     <Panel className="grid gap-3 p-5 text-sm sm:grid-cols-2 xl:grid-cols-4" testId="customer-detail-contact">
-      <div><div className="text-xs text-muted-foreground">Customer ID</div><div className="mt-1 font-mono">{customer.customer_number}</div></div>
+      <div><div className="text-xs text-muted-foreground">Contact ID</div><div className="mt-1 font-mono">{customer.customer_number}</div></div>
       <div><div className="text-xs text-muted-foreground">Branch / location</div><div className="mt-1">{customer.branch_location || "—"}</div></div>
       <div><div className="text-xs text-muted-foreground">Customer segment</div><div className="mt-1">{customer.segment || "—"}</div></div>
       <div><div className="text-xs text-muted-foreground">Division / Department</div><div className="mt-1">{customer.division_department || "—"}</div></div>
-      <div><div className="text-xs text-muted-foreground">Contact</div><div className="mt-1">{customer.contact_name || "—"}</div><div className="text-xs text-muted-foreground">{customer.email}{customer.phone ? ` · ${customer.phone}` : ""}</div></div>
+      <div><div className="text-xs text-muted-foreground">Contact</div><div className="mt-1">{customer.contact_name || "—"}</div>{customer.job_title && <div className="text-xs text-muted-foreground">{customer.job_title}</div>}<div className="text-xs text-muted-foreground">{customer.email}{customer.phone ? ` · ${customer.phone}` : ""}</div></div>
       <div><div className="text-xs text-muted-foreground">GSTIN</div><div className="mt-1 font-mono">{customer.gstin || "—"}</div></div>
       {customer.billing_address && <div className="sm:col-span-2 xl:col-span-4"><div className="text-xs text-muted-foreground">Billing address</div><div className="mt-1 flex items-start gap-2"><Building2 className="mt-0.5 size-4 shrink-0 text-sky-500" />{customer.billing_address}</div></div>}
     </Panel>
     <Section title="Other contacts at this company" count={companyContacts.length} testId="company-contacts" action={<Button size="sm" variant="outline" onClick={openAddContact} data-testid="add-company-contact"><Plus className="size-3.5" /> Add contact</Button>}>
-      <div className="grid gap-2 border-b border-border p-3 sm:grid-cols-2">
+      <div className="grid gap-2 border-b border-border p-3 sm:grid-cols-2 xl:grid-cols-5">
         <div className="relative"><Search className="absolute left-2.5 top-2.5 size-4 text-muted-foreground" /><Input className="pl-9" placeholder="Search contacts..." aria-label="Search company contacts" value={contactSearch} onChange={(event) => setContactSearch(event.target.value)} data-testid="company-contact-search" /></div>
         <select aria-label="Filter company contacts by segment" data-testid="company-contact-segment-filter" className="h-9 rounded-md border border-input bg-background px-3 text-sm" value={contactSegmentFilter} onChange={(event) => setContactSegmentFilter(event.target.value)}><option value="all">All segments</option>{companyContactSegments.map((segment) => <option key={segment} value={segment}>{segment}</option>)}</select>
+        <select aria-label="Filter company contacts by job title" data-testid="company-contact-job-title-filter" className="h-9 rounded-md border border-input bg-background px-3 text-sm" value={contactJobTitleFilter} onChange={(event) => setContactJobTitleFilter(event.target.value)}><option value="all">All job titles</option>{companyContactJobTitles.map((title) => <option key={title} value={title}>{title}</option>)}</select>
+        <select aria-label="Filter company contacts by branch or location" data-testid="company-contact-branch-filter" className="h-9 rounded-md border border-input bg-background px-3 text-sm" value={contactBranchFilter} onChange={(event) => setContactBranchFilter(event.target.value)}><option value="all">All branches / locations</option>{companyContactBranches.map((branch) => <option key={branch} value={branch}>{branch}</option>)}</select>
+        <select aria-label="Filter company contacts by division or department" data-testid="company-contact-division-filter" className="h-9 rounded-md border border-input bg-background px-3 text-sm" value={contactDivisionFilter} onChange={(event) => setContactDivisionFilter(event.target.value)}><option value="all">All divisions / departments</option>{companyContactDivisions.map((division) => <option key={division} value={division}>{division}</option>)}</select>
       </div>
       {contactRows.length > 0 ? <div className="overflow-x-auto">
         <table className="w-full min-w-[760px] border-collapse text-xs" data-testid="company-contacts-table">
-          <thead><tr className="border-b border-border bg-muted/40 text-left text-[10px] uppercase tracking-wide text-muted-foreground">{["Contact", "Branch / location", "Division / Department", "Segment", "Email", "Phone", "Customer ID"].map((heading) => <th key={heading} className="px-3 py-2 font-medium">{heading}</th>)}</tr></thead>
+          <thead><tr className="border-b border-border bg-muted/40 text-left text-[10px] uppercase tracking-wide text-muted-foreground">{["Contact", "Job title", "Branch / location", "Division / Department", "Segment", "Email", "Phone", "Contact ID"].map((heading) => <th key={heading} className="px-3 py-2 font-medium">{heading}</th>)}</tr></thead>
           <tbody className="divide-y divide-border/70">{contactRows.map((contact) => <tr key={contact.id} data-testid={"company-contact-" + contact.id}>
             <td className="px-3 py-2"><Link to={"/customers/" + contact.id} className="font-medium hover:text-sky-400 hover:underline">{contact.contact_name || "Unnamed contact"}</Link></td>
+            <td className="px-3 py-2 text-muted-foreground">{contact.job_title || "—"}</td>
             <td className="px-3 py-2">{contact.branch_location || "—"}</td>
             <td className="px-3 py-2 text-muted-foreground">{contact.division_department || "—"}</td>
             <td className="px-3 py-2">{contact.segment || "—"}</td>
@@ -168,6 +181,7 @@ export default function CustomerDetail() {
           <Field label="Company"><Input value={customer.company} readOnly /></Field>
           <div className="grid gap-3 sm:grid-cols-2">
             <Field label="Contact person *"><Input required maxLength={160} autoFocus value={contactForm.contact_name} onChange={(event) => setContactForm({ ...contactForm, contact_name: event.target.value })} data-testid="company-contact-name" /></Field>
+            <Field label="Job title"><Input maxLength={160} value={contactForm.job_title ?? ""} onChange={(event) => setContactForm({ ...contactForm, job_title: event.target.value })} placeholder="e.g. Purchase Manager" data-testid="company-contact-job-title" /></Field>
             <div className="grid gap-3 sm:grid-cols-2"><Field label="Branch / location"><Input maxLength={160} placeholder="e.g. Bangalore HQ" value={contactForm.branch_location ?? ""} onChange={(event) => setContactForm({ ...contactForm, branch_location: event.target.value })} /></Field><Field label="Division / Department"><Input maxLength={160} value={contactForm.division_department} onChange={(event) => setContactForm({ ...contactForm, division_department: event.target.value })} /></Field></div>
             <Field label="Email"><Input type="email" value={contactForm.email} onChange={(event) => setContactForm({ ...contactForm, email: event.target.value })} /></Field>
             <Field label="Phone"><Input maxLength={60} value={contactForm.phone} onChange={(event) => setContactForm({ ...contactForm, phone: event.target.value })} /></Field>

@@ -24,7 +24,7 @@ const NAV = [
   { name: "Overview", path: "/", icon: LayoutDashboard, id: "overview" },
   { name: "Business & Project Analytics", path: "/analytics", icon: BarChart3, id: "analytics" },
   { name: "Leads", path: "/leads", icon: UserCheck, id: "leads" },
-  { name: "Customers", path: "/customers", icon: Building2, id: "customers" },
+  { name: "Contacts", path: "/customers", icon: Building2, id: "customers" },
   { name: "Projects", path: "/projects", icon: GitMerge, id: "projects" },
   { name: "Bid / Tenders", path: "/tenders", icon: Gavel, id: "tenders" },
   { name: "Quotes", path: "/quotes", icon: FileSpreadsheet, id: "quotes", tag: "INR" },

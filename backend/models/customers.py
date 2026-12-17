@@ -20,6 +20,7 @@ class CompanyInput(BaseModel):
 
 class Company(CompanyInput):
     id: str = Field(default_factory=lambda: str(uuid.uuid4()))
+    company_number: str = ""
     customer_count: int = 0
     created_at: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
@@ -31,6 +32,7 @@ class CustomerInput(BaseModel):
     segment: str = Field(default="", max_length=120)
     division_department: str = Field(default="", max_length=160)
     contact_name: str = Field(default="", max_length=160)
+    job_title: str = Field(default="", max_length=160)
     email: str = Field(default="", max_length=254, pattern=r"^$|^[^@\s]+@[^@\s]+\.[^@\s]+$")
     phone: str = Field(default="", max_length=60)
     gstin: str = Field(default="", max_length=30)

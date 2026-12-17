@@ -27,16 +27,18 @@ async def _ensure_company_links(customers: list[dict]) -> None:
             continue
         name = customer["company"].strip()
         key = _company_key(name)
-        candidate = Company(name=name)
-        try:
-            await db.companies.update_one(
-                {"name_key": key},
-                {"$setOnInsert": {**candidate.model_dump(), "name_key": key, **({"owner_id": customer.get("owner_id")} if customer.get("owner_id") else {})}},
-                upsert=True,
-            )
-        except DuplicateKeyError:
-            pass
         parent = await db.companies.find_one({"name_key": key}, {"_id": 0, "id": 1})
+        if not parent:
+            candidate = Company(name=name, company_number=await next_number("COMP"))
+            try:
+                await db.companies.update_one(
+                    {"name_key": key},
+                    {"$setOnInsert": {**candidate.model_dump(), "name_key": key, **({"owner_id": customer.get("owner_id")} if customer.get("owner_id") else {})}},
+                    upsert=True,
+                )
+            except DuplicateKeyError:
+                pass
+            parent = await db.companies.find_one({"name_key": key}, {"_id": 0, "id": 1})
         if parent:
             await db.customers.update_one({"id": customer["id"], "company_id": {"$exists": False}}, {"$set": {"company_id": parent["id"]}})
             customer["company_id"] = parent["id"]
@@ -52,7 +54,7 @@ async def _resolve_company(body: CustomerInput) -> tuple[str, str]:
     key = _company_key(name)
     company = await db.companies.find_one({"name_key": key}, {"_id": 0})
     if not company:
-        candidate = Company(name=name)
+        candidate = Company(name=name, company_number=await next_number("COMP"))
         stored = stamp_owner({**candidate.model_dump(), "name_key": key})
         try:
             await db.companies.insert_one(stored)
@@ -64,11 +66,34 @@ async def _resolve_company(body: CustomerInput) -> tuple[str, str]:
     return company["id"], company["name"]
 
 
+async def _ensure_company_numbers(companies: list[dict]) -> None:
+    """Assign readable company IDs to legacy records without changing their UUID keys."""
+    all_numbers = await db.companies.find({"company_number": {"$regex": r"^COMP-\d+$"}}, {"_id": 0, "company_number": 1}).to_list(100000)
+    highest = max((int(row["company_number"].split("-")[-1]) for row in all_numbers), default=0)
+    await db.counters.update_one({"_id": "COMP"}, {"$max": {"seq": highest}}, upsert=True)
+    for company in companies:
+        if company.get("company_number"):
+            continue
+        company_number = await next_number("COMP")
+        result = await db.companies.update_one(
+            {"id": company["id"], "$or": [
+                {"company_number": {"$exists": False}}, {"company_number": None}, {"company_number": ""},
+            ]},
+            {"$set": {"company_number": company_number}},
+        )
+        if result.modified_count:
+            company["company_number"] = company_number
+        else:
+            current = await db.companies.find_one({"id": company["id"]}, {"_id": 0, "company_number": 1})
+            company["company_number"] = (current or {}).get("company_number", company_number)
+
+
 @router.get("/companies", response_model=list[Company])
 async def list_companies():
     customer_docs = await db.customers.find(scoped_query(), {"_id": 0, "id": 1, "company": 1, "company_id": 1, "owner_id": 1}).to_list(10000)
     await _ensure_company_links(customer_docs)
     docs = await db.companies.find({}, {"_id": 0}).sort("name", 1).to_list(10000)
+    await _ensure_company_numbers(docs)
     counts: dict[str, int] = {}
     for row in customer_docs:
         if row.get("company_id"):
@@ -81,14 +106,16 @@ async def create_company(body: CompanyInput):
     key = _company_key(body.name)
     existing = await db.companies.find_one({"name_key": key}, {"_id": 0})
     if existing:
+        await _ensure_company_numbers([existing])
         return Company(**{**existing, "customer_count": await db.customers.count_documents(scoped_query({"company_id": existing["id"]}))})
-    company = Company(name=body.name)
+    company = Company(name=body.name, company_number=await next_number("COMP"))
     stored = stamp_owner({**company.model_dump(), "name_key": key})
     try:
         await db.companies.insert_one(stored)
     except DuplicateKeyError as exc:
         existing = await db.companies.find_one({"name_key": key}, {"_id": 0})
         if existing:
+            await _ensure_company_numbers([existing])
             return Company(**{**existing, "customer_count": await db.customers.count_documents(scoped_query({"company_id": existing["id"]}))})
         raise HTTPException(status_code=409, detail="Could not create the company") from exc
     await audit_created("companies", stored)
