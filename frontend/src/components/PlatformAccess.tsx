@@ -1,6 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Link, useLocation } from "react-router-dom";
+import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { KeyRound, ShieldCheck } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { Button } from "@/components/ui/button";
@@ -23,6 +23,8 @@ function errorText(error: unknown): string {
 export default function PlatformAccess() {
   const queryClient = useQueryClient();
   const location = useLocation();
+  const navigate = useNavigate();
+  const isAdminRoute = location.pathname === "/platform-admin";
   const session = useQuery({
     queryKey: SESSION_KEY,
     queryFn: () => apiGet<AuthSession>("/platform/auth/session"),
@@ -47,6 +49,7 @@ export default function PlatformAccess() {
       const user = await apiPost<UserPublic>("/platform/auth/login", { email, password, recaptcha_token: captcha || null });
       queryClient.setQueryData<AuthSession>(SESSION_KEY, { setup_required: false, user });
       setPassword("");
+      navigate("/platform-admin", { replace: true });
     } catch (cause) {
       setError(errorText(cause));
       setCaptcha("");
@@ -68,13 +71,20 @@ export default function PlatformAccess() {
 
   async function signOut() {
     try { await apiPost("/platform/auth/logout"); }
-    finally { queryClient.setQueryData<AuthSession>(SESSION_KEY, { setup_required: false, user: null }); }
+    finally {
+      queryClient.setQueryData<AuthSession>(SESSION_KEY, { setup_required: false, user: null });
+      navigate("/platform-login", { replace: true });
+    }
   }
 
   if (session.isPending) return <Centered><p className="text-sm text-muted-foreground">Checking platform session…</p></Centered>;
   if (session.isError) return <Centered><section className="w-full max-w-md rounded-2xl border bg-card p-7 text-center shadow-xl"><h1 className="text-lg font-semibold">Platform console unavailable</h1><p className="mt-2 text-sm text-muted-foreground">The sign-in service could not be reached. Check that the CRM server is running.</p><Button className="mt-5" onClick={() => void session.refetch()}>Try again</Button></section></Centered>;
 
   const user = session.data?.user;
+  if (user?.platform_admin && !isAdminRoute && !user.must_change_password && !user.must_set_password) {
+    return <Navigate to="/platform-admin" replace />;
+  }
+  if (!user && isAdminRoute) return <Navigate to="/platform-login" replace />;
   if (user?.platform_admin && !user.must_change_password && !user.must_set_password) {
     return <PlatformAdmin user={user} onSignOut={() => void signOut()} onUserUpdated={(updated) => queryClient.setQueryData<AuthSession>(SESSION_KEY, { setup_required: false, user: updated })} />;
   }
