@@ -11,7 +11,7 @@ from urllib.parse import urlsplit
 from fastapi import Depends, HTTPException, Request, status
 from passlib.context import CryptContext
 
-from lib.db import base_db, db
+from lib.db import base_db, db, platform_db
 
 SESSION_HOURS = 12
 COOKIE_SECURE = os.environ.get(
@@ -119,12 +119,12 @@ async def current_platform_admin(request: Request) -> dict[str, Any]:
         ensure_request_origin(request)
     token = request.cookies.get(PLATFORM_SESSION_COOKIE)
     if token:
-        session = await base_db.platform_sessions.find_one(
+        session = await platform_db.platform_sessions.find_one(
             {"token_hash": token_hash(token), "expires_at": {"$gt": datetime.now(timezone.utc)}},
             {"_id": 0},
         )
-        user = await base_db.users.find_one(
-            {"id": session["user_id"], "is_active": True, "platform_admin": True}, {"_id": 0}
+        user = await platform_db.platform_admins.find_one(
+            {"id": session["user_id"], "is_active": True}, {"_id": 0}
         ) if session else None
         if user:
             return user

@@ -10,6 +10,7 @@ import { apiGet, apiPost } from "@/lib/api";
 import type { BOMComponent, Brand, LineItem, OperationalSettings, Product } from "@/lib/types";
 import { costInr, emptyItem, inr, lineTotals, maxQuoteDiscountAmount, money, priceItem, useCrmMutation } from "@/lib/format";
 import { cn } from "@/lib/utils";
+import { withWorkspace } from "@/lib/workspacePath";
 import { useState } from "react";
 
 interface Props {
@@ -444,7 +445,7 @@ export function LineItemsEditor({ items, onChange, usdRate, eurRate = 0, landedF
               </tr>)}</tbody>
             </table>
           </div> : <p className="text-sm text-muted-foreground">No BOM components found.</p>}
-          <DialogFooter>{quoteId && <Button type="button" variant="outline" onClick={() => window.open(`/print/quote/${encodeURIComponent(quoteId)}?bomOnly=1`, "_blank", "noopener,noreferrer")}><Printer className="size-4" /> Print BOM quotation</Button>}<Button type="button" variant="outline" onClick={() => setViewBomIndex(null)}>Close</Button></DialogFooter>
+          <DialogFooter>{quoteId && <Button type="button" variant="outline" onClick={() => window.open(withWorkspace(`/print/quote/${encodeURIComponent(quoteId)}?bomOnly=1`), "_blank", "noopener,noreferrer")}><Printer className="size-4" /> Print BOM quotation</Button>}<Button type="button" variant="outline" onClick={() => setViewBomIndex(null)}>Close</Button></DialogFooter>
         </DialogContent>
       </Dialog>
       <Dialog open={bomOpen} onOpenChange={setBomOpen}>

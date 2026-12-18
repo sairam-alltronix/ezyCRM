@@ -216,6 +216,7 @@ export default function AppShell() {
               <NavLink
                 key={n.path}
                 to={n.path}
+                state={n.path === "/" ? { workspaceNavigation: true } : undefined}
                 title={sidebarCollapsed ? n.name : undefined}
                 aria-label={sidebarCollapsed ? n.name : undefined}
                 data-testid={`nav-${n.id}`}
@@ -327,7 +328,7 @@ export default function AppShell() {
         <nav aria-label="Primary navigation" className="no-print fixed inset-x-0 bottom-0 z-40 grid grid-cols-5 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] shadow-[0_-8px_24px_rgba(0,0,0,0.08)] backdrop-blur-lg md:hidden">
           {mobilePrimary.map((item) => {
             const active = item.path === "/" ? pathname === "/" : pathname.startsWith(item.path);
-            return <NavLink key={item.id} to={item.path} data-testid={`mnav-${item.id}`} className={cn("flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-medium", active ? "text-primary" : "text-muted-foreground")}>
+            return <NavLink key={item.id} to={item.path} state={item.path === "/" ? { workspaceNavigation: true } : undefined} data-testid={`mnav-${item.id}`} className={cn("flex min-h-12 min-w-0 flex-col items-center justify-center gap-1 px-1 py-2 text-[10px] font-medium", active ? "text-primary" : "text-muted-foreground")}>
               <item.icon className="size-[18px]" />
               <span className="max-w-full truncate">{item.name === "Overview" ? "Home" : item.name}</span>
             </NavLink>;

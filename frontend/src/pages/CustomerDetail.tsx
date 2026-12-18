@@ -13,6 +13,7 @@ import { apiGet, apiPost } from "@/lib/api";
 import { fmtDate, inr, statusLabel, usd, useCrmMutation } from "@/lib/format";
 import type { Customer, CustomerInput, ProjectSummary, Quote, ProformaInvoice, PurchaseOrder, RMA, Tender } from "@/lib/types";
 import { AttachmentsPanel } from "@/components/AttachmentsPanel";
+import { withWorkspace } from "@/lib/workspacePath";
 
 function Section({ title, count, children, testId, action }: { title: string; count: number; children: ReactNode; testId: string; action?: ReactNode }) {
   return <Panel testId={testId}>
@@ -92,7 +93,7 @@ export default function CustomerDetail() {
 
   return <div className="grid gap-5">
     <Link to="/customers" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="customer-detail-back"><ArrowLeft className="size-3" /> Contacts</Link>
-    <PageHeader eyebrow={`Contact record · ${customer.customer_number}`} title={customer.company} subtitle={[customer.branch_location, customer.division_department, "Contact activity and related commercial records."].filter(Boolean).join(" | ")} actions={<div className="flex flex-wrap items-center gap-2">{customer.company_id && <Link to={`/companies/${customer.company_id}`} className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="customer-company-page-link"><Building2 className="size-4" /> Company overview</Link>}<AttachmentsPanel compact entityType="customer" entityId={customer.id} title={customer.company} /><Link to={`/print/customer/${customer.id}`} target="_blank" className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="customer-print-report"><Printer className="size-4" /> Print report</Link><Link to="/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>Back to contacts</Link></div>} />
+    <PageHeader eyebrow={`Contact record · ${customer.customer_number}`} title={customer.company} subtitle={[customer.branch_location, customer.division_department, "Contact activity and related commercial records."].filter(Boolean).join(" | ")} actions={<div className="flex flex-wrap items-center gap-2">{customer.company_id && <Link to={`/companies/${customer.company_id}`} className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="customer-company-page-link"><Building2 className="size-4" /> Company overview</Link>}<AttachmentsPanel compact entityType="customer" entityId={customer.id} title={customer.company} /><Link to={withWorkspace(`/print/customer/${customer.id}`)} target="_blank" className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="customer-print-report"><Printer className="size-4" /> Print report</Link><Link to="/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>Back to contacts</Link></div>} />
     <Panel className="grid gap-3 p-5 text-sm sm:grid-cols-2 xl:grid-cols-4" testId="customer-detail-contact">
       <div><div className="text-xs text-muted-foreground">Contact ID</div><div className="mt-1 font-mono">{customer.customer_number}</div></div>
       <div><div className="text-xs text-muted-foreground">Branch / location</div><div className="mt-1">{customer.branch_location || "—"}</div></div>

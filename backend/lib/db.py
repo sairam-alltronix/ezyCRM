@@ -15,6 +15,10 @@ mongo_url = os.environ["MONGO_URL"]
 client = AsyncIOMotorClient(mongo_url, serverSelectionTimeoutMS=5000)
 BASE_DB_NAME = os.environ["DB_NAME"]
 base_db = client[BASE_DB_NAME]
+PLATFORM_DB_NAME = os.environ.get("PLATFORM_DB_NAME", f"{BASE_DB_NAME}_platform").strip()
+if not PLATFORM_DB_NAME or PLATFORM_DB_NAME == BASE_DB_NAME:
+    raise RuntimeError("PLATFORM_DB_NAME must be a non-empty database name distinct from DB_NAME")
+platform_db = client[PLATFORM_DB_NAME]
 _tenant_database_name: ContextVar[str | None] = ContextVar("tenant_database_name", default=None)
 _tenant_id: ContextVar[str | None] = ContextVar("tenant_id", default=None)
 
@@ -241,10 +245,19 @@ INDEXES["sessions"] = [
     IndexModel([("expires_at", ASCENDING)], name="session_expiry", expireAfterSeconds=0),
     IndexModel([("user_id", ASCENDING)], name="user_sessions"),
 ]
+INDEXES["platform_admins"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("email", ASCENDING)], name="email_unique", unique=True),
+]
 INDEXES["platform_sessions"] = [
     IndexModel([("token_hash", ASCENDING)], name="token_hash_unique", unique=True),
     IndexModel([("expires_at", ASCENDING)], name="session_expiry", expireAfterSeconds=0),
     IndexModel([("user_id", ASCENDING)], name="user_sessions"),
+]
+INDEXES["platform_audit_logs"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("created_at", DESCENDING)], name="created_desc"),
+    IndexModel([("tenant_id", ASCENDING), ("created_at", DESCENDING)], name="tenant_created"),
 ]
 INDEXES["google_oauth_states"] = [
     IndexModel([("state_hash", ASCENDING)], name="state_hash_unique", unique=True),
@@ -319,3 +332,9 @@ async def ensure_indexes(database=None) -> None:
                 await target[collection].create_indexes([model])
             except Exception as exc:  # never block boot on an index; the log line names what to fix
                 logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)
+
+
+async def ensure_platform_indexes() -> None:
+    """Create only authentication indexes in the isolated Platform Admin database."""
+    for collection in ("platform_admins", "platform_sessions", "platform_audit_logs", "tenants"):
+        await platform_db[collection].create_indexes(INDEXES[collection])

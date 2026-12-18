@@ -31,7 +31,7 @@ from lib.auth import (
     token_hash,
     verify_password,
 )
-from lib.db import base_db, db
+from lib.db import base_db, db, platform_db
 from lib.tenancy import create_first_workspace_for_user
 from lib.crud import record_audit
 from lib.email import send_email
@@ -235,7 +235,7 @@ async def get_public_branding():
 @router.get("/workspace/{workspace_id}")
 async def get_public_workspace(workspace_id: str):
     """Resolve a shareable workspace login link without exposing private tenant data."""
-    tenant = await base_db.tenants.find_one(
+    tenant = await platform_db.tenants.find_one(
         {"id": workspace_id, "status": {"$in": ["active", "trial"]}},
         {"_id": 0, "id": 1, "name": 1},
     )
@@ -379,7 +379,7 @@ async def login(body: WorkspaceLoginInput, request: Request, response: Response)
     await _check_login_rate(request, body.email)
     await _verify_recaptcha(body.recaptcha_token, request)
     if body.workspace_id:
-        tenant = await base_db.tenants.find_one(
+        tenant = await platform_db.tenants.find_one(
             {"id": body.workspace_id, "status": {"$in": ["active", "trial"]}}, {"_id": 0, "id": 1}
         )
         if not tenant:

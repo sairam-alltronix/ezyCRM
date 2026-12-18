@@ -7,6 +7,7 @@ import type { Company, Customer, ProjectSummary, Quote, ProformaInvoice, Purchas
 import { EmptyState, PageHeader, Panel } from "@/components/Field";
 import { buttonVariants } from "@/components/ui/button";
 import { fmtDate, inr, statusLabel, usd } from "@/lib/format";
+import { withWorkspace } from "@/lib/workspacePath";
 
 function DataTable({ headings, children, minWidth = "min-w-[760px]" }: { headings: string[]; children: ReactNode; minWidth?: string }) {
   return <div className="overflow-x-auto"><table className={`w-full ${minWidth} border-collapse text-xs`}><thead><tr className="border-b border-border bg-muted/40 text-left text-[10px] uppercase tracking-wide text-muted-foreground">{headings.map((heading) => <th key={heading} className="px-3 py-2 font-medium">{heading}</th>)}</tr></thead><tbody className="divide-y divide-border/70">{children}</tbody></table></div>;
@@ -42,7 +43,7 @@ export default function CompanyDetail() {
   ];
   return <div className="grid gap-5">
     <Link to="/customers" className="inline-flex items-center gap-1 text-xs text-muted-foreground"><ArrowLeft className="size-3"/> Contacts</Link>
-    <PageHeader eyebrow={`Company account · ${company.company_number}`} title={company.name} subtitle="Company-wide contacts, departments, projects, quotations and order records." actions={<div className="flex gap-2"><Link to={`/print/company/${company.id}`} target="_blank" className={buttonVariants({ variant: "default", size: "sm" })} data-testid="company-print-report"><Printer className="size-4"/> Print report</Link><Link to="/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>Contacts</Link></div>}/>
+    <PageHeader eyebrow={`Company account · ${company.company_number}`} title={company.name} subtitle="Company-wide contacts, departments, projects, quotations and order records." actions={<div className="flex gap-2"><Link to={withWorkspace(`/print/company/${company.id}`)} target="_blank" className={buttonVariants({ variant: "default", size: "sm" })} data-testid="company-print-report"><Printer className="size-4"/> Print report</Link><Link to="/customers" className={buttonVariants({ variant: "outline", size: "sm" })}>Contacts</Link></div>}/>
     <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">{stats.map(([label, value]) => <Panel key={label} className="p-4"><div className="text-xs text-muted-foreground">{label}</div><div className="mt-1 text-2xl font-semibold tabular-nums">{value}</div></Panel>)}</div>
     <Panel>
       <div className="flex items-center justify-between border-b border-border px-5 py-3"><div><h2 className="text-sm font-semibold">Contacts and departments</h2><p className="mt-1 text-xs text-muted-foreground">Company records with their contact and billing details.</p></div><Building2 className="size-4 text-primary"/></div>

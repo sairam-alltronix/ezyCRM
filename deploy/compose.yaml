@@ -24,6 +24,7 @@ services:
     environment:
       MONGO_URL: mongodb://${MONGO_ROOT_USERNAME}:${MONGO_ROOT_PASSWORD}@mongo:27017/?authSource=admin
       DB_NAME: ${DB_NAME:-ezycrm}
+      PLATFORM_DB_NAME: ${PLATFORM_DB_NAME:-${DB_NAME:-ezycrm}_platform}
       APP_ENV: production
       COOKIE_SECURE: "true"
       CORS_ORIGINS: https://${CRM_DOMAIN:?Set CRM_DOMAIN in .env}

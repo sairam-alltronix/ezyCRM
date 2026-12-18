@@ -1,4 +1,4 @@
-import { Routes, Route, Navigate } from "react-router-dom";
+import { Routes, Route, Navigate, useLocation } from "react-router-dom";
 import { lazy, Suspense, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 const AppShell = lazy(() => import("@/components/AppShell"));
@@ -48,6 +48,37 @@ function TeamRoute({ children }: { children: ReactNode }) {
 
 // One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
 function WorkspaceApp() {
+  const location = useLocation();
+  const navigationState = location.state as { workspaceNavigation?: boolean } | null;
+  const workspaceId = new URLSearchParams(location.search).get("workspace");
+  let rememberedWorkspaceId = "";
+  try {
+    if (workspaceId) window.sessionStorage.setItem("ezycrm-active-workspace", workspaceId);
+    rememberedWorkspaceId = window.sessionStorage.getItem("ezycrm-active-workspace") ?? "";
+  } catch {
+    // The workspace remains usable when browser storage is unavailable, as long
+    // as the assigned workspace link is present in the URL.
+  }
+
+  const publicAuthRoute = location.pathname === "/activate" || location.pathname === "/reset-password";
+  const internalWorkspaceNavigation = location.pathname !== "/" || navigationState?.workspaceNavigation;
+  if (!workspaceId && rememberedWorkspaceId && internalWorkspaceNavigation) {
+    const params = new URLSearchParams(location.search);
+    params.set("workspace", rememberedWorkspaceId);
+    return <Navigate to={`${location.pathname}?${params.toString()}`} replace state={location.state}/>;
+  }
+
+  // The shared domain root must never implicitly open the last authenticated
+  // company. Customers enter through the workspace-specific link they received.
+  if (!workspaceId && !publicAuthRoute) {
+    return <main className="grid min-h-screen place-items-center bg-background p-6">
+      <section className="w-full max-w-md rounded-2xl border border-border bg-card p-8 text-center shadow-sm">
+        <h1 className="font-heading text-xl font-semibold">Company workspace link required</h1>
+        <p className="mt-2 text-sm text-muted-foreground">Open the EzyCRM sign-in link provided by your company administrator.</p>
+      </section>
+    </main>;
+  }
+
   return <AuthProvider>
     <Suspense fallback={<main className="grid min-h-[50vh] place-items-center p-6 text-sm text-muted-foreground" role="status">Loading workspace?</main>}>
       <Routes>

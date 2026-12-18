@@ -11,7 +11,7 @@ from pymongo.errors import DuplicateKeyError
 
 from lib.configuration import load_integration_config
 from lib.crud import record_audit, resolve_customer_id, stamp_creator
-from lib.db import db, base_db, client, set_tenant_database, reset_tenant_database
+from lib.db import db, base_db, platform_db, client, set_tenant_database, reset_tenant_database
 from lib.task_notifications import notify_lead_available
 from models.crm import HistoryEvent, Lead
 
@@ -31,7 +31,7 @@ async def bind_webhook_tenant(request: Request, signature: str = Header(default=
     if len(raw) > MAX_WEBHOOK_BYTES:
         raise HTTPException(status_code=413, detail="Enquiry form payload is too large")
     configured = False
-    tenants = await base_db.tenants.find({"status": {"$in": ["active", "trial"]}}, {"_id": 0}).to_list(5000)
+    tenants = await platform_db.tenants.find({"status": {"$in": ["active", "trial"]}}, {"_id": 0}).to_list(5000)
     for tenant in tenants:
         token = set_tenant_database(tenant["database_name"], tenant["id"])
         matched = False

@@ -6,6 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { apiGet, apiPost } from "@/lib/api";
+import { withWorkspace } from "@/lib/workspacePath";
 import type { Customer, Lead, Project, Quote } from "@/lib/types";
 import { LEAD_STATUSES, fmtDate, inr, statusLabel, useCrmMutation } from "@/lib/format";
 import { EmptyState, LoadingState, PageHeader, Panel } from "@/components/Field";
@@ -55,7 +56,7 @@ export default function Leads() {
         eyebrow="Sales funnel"
         title="Leads"
         subtitle="Capture enquiries, track follow-ups, and convert qualified leads into projects or quotes."
-        actions={<><Link to="/print/leads" target="_blank" className={buttonVariants({ variant: "outline" })} data-testid="leads-report-button"><Printer className="size-4" /> Lead report</Link><BusinessCardReaderDialog /><LeadDialog trigger={<Button data-testid="new-lead-button"><Plus className="size-4" /> New lead</Button>} /></>}
+        actions={<><Link to={withWorkspace("/print/leads")} target="_blank" className={buttonVariants({ variant: "outline" })} data-testid="leads-report-button"><Printer className="size-4" /> Lead report</Link><BusinessCardReaderDialog /><LeadDialog trigger={<Button data-testid="new-lead-button"><Plus className="size-4" /> New lead</Button>} /></>}
       />
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">

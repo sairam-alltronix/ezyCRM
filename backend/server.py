@@ -14,8 +14,8 @@ load_dotenv(ROOT_DIR / '.env')
 # MongoDB connection
 from lib.auth import COOKIE_SECURE, current_user, optional_user  # noqa: E402
 from lib.crud import migrate_company_master, migrate_customer_keys, migrate_customer_links, reset_request_user, set_request_user  # noqa: E402
-from lib.db import client, db, base_db, ensure_indexes, set_tenant_database, reset_tenant_database  # noqa: E402
-from lib.tenancy import migrate_default_workspace  # noqa: E402
+from lib.db import client, db, base_db, platform_db, ensure_indexes, ensure_platform_indexes, set_tenant_database, reset_tenant_database  # noqa: E402
+from lib.tenancy import migrate_default_workspace, migrate_platform_admins  # noqa: E402
 from routers import audit, attachments, auth, backup, catalog, customers, leads, projects, quotes, documents, deliveries, reminders, overview, google_calendar, configuration, rmas, report_exports, invoices, automation, recycle_bin, woocommerce, ai, tenders, platform_admin  # noqa: E402
 
 
@@ -25,6 +25,8 @@ async def lifespan(app: FastAPI):
     await migrate_customer_keys()
     await migrate_company_master()
     await ensure_indexes(base_db)
+    await ensure_platform_indexes()
+    await migrate_platform_admins()
     director = await base_db.users.find_one({"role": "admin"}, {"_id": 0, "id": 1})
     if director:
         for collection in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries", "rmas", "invoices", "reminders", "customers", "brands", "products", "tenders"):
@@ -74,7 +76,7 @@ async def prevent_api_caching(request, call_next):
 async def tenant_database_context(request, call_next):
     """Resolve the authenticated company and isolate its CRM collections by database."""
     user = await optional_user(request)
-    tenant = await base_db.tenants.find_one({"id": user.get("tenant_id")}, {"_id": 0}) if user and user.get("tenant_id") else None
+    tenant = await platform_db.tenants.find_one({"id": user.get("tenant_id")}, {"_id": 0}) if user and user.get("tenant_id") else None
     if user and tenant:
         token = set_tenant_database(tenant["database_name"], tenant["id"])
         request.state.tenant = tenant
@@ -97,7 +99,8 @@ async def tenant_database_context(request, call_next):
 
 def _module_for_api_path(path: str) -> str | None:
     mappings = (
-        ("/api/auth/users", "users"), ("/api/auth/salespeople", "users"), ("/api/auth/reporting-manager", "users"),
+        ("/api/auth/users", "users"), ("/api/auth/signup-requests", "users"),
+        ("/api/auth/salespeople", "users"), ("/api/auth/reporting-manager", "users"),
         ("/api/dashboard", "overview"), ("/api/overview", "overview"), ("/api/analytics", "analytics"), ("/api/ai", "ai"),
         ("/api/operational-settings", "settings"), ("/api/integrations", "settings"),
         ("/api/automation", "reminders"), ("/api/calendar/google", "reminders"),

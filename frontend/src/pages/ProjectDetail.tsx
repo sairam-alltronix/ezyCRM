@@ -5,6 +5,7 @@ import { useQuery } from "@tanstack/react-query";
 import { ArrowLeft, ChevronDown, ChevronRight, Pencil, Plus, Printer, RefreshCw } from "lucide-react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { apiGet, apiPatch, apiPut } from "@/lib/api";
+import { withWorkspace } from "@/lib/workspacePath";
 import type { AuditLogEntry, Product, Project, ProjectDetail as Detail, ProjectItemAlternative, ProjectProgressUpdate, UserPublic } from "@/lib/types";
 import {
   DELIVERY_STATUSES, ENTITY_LABEL, PI_STATUSES, PO_STATUSES, PROJECT_STATUSES, QUOTE_STATUSES, fmtDate, inr, statusLabel, usd, useCrmMutation,
@@ -125,7 +126,7 @@ export default function ProjectDetail() {
               <p className="mt-1 text-xs text-muted-foreground" data-testid="project-manager-name">Project owner: <span className="font-medium text-foreground">{managerName || "Unassigned"}</span></p>
             </div>
             <div className="flex flex-wrap gap-2">
-              <Link to={`/print/project/${p.id}`} target="_blank" data-testid="project-print-report-button" className={buttonVariants({ variant: "default", size: "sm" })}>
+              <Link to={withWorkspace(`/print/project/${p.id}`)} target="_blank" data-testid="project-print-report-button" className={buttonVariants({ variant: "default", size: "sm" })}>
                 <Printer className="size-3.5" /> Print report
               </Link>
               <ReminderDialog entityType="project" entityId={p.id} entityLabel={`${p.number} · ${p.name}`} assigneeIds={p.team_member_ids?.length ? p.team_member_ids : undefined} taskMode triggerLabel="Assign task" triggerTestId="project-reminder-button" />
@@ -252,7 +253,7 @@ export default function ProjectDetail() {
                     <span className="font-mono text-inr tabular">{inr(x.totals.total)}</span>
                     {x.status === "won" ? <StatusBadge status={x.status} testId={`project-quote-status-${x.id}`} /> : <StatusMenu path={`/quotes/${x.id}`} status={x.status} options={QUOTE_STATUSES} testId={`project-quote-status-${x.id}`} />}
                     <AttachmentsPanel compact entityType="quote" entityId={x.id} title={x.number} />
-                    <Link to={`/print/quote/${x.id}`} target="_blank" title="Print quotation" className="text-muted-foreground hover:text-foreground" data-testid={`project-quote-print-${x.id}`}><Printer className="size-3.5" /></Link>
+                    <Link to={withWorkspace(`/print/quote/${x.id}`)} target="_blank" title="Print quotation" className="text-muted-foreground hover:text-foreground" data-testid={`project-quote-print-${x.id}`}><Printer className="size-3.5" /></Link>
                   </Row>
                 ))}
                 {d.quotes.length === 0 && <EmptyState text="No quote yet." />}

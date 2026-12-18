@@ -126,8 +126,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return <FirstLoginPasswordChange key={sessionQuery.data.user.id} user={sessionQuery.data.user} initialTemporaryPassword={firstLoginTemporaryPassword} />;
   }
 
+  const workspaceSignInPath = sessionQuery.data.user.tenant_id
+    ? `/workspace/${encodeURIComponent(sessionQuery.data.user.tenant_id)}/login`
+    : "/";
+
   return (
-    <AuthContext.Provider value={{ user: sessionQuery.data.user, signOut: () => endSession() }}>
+    <AuthContext.Provider value={{ user: sessionQuery.data.user, signOut: () => endSession(workspaceSignInPath) }}>
       {children}
     </AuthContext.Provider>
   );

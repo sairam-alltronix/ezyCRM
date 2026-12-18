@@ -7,7 +7,7 @@ from pymongo.errors import DuplicateKeyError
 
 from lib.auth import admin_user, current_user
 from lib.db import db
-from lib.db import base_db, set_tenant_database, reset_tenant_database
+from lib.db import base_db, platform_db, set_tenant_database, reset_tenant_database
 from lib.task_notifications import notify_task_assigned
 from lib.dates import today_iso
 from lib.crud import record_audit
@@ -210,7 +210,7 @@ async def run_now():
 
 async def automation_loop():
     while True:
-        tenants = await base_db.tenants.find({"status": {"$in": ["active", "trial"]}}, {"_id": 0, "database_name": 1, "id": 1}).to_list(5000)
+        tenants = await platform_db.tenants.find({"status": {"$in": ["active", "trial"]}}, {"_id": 0, "database_name": 1, "id": 1}).to_list(5000)
         if not tenants:
             tenants = [{"database_name": None, "id": "legacy"}]
         for tenant in tenants:

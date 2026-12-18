@@ -10,6 +10,7 @@ import { EmptyState, Field, PageHeader, Panel } from "@/components/Field";
 import { StatusMenu } from "@/components/StatusBadge";
 import { ReminderDialog } from "@/components/ReminderDialog";
 import { RMA_STATUSES, fmtDate, useCrmMutation } from "@/lib/format";
+import { withWorkspace } from "@/lib/workspacePath";
 
 export default function RMADetail() {
   const { id = "" } = useParams();
@@ -24,7 +25,7 @@ export default function RMADetail() {
   return <div className="grid gap-5">
     <Link to="/rmas" className="inline-flex items-center gap-1 text-xs text-muted-foreground hover:text-foreground" data-testid="rma-detail-back"><ArrowLeft className="size-3" /> RMA records</Link>
     {!rma ? <Panel><EmptyState text={rmaQuery.isLoading ? "Loading RMA…" : "RMA record not found or unavailable."} testId="rma-detail-empty" /></Panel> : <>
-      <PageHeader eyebrow="Service & repairs · RMA record" title={rma.rma_no} subtitle={[rma.customer_company, rma.branch_location, rma.oem_brand].filter(Boolean).join(" · ")} actions={<div className="flex flex-wrap items-center gap-2"><StatusMenu path={`/rmas/${rma.id}`} status={rma.oem_rma_status} options={RMA_STATUSES} testId="rma-detail-status" /><ReminderDialog compact entityType="rma" entityId={rma.id} entityLabel={rma.rma_no} defaultTitle={`Follow up on RMA ${rma.rma_no}`} triggerTestId="rma-detail-reminder" /><Link to={`/print/rma/${rma.id}`} target="_blank" className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="rma-print-report"><Printer className="size-4" /> Print report</Link></div>} />
+      <PageHeader eyebrow="Service & repairs · RMA record" title={rma.rma_no} subtitle={[rma.customer_company, rma.branch_location, rma.oem_brand].filter(Boolean).join(" · ")} actions={<div className="flex flex-wrap items-center gap-2"><StatusMenu path={`/rmas/${rma.id}`} status={rma.oem_rma_status} options={RMA_STATUSES} testId="rma-detail-status" /><ReminderDialog compact entityType="rma" entityId={rma.id} entityLabel={rma.rma_no} defaultTitle={`Follow up on RMA ${rma.rma_no}`} triggerTestId="rma-detail-reminder" /><Link to={withWorkspace(`/print/rma/${rma.id}`)} target="_blank" className={buttonVariants({ variant: "outline", size: "sm" })} data-testid="rma-print-report"><Printer className="size-4" /> Print report</Link></div>} />
       <div className="grid gap-4 xl:grid-cols-[minmax(0,1.2fr)_minmax(18rem,0.8fr)]">
         <Panel>
           <div className="border-b border-border px-5 py-3"><h2 className="text-sm font-semibold">RMA details</h2></div>

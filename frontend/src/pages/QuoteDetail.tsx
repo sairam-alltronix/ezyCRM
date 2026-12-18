@@ -6,6 +6,7 @@ import { Button, buttonVariants } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { apiGet, apiPost, apiPut } from "@/lib/api";
+import { withWorkspace } from "@/lib/workspacePath";
 import type { AuditLogEntry, Quote, QuoteInput, QuotePricingIntelligence, QuoteRevise, SendResult, UserPublic } from "@/lib/types";
 import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, landedFactor, quoteDiscountExceedsUnitCost, repriceItems, useCrmMutation } from "@/lib/format";
 import { EmptyState, Field, Panel } from "@/components/Field";
@@ -138,7 +139,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           <Link to={`/quotes/new?duplicateId=${encodeURIComponent(quote.id)}`} data-testid="quote-duplicate-button" className={buttonVariants({ variant: "outline", size: "sm" })}>
             <Copy className="size-3.5" /> Duplicate quote
           </Link>
-          <Link to={`/print/quote/${quote.id}`} target="_blank" data-testid="quote-print-button" className={buttonVariants({ variant: "default", size: "sm" })}>
+          <Link to={withWorkspace(`/print/quote/${quote.id}`)} target="_blank" data-testid="quote-print-button" className={buttonVariants({ variant: "default", size: "sm" })}>
             <Printer className="size-3.5" /> Print quotation
           </Link>
           <Button
