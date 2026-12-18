@@ -1,6 +1,7 @@
 """Authenticated brand list and product master endpoints."""
 
 from datetime import datetime, timezone
+import re
 
 from fastapi import APIRouter, HTTPException
 from pymongo import ReturnDocument
@@ -8,9 +9,66 @@ from pymongo.errors import DuplicateKeyError
 
 from lib.db import db
 from lib.crud import audit_created, audit_updated, record_audit, stamp_owner
-from models.catalog import Brand, BrandInput, OkResult, Product, ProductInput, normalized
+from models.catalog import Brand, BrandInput, OkResult, Product, ProductCategory, ProductCategoryInput, ProductInput, Vendor, VendorInput, normalized
 
 router = APIRouter(tags=["product catalog"])
+
+
+@router.get("/product-categories", response_model=list[ProductCategory])
+async def list_product_categories():
+    docs = await db.product_categories.find({}, {"_id": 0}).sort("name", 1).to_list(1000)
+    return [ProductCategory(**doc) for doc in docs]
+
+
+@router.post("/product-categories", response_model=ProductCategory, status_code=201)
+async def create_product_category(body: ProductCategoryInput):
+    name = body.name.strip()
+    key = normalized(name)
+    if await db.product_categories.find_one({"name_key": key}, {"_id": 0, "id": 1}):
+        raise HTTPException(status_code=409, detail="That product category already exists")
+    category = ProductCategory(name=name)
+    try:
+        await db.product_categories.insert_one({**category.model_dump(), "name_key": key})
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="That product category already exists") from exc
+    await audit_created("product_categories", category.model_dump())
+    return category
+
+
+@router.get("/vendors", response_model=list[Vendor])
+async def list_vendors():
+    docs = await db.vendors.find({}, {"_id": 0}).sort("name", 1).to_list(5000)
+    return [Vendor(**doc) for doc in docs]
+
+
+@router.post("/vendors", response_model=Vendor, status_code=201)
+async def create_vendor(body: VendorInput):
+    short_name = body.short_name.upper()
+    if await db.vendors.find_one({"$or": [{"name_key": normalized(body.name)}, {"short_name_key": normalized(short_name)}]}, {"_id": 0, "id": 1}):
+        raise HTTPException(status_code=409, detail="Vendor name and short name must be unique")
+    vendor = Vendor(name=body.name, short_name=short_name)
+    try:
+        await db.vendors.insert_one({**vendor.model_dump(), "name_key": normalized(vendor.name), "short_name_key": normalized(vendor.short_name)})
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="Vendor name and short name must be unique") from exc
+    await audit_created("vendors", vendor.model_dump())
+    return vendor
+
+
+async def _next_internal_part_number(vendor_short_name: str, category: str, model_no: str) -> str:
+    def slug(value: str, limit: int) -> str:
+        return re.sub(r"-+", "-", re.sub(r"[^A-Za-z0-9]+", "-", value.upper())).strip("-")[:limit].rstrip("-")
+
+    base = "-".join(part for part in ("ATX", slug(vendor_short_name, 16), slug(category, 24), slug(model_no, 64)) if part)
+    counter = await db.counters.find_one_and_update(
+        {"_id": f"internal_pn:{normalized(base)}"}, {"$inc": {"value": 1}}, upsert=True, return_document=ReturnDocument.AFTER,
+    )
+    sequence = int(counter["value"])
+    candidate = base if sequence == 1 else f"{base}-{sequence:02d}"
+    while await db.products.find_one({"part_no_key": normalized(candidate)}, {"_id": 0, "id": 1}):
+        sequence += 1
+        candidate = f"{base}-{sequence:02d}"
+    return candidate
 
 
 @router.post("/products/next-bom-part-number")
@@ -103,12 +161,19 @@ async def create_product(body: ProductInput):
     brand = await db.brands.find_one({"id": body.brand_id}, {"_id": 0})
     if not brand:
         raise HTTPException(status_code=422, detail="Select a valid brand")
-    if await db.products.find_one({"part_no_key": normalized(body.part_no)}, {"_id": 0, "id": 1}):
+    values = body.model_dump()
+    if body.is_internal_accessory:
+        vendor = await db.vendors.find_one({"id": body.vendor_id}, {"_id": 0})
+        if not vendor:
+            raise HTTPException(status_code=422, detail="Select a saved vendor")
+        values.update(vendor_name=vendor["name"], vendor_short_name=vendor["short_name"], cost_price=body.vendor_price)
+        values["part_no"] = await _next_internal_part_number(vendor["short_name"], body.category, body.model_no)
+    if await db.products.find_one({"part_no_key": normalized(values["part_no"])}, {"_id": 0, "id": 1}):
         raise HTTPException(status_code=409, detail="A product with this part number already exists in the shared catalog")
     if body.replacement_product_id and not await db.products.find_one({"id": body.replacement_product_id}, {"_id": 0, "id": 1}):
         raise HTTPException(status_code=422, detail="Select a valid replacement product")
     now = datetime.now(timezone.utc)
-    product = Product(**body.model_dump(), brand_name=brand["name"], created_at=now, updated_at=now)
+    product = Product(**values, brand_name=brand["name"], created_at=now, updated_at=now)
     doc = stamp_owner({**product.model_dump(), "part_no_key": normalized(product.part_no)})
     try:
         await db.products.insert_one(doc)
@@ -125,13 +190,23 @@ async def update_product(product_id: str, body: ProductInput):
         raise HTTPException(status_code=404, detail="Product not found")
     if body.replacement_product_id and (body.replacement_product_id == product_id or not await db.products.find_one({"id": body.replacement_product_id}, {"_id": 0, "id": 1})):
         raise HTTPException(status_code=422, detail="Select a different, valid replacement product")
-    duplicate = await db.products.find_one({"part_no_key": normalized(body.part_no), "id": {"$ne": product_id}}, {"_id": 0, "id": 1})
+    values = body.model_dump()
+    if body.is_internal_accessory:
+        vendor = await db.vendors.find_one({"id": body.vendor_id}, {"_id": 0})
+        if not vendor:
+            raise HTTPException(status_code=422, detail="Select a saved vendor")
+        values.update(vendor_name=vendor["name"], vendor_short_name=vendor["short_name"], cost_price=body.vendor_price)
+        same_identity = current.get("is_internal_accessory") and current.get("vendor_id") == body.vendor_id and current.get("category") == body.category and current.get("model_no") == body.model_no
+        values["part_no"] = current["part_no"] if same_identity else await _next_internal_part_number(vendor["short_name"], body.category, body.model_no)
+    else:
+        values.update(vendor_name="", vendor_short_name="", vendor_id=None, vendor_part_no="", vendor_lead_time="", vendor_price=0, category="", moq=None, quote_validity="")
+    duplicate = await db.products.find_one({"part_no_key": normalized(values["part_no"]), "id": {"$ne": product_id}}, {"_id": 0, "id": 1})
     if duplicate:
         raise HTTPException(status_code=409, detail="A product with this part number already exists in the shared catalog")
     brand = await db.brands.find_one({"id": body.brand_id}, {"_id": 0})
     if not brand:
         raise HTTPException(status_code=422, detail="Select a valid brand")
-    product = Product(**body.model_dump(), id=product_id, brand_name=brand["name"],
+    product = Product(**values, id=product_id, brand_name=brand["name"],
                       created_at=current["created_at"], updated_at=datetime.now(timezone.utc))
     try:
         await db.products.update_one({"id": product_id}, {"$set": {**product.model_dump(), "part_no_key": normalized(product.part_no)}})

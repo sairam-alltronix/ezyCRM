@@ -6,17 +6,55 @@ import hmac
 import json
 from typing import Any
 
-from fastapi import APIRouter, Header, HTTPException, Request
+from fastapi import APIRouter, Depends, Header, HTTPException, Request
 from pymongo.errors import DuplicateKeyError
 
 from lib.configuration import load_integration_config
 from lib.crud import record_audit, resolve_customer_id, stamp_creator
-from lib.db import db
+from lib.db import db, base_db, client, set_tenant_database, reset_tenant_database
 from lib.task_notifications import notify_lead_available
 from models.crm import HistoryEvent, Lead
 
 router = APIRouter(tags=["website lead integration"])
 MAX_WEBHOOK_BYTES = 1_000_000
+
+
+async def bind_webhook_tenant(request: Request, signature: str = Header(default="", alias="X-WC-Webhook-Signature")):
+    """Find the tenant whose configured HMAC authenticates this website webhook."""
+    if request.headers.get("content-length"):
+        try:
+            if int(request.headers["content-length"]) > MAX_WEBHOOK_BYTES:
+                raise HTTPException(status_code=413, detail="Enquiry form payload is too large")
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail="Invalid content length") from exc
+    raw = await request.body()
+    if len(raw) > MAX_WEBHOOK_BYTES:
+        raise HTTPException(status_code=413, detail="Enquiry form payload is too large")
+    configured = False
+    tenants = await base_db.tenants.find({"status": {"$in": ["active", "trial"]}}, {"_id": 0}).to_list(5000)
+    for tenant in tenants:
+        token = set_tenant_database(tenant["database_name"], tenant["id"])
+        matched = False
+        try:
+            config = await load_integration_config()
+            secret = str(config.get("woocommerce_webhook_secret", "") or "")
+            if not secret:
+                continue
+            configured = True
+            expected = base64.b64encode(hmac.new(secret.encode("utf-8"), raw, hashlib.sha256).digest()).decode("ascii")
+            if signature and hmac.compare_digest(signature.strip(), expected):
+                matched = True
+                try:
+                    yield tenant["id"]
+                finally:
+                    reset_tenant_database(token)
+                return
+        finally:
+            if not matched:
+                reset_tenant_database(token)
+    if not configured:
+        raise HTTPException(status_code=503, detail="Website enquiry integration is not configured")
+    raise HTTPException(status_code=401, detail="Invalid website webhook signature")
 
 
 def _flatten_fields(payload: dict[str, Any]) -> dict[str, Any]:
@@ -55,8 +93,8 @@ def _pick(values: dict[str, Any], *keys: str) -> str:
     return ""
 
 
-@router.post("/integrations/woocommerce/leads", status_code=201, include_in_schema=False)
-@router.post("/integrations/elementor/leads", status_code=201)
+@router.post("/integrations/woocommerce/leads", status_code=201, include_in_schema=False, dependencies=[Depends(bind_webhook_tenant)])
+@router.post("/integrations/elementor/leads", status_code=201, dependencies=[Depends(bind_webhook_tenant)])
 async def receive_website_enquiry(request: Request, signature: str = Header(default="", alias="X-WC-Webhook-Signature")):
     if request.headers.get("content-length"):
         try:

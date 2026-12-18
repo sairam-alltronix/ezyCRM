@@ -24,6 +24,10 @@ class LoginInput(BaseModel):
         return normalize_email(value)
 
 
+class WorkspaceLoginInput(LoginInput):
+    workspace_id: str | None = Field(default=None, min_length=1, max_length=100)
+
+
 class SignupRequestInput(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     email: EmailStr
@@ -134,6 +138,39 @@ class PasswordChange(BaseModel):
     new_password: str = Field(min_length=12, max_length=72)
 
 
+class FirstLoginPasswordChange(BaseModel):
+    email: EmailStr
+    temporary_password: str = Field(min_length=1, max_length=72)
+    new_password: str = Field(min_length=12, max_length=72)
+
+    @field_validator("email")
+    @classmethod
+    def normalize_first_login_email(cls, value: str) -> str:
+        return normalize_email(value)
+
+
+class ProfileUpdate(BaseModel):
+    current_password: str = Field(min_length=1, max_length=72)
+    name: str | None = Field(default=None, min_length=1, max_length=100)
+    email: EmailStr | None = None
+    new_password: str | None = Field(default=None, min_length=12, max_length=72)
+
+    @field_validator("name")
+    @classmethod
+    def trim_profile_name(cls, value: str | None) -> str | None:
+        if value is None:
+            return None
+        value = value.strip()
+        if not value:
+            raise ValueError("Name cannot be blank")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_profile_email(cls, value: str | None) -> str | None:
+        return normalize_email(value) if value is not None else None
+
+
 class PasswordReset(BaseModel):
     password: str = Field(min_length=12, max_length=72)
 
@@ -151,6 +188,9 @@ class UserPublic(BaseModel):
     must_set_password: bool = False
     must_change_password: bool = False
     daily_focus_popup_enabled: bool = True
+    tenant_id: str | None = None
+    platform_admin: bool = False
+    enabled_modules: list[str] = Field(default_factory=list)
     created_at: datetime
     last_login_at: datetime | None = None
 

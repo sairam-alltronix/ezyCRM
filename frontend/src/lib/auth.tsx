@@ -1,6 +1,6 @@
-import { createContext, useContext, useState, type FormEvent, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { useLocation } from "react-router-dom";
+import { useLocation, useNavigate } from "react-router-dom";
 import { apiGet, apiPost, ApiError } from "@/lib/api";
 import { endSession } from "@/lib/session";
 import type { AuthSession, UserPublic } from "@/lib/types";
@@ -8,8 +8,8 @@ import AuthScreen from "@/pages/AuthScreen";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 
-function FirstLoginPasswordChange({ user }: { user: UserPublic }) {
-  const [currentPassword, setCurrentPassword] = useState("");
+function FirstLoginPasswordChange({ user, initialTemporaryPassword }: { user: UserPublic; initialTemporaryPassword: string }) {
+  const [currentPassword, setCurrentPassword] = useState(initialTemporaryPassword);
   const [newPassword, setNewPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [error, setError] = useState("");
@@ -19,8 +19,15 @@ function FirstLoginPasswordChange({ user }: { user: UserPublic }) {
     if (newPassword !== confirmPassword) { setError("New passwords do not match."); return; }
     setBusy(true); setError("");
     try {
-      await apiPost("/auth/password", { current_password: currentPassword, new_password: newPassword });
-      window.location.replace("/login?password-updated=1");
+      try {
+        await apiPost("/auth/password", { current_password: currentPassword, new_password: newPassword });
+      } catch (cause) {
+        if (!(cause instanceof ApiError) || cause.status !== 401) throw cause;
+        await apiPost("/auth/password/first-login", { email: user.email, temporary_password: currentPassword, new_password: newPassword });
+      }
+      const workspaceId = new URLSearchParams(window.location.search).get("workspace");
+      const workspaceQuery = workspaceId ? `&workspace=${encodeURIComponent(workspaceId)}` : "";
+      window.location.replace(`/login?password-updated=1${workspaceQuery}`);
     } catch (cause) {
       const detail = cause instanceof ApiError && cause.body && typeof cause.body === "object" && "detail" in cause.body
         ? String((cause.body as { detail: unknown }).detail) : "Could not update the password. Please try again.";
@@ -33,7 +40,7 @@ function FirstLoginPasswordChange({ user }: { user: UserPublic }) {
       <p className="mt-2 text-sm text-muted-foreground">This account was created with a temporary password. Choose a new password before continuing.</p>
       <p className="mt-3 text-xs text-muted-foreground">Signing in as {user.email}</p>
       <form className="mt-6 grid gap-4" onSubmit={(event) => void submit(event)}>
-        <label className="grid gap-1.5 text-sm">Temporary password<Input type="password" required autoComplete="current-password" value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} /></label>
+        <label className="grid gap-1.5 text-sm">Temporary password<Input type="password" required autoComplete="current-password" readOnly={Boolean(initialTemporaryPassword)} value={currentPassword} onChange={(event) => setCurrentPassword(event.target.value)} />{initialTemporaryPassword && <span className="text-xs text-muted-foreground">Filled from your sign-in so you don’t need to enter it again.</span>}</label>
         <label className="grid gap-1.5 text-sm">New password<Input type="password" required minLength={12} maxLength={72} autoComplete="new-password" value={newPassword} onChange={(event) => setNewPassword(event.target.value)} /><span className="text-xs text-muted-foreground">Use at least 12 characters.</span></label>
         <label className="grid gap-1.5 text-sm">Confirm new password<Input type="password" required minLength={12} maxLength={72} autoComplete="new-password" value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} /></label>
         {error && <p role="alert" className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</p>}
@@ -59,11 +66,20 @@ export function useAuth(): AuthContextValue {
 export function AuthProvider({ children }: { children: ReactNode }) {
   const queryClient = useQueryClient();
   const location = useLocation();
+  const navigate = useNavigate();
+  const firstLoginTemporaryPassword = (location.state as { firstLoginTemporaryPassword?: string } | null)?.firstLoginTemporaryPassword ?? "";
+  useEffect(() => {
+    if (firstLoginTemporaryPassword) {
+      // Keep the credential only in component memory; remove it from browser history state.
+      navigate(`${location.pathname}${location.search}`, { replace: true, state: null });
+    }
+  }, [firstLoginTemporaryPassword, location.pathname, location.search, navigate]);
   const sessionQuery = useQuery({
     queryKey: ["auth-session"],
     queryFn: () => apiGet<AuthSession>("/auth/session"),
     retry: false,
     staleTime: 0,
+    refetchOnMount: "always",
   });
 
   // Activation links must work even when the invitation is opened in a browser
@@ -72,7 +88,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return <AuthScreen setupRequired={false} onAuthenticated={() => undefined} />;
   }
 
-  if (sessionQuery.isPending) {
+  // On tenant switches, React Query can hold an old user's cached session while
+  // refetching. Do not mount CRM pages until the cookie has been checked again.
+  if (sessionQuery.isPending || sessionQuery.isFetching) {
     return <div className="grid min-h-screen place-items-center bg-background text-sm text-muted-foreground">Checking your session…</div>;
   }
   if (sessionQuery.isError || !sessionQuery.data) {
@@ -87,9 +105,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   if (!sessionQuery.data.user) {
+    const isCompanyWorkspaceLogin = Boolean(new URLSearchParams(location.search).get("workspace"));
     return (
       <AuthScreen
-        setupRequired={sessionQuery.data.setup_required}
+        // A customer-specific login link is for an existing tenant. Never show
+        // first-run administrator setup there, even if an old setup flag is cached.
+        setupRequired={isCompanyWorkspaceLogin ? false : sessionQuery.data.setup_required}
         onAuthenticated={async (user) => {
           // Keep the active session query mounted. Clearing the whole client here can
           // remove the query observed by this provider and leave the login screen up.
@@ -102,7 +123,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }
 
   if (sessionQuery.data.user.must_change_password) {
-    return <FirstLoginPasswordChange user={sessionQuery.data.user} />;
+    return <FirstLoginPasswordChange key={sessionQuery.data.user.id} user={sessionQuery.data.user} initialTemporaryPassword={firstLoginTemporaryPassword} />;
   }
 
   return (

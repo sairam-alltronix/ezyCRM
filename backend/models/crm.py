@@ -222,6 +222,7 @@ class LeadInput(BaseModel):
     email: str = ""
     phone: str = ""
     source: str = ""
+    expo_event_id: Optional[str] = None
     segment: str = Field(default="", max_length=120)
     requirement: str = ""
     estimated_value: float = Field(default=0, ge=0)
@@ -239,6 +240,8 @@ class Lead(LeadInput):
     converted_customer_id: Optional[str] = None
     created_by_id: Optional[str] = None
     created_by_name: Optional[str] = None
+    expo_event_name: str = ""
+    expo_event_date: str = ""
     status: str = "new"
     lost_reason: str = ""
     lost_remarks: str = ""
@@ -248,6 +251,16 @@ class Lead(LeadInput):
     project_id: Optional[str] = None
     created_at: datetime = Field(default_factory=_now)
     history: list[HistoryEvent] = []
+
+
+class LeadExpoEventInput(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+    event_date: str = Field(pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class LeadExpoEvent(LeadExpoEventInput):
+    id: str = Field(default_factory=_id)
+    created_at: datetime = Field(default_factory=_now)
 
 
 # ---------- projects ----------

@@ -75,9 +75,13 @@ export default function AppShell() {
   const seenNotificationIds = useRef<Set<string> | null>(null);
   const userMenuRef = useRef<HTMLDivElement>(null);
   const nav: Array<(typeof NAV)[number] & { tag?: string }> = [
-    ...NAV,
-    ...((aiAgent.data?.agents ?? (aiAgent.data?.enabled ? [{ id: aiAgent.data.agent_id, title: "CRM AI", enabled: true }] : [])).filter((agent) => agent.enabled).map((agent) => ({ name: agent.title, path: ({ sales_coordinator: "/ai/sales-coordinator", sales_manager: "/ai/sales-manager", product_manager: "/ai/product-manager", director: "/ai/director" } as Record<string, string>)[agent.id] ?? "/ai/director", icon: Bot, id: `ai-${agent.id}` }))),
-    ...(user.role === "admin" || user.role === "manager" ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
+    ...NAV.filter((item) => {
+      const moduleByNav: Record<string, string> = { overview: "overview", analytics: "analytics", leads: "leads", customers: "contacts", projects: "projects", tenders: "tenders", quotes: "quotes", "product-master": "product_master", "brand-report": "reports", "lost-report": "reports", pi: "customer_pi", po: "oem_po", rmas: "rma", deliveries: "deliveries", reminders: "reminders", "recycle-bin": "settings", "user-guide": "settings", settings: "settings" };
+      const enabled = user.enabled_modules;
+      return !enabled || enabled.includes(moduleByNav[item.id] ?? item.id);
+    }),
+    ...((aiAgent.data?.agents ?? (aiAgent.data?.enabled ? [{ id: aiAgent.data.agent_id, title: "CRM AI", enabled: true }] : [])).filter((agent) => agent.enabled && (!user.enabled_modules || user.enabled_modules.includes("ai"))).map((agent) => ({ name: agent.title, path: ({ sales_coordinator: "/ai/sales-coordinator", sales_manager: "/ai/sales-manager", product_manager: "/ai/product-manager", director: "/ai/director" } as Record<string, string>)[agent.id] ?? "/ai/director", icon: Bot, id: `ai-${agent.id}` }))),
+    ...((!user.enabled_modules || user.enabled_modules.includes("users")) && (user.role === "admin" || user.role === "manager") ? [{ name: "User management", path: "/users", icon: UsersRound, id: "users" }] : []),
   ];
   const activePage = nav.find((item) => item.path === "/" ? pathname === "/" : pathname === item.path || pathname.startsWith(`${item.path}/`));
   useEffect(() => { try { window.localStorage.setItem("ezycrm-sidebar-collapsed", String(sidebarCollapsed)); } catch { /* Keep the layout usable when storage is unavailable. */ } }, [sidebarCollapsed]);

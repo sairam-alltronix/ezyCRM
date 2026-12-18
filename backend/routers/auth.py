@@ -31,14 +31,17 @@ from lib.auth import (
     token_hash,
     verify_password,
 )
-from lib.db import db
+from lib.db import base_db, db
+from lib.tenancy import create_first_workspace_for_user
 from lib.crud import record_audit
 from lib.email import send_email
 from models.auth import (
     AuthSession,
+    FirstLoginPasswordChange,
     LoginInput,
     OkResult,
     PasswordChange,
+    ProfileUpdate,
     PasswordActivation,
     ForgotPasswordInput,
     PasswordReset,
@@ -49,6 +52,7 @@ from models.auth import (
     UserCreate,
     UserPublic,
     UserUpdate,
+    WorkspaceLoginInput,
 )
 
 router = APIRouter(tags=["authentication"])
@@ -64,7 +68,7 @@ def _set_session_cookie(response: Response, token: str) -> None:
         max_age=SESSION_HOURS * 60 * 60,
         httponly=True,
         secure=COOKIE_SECURE,
-        samesite="strict",
+        samesite="lax",
         path="/",
     )
 
@@ -75,7 +79,7 @@ def _clear_session_cookie(response: Response) -> None:
         path="/",
         httponly=True,
         secure=COOKIE_SECURE,
-        samesite="strict",
+        samesite="lax",
     )
 
 
@@ -220,15 +224,24 @@ async def get_session(request: Request):
 
 @router.get("/branding")
 async def get_public_branding():
-    """Return only the company identity needed to render the sign-in screen."""
-    settings = await db.settings.find_one(
-        {"_id": "company"}, {"_id": 0, "company_name": 1, "logo_data_url": 1, "logo_theme_enabled": 1}
-    ) or {}
+    """Return platform branding; customer workspace branding stays tenant-specific."""
     return {
-        "company_name": settings.get("company_name") or "Your company",
-        "logo_data_url": settings.get("logo_data_url") or "",
-        "logo_theme_enabled": bool(settings.get("logo_theme_enabled", False)),
+        "company_name": os.environ.get("PLATFORM_BRAND_NAME", "EzyCRM").strip() or "EzyCRM",
+        "logo_data_url": "",
+        "logo_theme_enabled": False,
     }
+
+
+@router.get("/workspace/{workspace_id}")
+async def get_public_workspace(workspace_id: str):
+    """Resolve a shareable workspace login link without exposing private tenant data."""
+    tenant = await base_db.tenants.find_one(
+        {"id": workspace_id, "status": {"$in": ["active", "trial"]}},
+        {"_id": 0, "id": 1, "name": 1},
+    )
+    if not tenant:
+        raise HTTPException(status_code=404, detail="This company workspace is unavailable")
+    return tenant
 
 
 @router.post("/setup", response_model=UserPublic)
@@ -244,6 +257,7 @@ async def initial_setup(body: SetupInput, request: Request, response: Response):
     except DuplicateKeyError as exc:
         # The partial unique index closes the race between simultaneous first-run requests.
         raise HTTPException(status_code=409, detail="The administrator account is already set up") from exc
+    await create_first_workspace_for_user(user)
     await record_audit(
         "created", "users", user["id"], user["name"],
         after={key: user.get(key) for key in ("name", "email", "role", "is_active")}, actor=user,
@@ -360,18 +374,31 @@ async def reset_password(body: PasswordActivation, request: Request, response: R
 
 
 @router.post("/login", response_model=UserPublic)
-async def login(body: LoginInput, request: Request, response: Response):
+async def login(body: WorkspaceLoginInput, request: Request, response: Response):
     ensure_request_origin(request)
     await _check_login_rate(request, body.email)
     await _verify_recaptcha(body.recaptcha_token, request)
-    user = await db.users.find_one({"email": body.email}, {"_id": 0})
+    if body.workspace_id:
+        tenant = await base_db.tenants.find_one(
+            {"id": body.workspace_id, "status": {"$in": ["active", "trial"]}}, {"_id": 0, "id": 1}
+        )
+        if not tenant:
+            raise HTTPException(status_code=403, detail="This company workspace is unavailable")
+        user = await base_db.users.find_one({"email": body.email, "tenant_id": body.workspace_id}, {"_id": 0})
+    else:
+        user = await base_db.users.find_one({"email": body.email}, {"_id": 0})
     if not verify_password(body.password, user.get("password_hash") if user else None):
-        raise HTTPException(status_code=401, detail="Email or password is incorrect")
+        message = "Email or password is incorrect for this company workspace" if body.workspace_id else "Email or password is incorrect"
+        raise HTTPException(status_code=401, detail=message)
     if not user.get("is_active", False) or user.get("must_set_password", False):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
     now = datetime.now(timezone.utc)
-    await db.users.update_one({"id": user["id"]}, {"$set": {"last_login_at": now}})
+    await base_db.users.update_one({"id": user["id"]}, {"$set": {"last_login_at": now}})
     user["last_login_at"] = now
+    if body.workspace_id:
+        previous_token = request.cookies.get(SESSION_COOKIE)
+        if previous_token:
+            await db.sessions.delete_one({"token_hash": token_hash(previous_token)})
     return await _start_session(user, response)
 
 
@@ -397,12 +424,69 @@ async def change_password(body: PasswordChange, request: Request, response: Resp
     return OkResult(ok=True)
 
 
+@router.post("/password/first-login", response_model=OkResult)
+async def first_login_password_change(body: FirstLoginPasswordChange, request: Request, response: Response):
+    """Complete a forced password change using the temporary credential when cookie auth is unavailable."""
+    ensure_request_origin(request)
+    await _check_login_rate(request, f"first-login-password:{body.email}")
+    user = await db.users.find_one({"email": body.email, "is_active": True, "must_change_password": True}, {"_id": 0})
+    if not user or not verify_password(body.temporary_password, user.get("password_hash")):
+        raise HTTPException(status_code=401, detail="Temporary password is incorrect or has expired")
+    await db.users.update_one(
+        {"id": user["id"], "must_change_password": True},
+        {"$set": {"password_hash": hash_password(body.new_password), "must_change_password": False}},
+    )
+    await db.sessions.delete_many({"user_id": user["id"]})
+    await record_audit("password_changed", "users", user["id"], user["name"], details={"password": "changed"}, actor=user)
+    _clear_session_cookie(response)
+    return OkResult(ok=True)
+
+
+@router.patch("/profile", response_model=UserPublic)
+async def update_my_profile(body: ProfileUpdate, request: Request, user: dict = Depends(current_user)):
+    """Let a signed-in platform administrator update their own login identity."""
+    if not user.get("platform_admin"):
+        raise HTTPException(status_code=403, detail="Platform administrator access required")
+    updates = body.model_dump(exclude_unset=True, exclude={"current_password"})
+    if not updates:
+        raise HTTPException(status_code=422, detail="Update your name, email, or password")
+    current = await db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 1, "name": 1, "email": 1})
+    if not current or not verify_password(body.current_password, current.get("password_hash")):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    new_password = updates.pop("new_password", None)
+    if new_password:
+        updates["password_hash"] = hash_password(new_password)
+        updates["must_change_password"] = False
+    if updates.get("email") == current.get("email"):
+        updates.pop("email")
+    if updates.get("name") == current.get("name"):
+        updates.pop("name")
+    if not updates:
+        raise HTTPException(status_code=422, detail="The submitted profile details are unchanged")
+    try:
+        await db.users.update_one({"id": user["id"]}, {"$set": updates})
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="A CRM account already uses this email") from exc
+    if new_password:
+        token = request.cookies.get(SESSION_COOKIE)
+        current_session_hash = token_hash(token) if token else ""
+        await db.sessions.delete_many({"user_id": user["id"], "token_hash": {"$ne": current_session_hash}})
+        await db.password_reset_tokens.delete_many({"user_id": user["id"]})
+    updated = await db.users.find_one({"id": user["id"]}, {"_id": 0})
+    await record_audit(
+        "profile_updated", "users", user["id"], updated["name"],
+        before={"name": current.get("name"), "email": current.get("email")},
+        after={"name": updated.get("name"), "email": updated.get("email")}, actor=user,
+    )
+    return UserPublic(**as_public_user(updated))
+
+
 @router.get("/users", response_model=list[UserPublic])
 async def list_users(user: dict = Depends(current_user)):
     if user["role"] == "admin":
-        query = {}
+        query = {"tenant_id": user.get("tenant_id")}
     elif user["role"] == "manager":
-        query = {"manager_id": user["id"], "role": "coordinator"}
+        query = {"tenant_id": user.get("tenant_id"), "manager_id": user["id"], "role": "coordinator"}
     else:
         raise HTTPException(status_code=403, detail="Only directors and Sales or Product Managers can manage team access")
     docs = await db.users.find(query, {"_id": 0}).sort("created_at", 1).to_list(1000)
@@ -447,13 +531,13 @@ async def approve_signup_request(request_id: str, body: SignupApproval, actor: d
     manager_id = None
     if body.role == "coordinator":
         manager_id = body.manager_id
-        manager = await db.users.find_one({"id": manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1}) if manager_id else None
+        manager = await db.users.find_one({"id": manager_id, "tenant_id": actor.get("tenant_id"), "role": "manager", "is_active": True}, {"_id": 0, "id": 1}) if manager_id else None
         if not manager:
             raise HTTPException(status_code=422, detail="Select an active Sales or Product Manager for this coordinator")
     elif body.manager_id:
         raise HTTPException(status_code=422, detail="Only coordinators can be assigned to a manager")
     user = _new_user(name=signup["name"], email=signup["email"], password=secrets.token_urlsafe(32), role=body.role, manager_id=manager_id)
-    user.update({"is_active": False, "must_set_password": True, "created_by_id": actor["id"], "created_by_name": actor["name"]})
+    user.update({"is_active": False, "must_set_password": True, "created_by_id": actor["id"], "created_by_name": actor["name"], "tenant_id": actor.get("tenant_id"), "enabled_modules": actor.get("enabled_modules", [])})
     await _create_invited_user(user, actor, manager_id or None)
     await db.signup_requests.update_one(
         {"id": request_id, "status": "pending"},
@@ -479,9 +563,10 @@ async def reject_signup_request(request_id: str, actor: dict = Depends(current_u
 async def list_salespeople(user: dict = Depends(current_user)):
     """Return only active accounts this user may assign as a project salesperson."""
     if user["role"] == "admin":
-        query = {"is_active": True}
+        query = {"tenant_id": user.get("tenant_id"), "is_active": True}
     elif user["role"] == "manager":
         query = {
+            "tenant_id": user.get("tenant_id"),
             "is_active": True,
             "$or": [
                 {"id": user["id"]},
@@ -489,9 +574,9 @@ async def list_salespeople(user: dict = Depends(current_user)):
             ],
         }
     elif user["role"] == "manager":
-        query = {"id": user["id"], "is_active": True}
+        query = {"id": user["id"], "tenant_id": user.get("tenant_id"), "is_active": True}
     else:
-        query = {"id": user["id"], "is_active": True}
+        query = {"id": user["id"], "tenant_id": user.get("tenant_id"), "is_active": True}
     docs = await db.users.find(query, {"_id": 0}).sort("name", 1).to_list(1000)
     return [UserPublic(**as_public_user(doc)) for doc in docs]
 
@@ -513,7 +598,7 @@ async def reporting_manager(user: dict = Depends(current_user)):
 @router.post("/users", response_model=UserPublic, status_code=201)
 async def create_user(body: UserCreate, creator: dict = Depends(current_user)):
     if creator["role"] == "admin" and body.role == "coordinator":
-        manager = await db.users.find_one({"id": body.manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
+        manager = await db.users.find_one({"id": body.manager_id, "tenant_id": creator.get("tenant_id"), "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
         if not manager:
             raise HTTPException(status_code=422, detail="Select an active Sales or Product Manager for this coordinator")
         manager_id = body.manager_id
@@ -525,7 +610,8 @@ async def create_user(body: UserCreate, creator: dict = Depends(current_user)):
         raise HTTPException(status_code=403, detail="Directors create Sales/Product Managers; managers create coordinators")
     initial_password = body.temporary_password
     user = _new_user(name=body.name, email=body.email, password=initial_password or secrets.token_urlsafe(32), role=body.role, manager_id=manager_id, manager_type=body.manager_type)
-    user.update({"is_active": bool(initial_password), "must_set_password": not bool(initial_password), "must_change_password": bool(initial_password)})
+    user.update({"tenant_id": creator.get("tenant_id"), "enabled_modules": creator.get("enabled_modules", [])})
+    user.update({"is_active": bool(initial_password), "must_set_password": not bool(initial_password), "must_change_password": bool(initial_password), "tenant_id": creator.get("tenant_id"), "enabled_modules": creator.get("enabled_modules", [])})
     user["created_by_id"] = creator["id"]
     user["created_by_name"] = creator["name"]
     owner_id = manager_id or (creator["id"] if creator["role"] == "manager" else None)
@@ -546,7 +632,7 @@ async def create_user(body: UserCreate, creator: dict = Depends(current_user)):
 
 @router.post("/users/{user_id}/invite", response_model=OkResult)
 async def resend_user_invitation(user_id: str, actor: dict = Depends(current_user)):
-    target = await db.users.find_one({"id": user_id}, {"_id": 0})
+    target = await db.users.find_one({"id": user_id, "tenant_id": actor.get("tenant_id")}, {"_id": 0})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     if actor["role"] != "admin" and not (actor["role"] == "manager" and target.get("role") == "coordinator" and target.get("manager_id") == actor["id"]):
@@ -562,7 +648,7 @@ async def update_user(user_id: str, body: UserUpdate, actor: dict = Depends(curr
     updates = body.model_dump(exclude_unset=True)
     if not updates:
         raise HTTPException(status_code=422, detail="Provide at least one field to update")
-    target = await db.users.find_one({"id": user_id}, {"_id": 0})
+    target = await db.users.find_one({"id": user_id, "tenant_id": actor.get("tenant_id")}, {"_id": 0})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     self_focus_preference = actor["id"] == user_id and set(updates).issubset({"daily_focus_popup_enabled"})
@@ -587,13 +673,13 @@ async def update_user(user_id: str, body: UserUpdate, actor: dict = Depends(curr
         manager_id = updates.get("manager_id", target.get("manager_id"))
         if not manager_id:
             raise HTTPException(status_code=422, detail="Assign a Sales Manager to this coordinator")
-        manager = await db.users.find_one({"id": manager_id, "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
+        manager = await db.users.find_one({"id": manager_id, "tenant_id": actor.get("tenant_id"), "role": "manager", "is_active": True}, {"_id": 0, "id": 1})
         if not manager:
             raise HTTPException(status_code=422, detail="Select an active Sales or Product Manager")
         updates["manager_id"] = manager_id
     else:
         if target.get("role") == "manager":
-            reports = await db.users.count_documents({"role": "coordinator", "manager_id": target["id"]})
+            reports = await db.users.count_documents({"tenant_id": actor.get("tenant_id"), "role": "coordinator", "manager_id": target["id"]})
             if reports and next_role != "manager":
                 raise HTTPException(status_code=409, detail="Reassign this manager's coordinators before changing their role")
         if "role" in updates:
@@ -604,16 +690,16 @@ async def update_user(user_id: str, body: UserUpdate, actor: dict = Depends(curr
     will_be_admin = updates.get("role", target["role"]) == "admin"
     will_be_active = updates.get("is_active", target["is_active"])
     if target["role"] == "admin" and target["is_active"] and not (will_be_admin and will_be_active):
-        remaining = await db.users.count_documents({"role": "admin", "is_active": True})
+        remaining = await db.users.count_documents({"tenant_id": actor.get("tenant_id"), "role": "admin", "is_active": True})
         if remaining <= 1:
             raise HTTPException(status_code=409, detail="At least one active administrator must remain")
 
     try:
         if updates:
-            await db.users.update_one({"id": user_id}, {"$set": updates})
+            await db.users.update_one({"id": user_id, "tenant_id": actor.get("tenant_id")}, {"$set": updates})
     except DuplicateKeyError as exc:
         raise HTTPException(status_code=409, detail="A user with this email already exists") from exc
-    updated = await db.users.find_one({"id": user_id}, {"_id": 0})
+    updated = await db.users.find_one({"id": user_id, "tenant_id": actor.get("tenant_id")}, {"_id": 0})
     if not updated["is_active"]:
         await db.sessions.delete_many({"user_id": user_id})
     await record_audit(
@@ -627,7 +713,7 @@ async def update_user(user_id: str, body: UserUpdate, actor: dict = Depends(curr
 
 @router.post("/users/{user_id}/password", response_model=OkResult)
 async def reset_user_password(user_id: str, body: PasswordReset, actor: dict = Depends(current_user)):
-    target = await db.users.find_one({"id": user_id}, {"_id": 0, "role": 1, "manager_id": 1})
+    target = await db.users.find_one({"id": user_id, "tenant_id": actor.get("tenant_id")}, {"_id": 0, "role": 1, "manager_id": 1})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     if actor["role"] != "admin" and not (actor["role"] == "manager" and target.get("role") == "coordinator" and target.get("manager_id") == actor["id"]):
@@ -653,7 +739,7 @@ async def reset_user_password(user_id: str, body: PasswordReset, actor: dict = D
 async def delete_user(user_id: str, user: dict = Depends(current_user)):
     if user_id == user["id"]:
         raise HTTPException(status_code=409, detail="You cannot delete your own account")
-    target = await db.users.find_one({"id": user_id}, {"_id": 0})
+    target = await db.users.find_one({"id": user_id, "tenant_id": user.get("tenant_id")}, {"_id": 0})
     if not target:
         raise HTTPException(status_code=404, detail="User not found")
     if user["role"] != "admin" and not (user["role"] == "manager" and target.get("role") == "coordinator" and target.get("manager_id") == user["id"]):
@@ -661,7 +747,7 @@ async def delete_user(user_id: str, user: dict = Depends(current_user)):
     if user["role"] != "admin" and not (user["role"] == "manager" and target.get("role") == "coordinator" and target.get("manager_id") == user["id"]):
         raise HTTPException(status_code=403, detail="You cannot delete this user")
     if target["role"] == "admin":
-        remaining = await db.users.count_documents({"role": "admin", "is_active": True, "id": {"$ne": user_id}})
+        remaining = await db.users.count_documents({"tenant_id": user.get("tenant_id"), "role": "admin", "is_active": True, "id": {"$ne": user_id}})
         if remaining < 1:
             raise HTTPException(status_code=409, detail="At least one active administrator must remain")
     from lib.recycle_bin import move_to_recycle_bin

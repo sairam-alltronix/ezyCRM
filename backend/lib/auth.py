@@ -11,13 +11,14 @@ from urllib.parse import urlsplit
 from fastapi import Depends, HTTPException, Request, status
 from passlib.context import CryptContext
 
-from lib.db import db
+from lib.db import base_db, db
 
 SESSION_HOURS = 12
 COOKIE_SECURE = os.environ.get(
     "COOKIE_SECURE", "true" if os.environ.get("APP_ENV", "development").lower() == "production" else "false"
 ).strip().lower() in {"1", "true", "yes"}
-SESSION_COOKIE = "__Host-alltronix_session" if COOKIE_SECURE else "alltronix_session"
+SESSION_COOKIE = "__Host-ezycrm_crm_session_v2" if COOKIE_SECURE else "ezycrm_crm_session_v2"
+PLATFORM_SESSION_COOKIE = "__Host-ezycrm_platform_session" if COOKIE_SECURE else "ezycrm_platform_session"
 PASSWORDS = CryptContext(schemes=["bcrypt"], deprecated="auto")
 DUMMY_PASSWORD_HASH = PASSWORDS.hash("not-a-real-password")
 
@@ -74,6 +75,9 @@ def as_public_user(user: dict[str, Any]) -> dict[str, Any]:
         "must_set_password": bool(user.get("must_set_password", False)),
         "must_change_password": bool(user.get("must_change_password", False)),
         "daily_focus_popup_enabled": bool(user.get("daily_focus_popup_enabled", True)),
+        "tenant_id": user.get("tenant_id"),
+        "platform_admin": bool(user.get("platform_admin", False)),
+        "enabled_modules": user.get("enabled_modules", []),
         "created_at": user["created_at"],
         "last_login_at": user.get("last_login_at"),
     }
@@ -107,6 +111,28 @@ async def current_user(request: Request) -> dict[str, Any]:
             headers={"WWW-Authenticate": "Cookie"},
         )
     return user
+
+
+async def current_platform_admin(request: Request) -> dict[str, Any]:
+    """Authenticate the platform console with its separate, non-workspace cookie."""
+    if request.method not in {"GET", "HEAD", "OPTIONS"}:
+        ensure_request_origin(request)
+    token = request.cookies.get(PLATFORM_SESSION_COOKIE)
+    if token:
+        session = await base_db.platform_sessions.find_one(
+            {"token_hash": token_hash(token), "expires_at": {"$gt": datetime.now(timezone.utc)}},
+            {"_id": 0},
+        )
+        user = await base_db.users.find_one(
+            {"id": session["user_id"], "is_active": True, "platform_admin": True}, {"_id": 0}
+        ) if session else None
+        if user:
+            return user
+    raise HTTPException(
+        status_code=status.HTTP_401_UNAUTHORIZED,
+        detail="Sign in to the platform console to continue",
+        headers={"WWW-Authenticate": "Cookie"},
+    )
 
 
 def ensure_request_origin(request: Request) -> None:

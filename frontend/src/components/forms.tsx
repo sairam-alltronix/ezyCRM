@@ -15,10 +15,10 @@ import { HistoryTimeline } from "@/components/Execution";
 import { LineItemsEditor } from "@/components/LineItemsEditor";
 import { OptionSelect, ProjectSelect, useProjects } from "@/components/ProjectSelect";
 import { apiGet, apiPost, apiPut, apiSubmitForm } from "@/lib/api";
-import { errMsg, inr, useCrmMutation } from "@/lib/format";
+import { errMsg, fmtDate, inr, useCrmMutation } from "@/lib/format";
 import type {
   Delivery, DeliveryInput, HistoryEvent, Lead, LeadInput, PIInput, POInput, ProformaInvoice, Project, ProjectInput,
-  Brand, Company, Customer, CustomerInput, Product, PurchaseOrder, PurchaseOrderLine, Quote, Tender, SendResult, OperationalSettings, UserPublic,
+  Brand, Company, Customer, CustomerInput, LeadExpoEvent, LeadExpoEventInput, Product, PurchaseOrder, PurchaseOrderLine, Quote, Tender, SendResult, OperationalSettings, UserPublic,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import { CUSTOMER_SEGMENTS } from "@/lib/customerSegments";
@@ -151,10 +151,10 @@ export function useSettings() {
 
 // ---------------- Lead ----------------
 const blankLead: LeadInput = {
-  contact_name: "", company: "", customer_id: null, email: "", phone: "", source: "", segment: "", requirement: "", estimated_value: 0, follow_up_date: null, notes: "",
+  contact_name: "", company: "", customer_id: null, email: "", phone: "", source: "", expo_event_id: null, segment: "", requirement: "", estimated_value: 0, follow_up_date: null, notes: "",
 };
 const OTHER_LEAD_SOURCE = "__other_source__";
-const LEAD_SOURCES = ["Website", "Referral", "Expo", "LinkedIn", "Email", "Phone / Cold call", "Partner / Distributor", "Existing customer", "Advertisement"];
+const LEAD_SOURCES = ["Website", "Customer Visits", "Referral", "Expo", "LinkedIn", "Email", "Phone / Cold call", "Partner / Distributor", "Existing customer", "Advertisement"];
 
 function leadSourceChoice(source: string) {
   const match = LEAD_SOURCES.find((option) => option.toLowerCase() === source.trim().toLowerCase());
@@ -188,7 +188,7 @@ export function LeadDialog({ lead, trigger }: { lead?: Lead; trigger: ReactEleme
             value={sourceChoice}
             onChange={(value) => {
               setSourceChoice(value);
-              if (value !== OTHER_LEAD_SOURCE) setF({ ...f, source: value });
+              if (value !== OTHER_LEAD_SOURCE) setF({ ...f, source: value, expo_event_id: value === "Expo" ? f.expo_event_id : null });
               else if (LEAD_SOURCES.some((option) => option.toLowerCase() === f.source.trim().toLowerCase())) setF({ ...f, source: "" });
             }}
             options={[...LEAD_SOURCES.map((source) => ({ value: source, label: source })), { value: OTHER_LEAD_SOURCE, label: "Other" }]}
@@ -242,14 +242,22 @@ export function BusinessCardReaderDialog({ floating = false }: { floating?: bool
   const [lead, setLead] = useState<LeadInput>(blankLead);
   const [scanned, setScanned] = useState(false);
   const [scanStage, setScanStage] = useState<"preparing" | "reading" | null>(null);
+  const [expoFormOpen, setExpoFormOpen] = useState(false);
+  const [expoNameDraft, setExpoNameDraft] = useState("");
+  const [expoDateDraft, setExpoDateDraft] = useState("");
+  const expos = useQuery({ queryKey: ["lead-expos"], queryFn: () => apiGet<LeadExpoEvent[]>("/leads/expos"), enabled: open && scanned && lead.source === "Expo" });
   const scan = useMutation({ mutationFn: (form: FormData) => apiSubmitForm<BusinessCardFields>("/leads/read-business-card", form) });
+  const createExpo = useCrmMutation((body: LeadExpoEventInput) => apiPost<LeadExpoEvent>("/leads/expos", body), {
+    success: "Expo event saved",
+    onSuccess: (event) => { setLead((current) => ({ ...current, source: "Expo", expo_event_id: event.id })); setExpoFormOpen(false); setExpoNameDraft(""); setExpoDateDraft(""); },
+  });
   const create = useCrmMutation((value: LeadInput) => apiPost<Lead>("/leads", value), {
     success: "Business card saved as a lead",
     onSuccess: () => { setOpen(false); reset(); },
   });
 
   function reset() {
-    setFile(null); setPreviewUrl(""); setRotation(0); setLead(blankLead); setScanned(false); setScanStage(null); scan.reset();
+    setFile(null); setPreviewUrl(""); setRotation(0); setLead(blankLead); setScanned(false); setScanStage(null); setExpoFormOpen(false); setExpoNameDraft(""); setExpoDateDraft(""); scan.reset();
   }
 
   useEffect(() => {
@@ -270,7 +278,7 @@ export function BusinessCardReaderDialog({ floating = false }: { floating?: bool
       setScanStage("reading");
       const extracted = await scan.mutateAsync(form);
       const extraNotes = [extracted.job_title && `Title: ${extracted.job_title}`, extracted.website && `Website: ${extracted.website}`, extracted.address && `Address: ${extracted.address}`, extracted.other_details].filter(Boolean).join("\n");
-      setLead({ ...blankLead, contact_name: extracted.contact_name, company: extracted.company, email: extracted.email, phone: extracted.phone, source: "Expo", notes: extraNotes });
+      setLead({ ...blankLead, contact_name: extracted.contact_name, company: extracted.company, email: extracted.email, phone: extracted.phone, source: "Customer Visits", notes: extraNotes });
       setScanned(true);
     } catch (error) {
       toast.error(errMsg(error));
@@ -313,11 +321,26 @@ export function BusinessCardReaderDialog({ floating = false }: { floating?: bool
             <Field label="Company *"><Input required value={lead.company} onChange={(event) => setLeadField("company", event.target.value)} /></Field>
             <Field label="Contact name *"><Input required value={lead.contact_name} onChange={(event) => setLeadField("contact_name", event.target.value)} /></Field>
             <Field label="Email"><Input type="email" value={lead.email} onChange={(event) => setLeadField("email", event.target.value)} /></Field>
-            <Field label="Phone"><Input value={lead.phone} onChange={(event) => setLeadField("phone", event.target.value)} /></Field>
+            <Field label="Phone No. (mobile preferred)"><Input value={lead.phone} onChange={(event) => setLeadField("phone", event.target.value)} placeholder="Mobile number is prioritized from the card" data-testid="business-card-phone-input" /></Field>
           </Grid>
+          <Grid>
+            <Field label="Lead source *"><select className="h-9 w-full rounded-lg border border-input bg-background px-3 text-sm" value={lead.source} onChange={(event) => setLead((current) => ({ ...current, source: event.target.value, expo_event_id: event.target.value === "Expo" ? current.expo_event_id : null }))} data-testid="business-card-source">
+              <option value="Customer Visits">Customer Visits</option><option value="Expo">Expo</option><option value="Referral">Referral</option>
+            </select></Field>
+            {lead.source === "Expo" && <Field label="Expo / event *"><div className="flex gap-2">
+              <select className="h-9 min-w-0 flex-1 rounded-lg border border-input bg-background px-3 text-sm" value={lead.expo_event_id ?? ""} onChange={(event) => setLeadField("expo_event_id", event.target.value || null)} data-testid="business-card-expo-select">
+                <option value="">Select expo</option>{(expos.data ?? []).map((expo) => <option key={expo.id} value={expo.id}>{expo.name} · {fmtDate(expo.event_date)}</option>)}
+              </select><Button type="button" variant="outline" size="sm" onClick={() => setExpoFormOpen((value) => !value)}><Plus className="size-4" /> Add expo</Button>
+            </div></Field>}
+          </Grid>
+          {lead.source === "Expo" && expoFormOpen && <div className="grid gap-3 rounded-lg border border-border bg-muted/20 p-3 sm:grid-cols-[1fr_180px_auto] sm:items-end">
+            <Field label="Expo name *"><Input value={expoNameDraft} onChange={(event) => setExpoNameDraft(event.target.value)} placeholder="e.g. India Mobile Congress" data-testid="business-card-expo-name" /></Field>
+            <Field label="Event date *"><Input type="date" value={expoDateDraft} onChange={(event) => setExpoDateDraft(event.target.value)} data-testid="business-card-expo-date" /></Field>
+            <Button type="button" disabled={!expoNameDraft.trim() || !expoDateDraft || createExpo.isPending} onClick={() => createExpo.mutate({ name: expoNameDraft.trim(), event_date: expoDateDraft })} data-testid="business-card-save-expo">{createExpo.isPending ? "Saving…" : "Save expo"}</Button>
+          </div>}
           <Field label="Customer requirements"><Textarea placeholder="Record the products, quantities, application, timing, and next steps discussed." value={lead.requirement} onChange={(event) => setLeadField("requirement", event.target.value)} /></Field>
           <Field label="Other card details / notes"><Textarea value={lead.notes} onChange={(event) => setLeadField("notes", event.target.value)} /></Field>
-          <DialogFooter><Button type="button" variant="outline" onClick={() => setScanned(false)}>Back to photo</Button><Button type="button" disabled={!lead.company.trim() || !lead.contact_name.trim() || create.isPending} onClick={() => create.mutate(lead)} data-testid="business-card-save-lead">{create.isPending ? "Saving…" : "Add lead"}</Button></DialogFooter>
+          <DialogFooter><Button type="button" variant="outline" onClick={() => setScanned(false)}>Back to photo</Button><Button type="button" disabled={!lead.company.trim() || !lead.contact_name.trim() || (lead.source === "Expo" && !lead.expo_event_id) || create.isPending} onClick={() => create.mutate(lead)} data-testid="business-card-save-lead">{create.isPending ? "Saving…" : "Add lead"}</Button></DialogFooter>
         </>}
       </div>
     </DialogContent>

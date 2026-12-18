@@ -99,6 +99,8 @@ export interface Customer extends CustomerInput {
 }
 
 export interface ProductInput {
+  is_internal_accessory: boolean;
+  category: string;
   brand_id: string;
   model_no: string;
   part_no: string;
@@ -112,7 +114,19 @@ export interface ProductInput {
   lifecycle_note: string;
   eol_date: string;
   replacement_product_id?: string | null;
+  vendor_name: string;
+  vendor_id: string | null;
+  vendor_short_name: string;
+  vendor_price: number;
+  vendor_lead_time: string;
+  vendor_part_no: string;
+  moq: number | null;
+  quote_validity: string;
 }
+
+export interface VendorInput { name: string; short_name: string; }
+export interface Vendor extends VendorInput { id: string; created_at: string; }
+export interface ProductCategory { id: string; name: string; created_at: string; }
 
 export interface Product extends ProductInput {
   id: string;
@@ -153,6 +167,9 @@ export interface UserPublic {
   must_set_password?: boolean;
   must_change_password?: boolean;
   daily_focus_popup_enabled?: boolean;
+  tenant_id?: string | null;
+  platform_admin?: boolean;
+  enabled_modules?: string[];
   created_at: string;
   last_login_at: string | null;
 }
@@ -160,6 +177,12 @@ export interface UserPublic {
 export interface AuthSession {
   setup_required: boolean;
   user: UserPublic | null;
+}
+
+export interface PlatformModule { id: string; name: string; }
+export interface PlatformTenant {
+  id: string; name: string; plan_name: string; status: "active" | "trial" | "suspended" | "cancelled";
+  modules: string[]; admin_name: string; admin_email: string; admin_user_id?: string | null; user_count: number; created_at: string; updated_at: string;
 }
 
 export interface AISettingsState {
@@ -284,6 +307,7 @@ export interface LeadInput {
   email: string;
   phone: string;
   source: string;
+  expo_event_id?: string | null;
   segment: string;
   requirement: string;
   estimated_value: number;
@@ -301,6 +325,8 @@ export interface Lead extends LeadInput {
   converted_customer_id?: string | null;
   created_by_id?: string | null;
   created_by_name?: string | null;
+  expo_event_name?: string;
+  expo_event_date?: string;
   status: string;
   lost_reason?: string;
   lost_remarks?: string;
@@ -311,6 +337,9 @@ export interface Lead extends LeadInput {
   created_at: string;
   history: HistoryEvent[];
 }
+
+export interface LeadExpoEventInput { name: string; event_date: string; }
+export interface LeadExpoEvent extends LeadExpoEventInput { id: string; created_at: string; }
 
 export interface ProjectInput {
   business_type: "trading" | "manufacturing";

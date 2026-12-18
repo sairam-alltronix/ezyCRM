@@ -12,10 +12,11 @@ ROOT_DIR = Path(__file__).parent
 load_dotenv(ROOT_DIR / '.env')
 
 # MongoDB connection
-from lib.auth import COOKIE_SECURE, current_user  # noqa: E402
+from lib.auth import COOKIE_SECURE, current_user, optional_user  # noqa: E402
 from lib.crud import migrate_company_master, migrate_customer_keys, migrate_customer_links, reset_request_user, set_request_user  # noqa: E402
-from lib.db import client, db, ensure_indexes  # noqa: E402
-from routers import audit, attachments, auth, backup, catalog, customers, leads, projects, quotes, documents, deliveries, reminders, overview, google_calendar, configuration, rmas, report_exports, invoices, automation, recycle_bin, woocommerce, ai, tenders  # noqa: E402
+from lib.db import client, db, base_db, ensure_indexes, set_tenant_database, reset_tenant_database  # noqa: E402
+from lib.tenancy import migrate_default_workspace  # noqa: E402
+from routers import audit, attachments, auth, backup, catalog, customers, leads, projects, quotes, documents, deliveries, reminders, overview, google_calendar, configuration, rmas, report_exports, invoices, automation, recycle_bin, woocommerce, ai, tenders, platform_admin  # noqa: E402
 
 
 @asynccontextmanager
@@ -23,20 +24,28 @@ async def lifespan(app: FastAPI):
     automation_task = None
     await migrate_customer_keys()
     await migrate_company_master()
-    await ensure_indexes()
-    director = await db.users.find_one({"role": "admin"}, {"_id": 0, "id": 1})
+    await ensure_indexes(base_db)
+    director = await base_db.users.find_one({"role": "admin"}, {"_id": 0, "id": 1})
     if director:
         for collection in ("leads", "projects", "quotes", "proforma_invoices", "purchase_orders", "deliveries", "rmas", "invoices", "reminders", "customers", "brands", "products", "tenders"):
-            await db[collection].update_many(
+            await base_db[collection].update_many(
                 {"owner_id": {"$exists": False}}, {"$set": {"owner_id": director["id"]}}
             )
+    await migrate_customer_links()
+    tenant = await migrate_default_workspace()
+    if tenant:
+        tenant_database = client[tenant["database_name"]]
+        await ensure_indexes(tenant_database)
+        token = set_tenant_database(tenant["database_name"], tenant["id"])
+        try:
+            await db.reminders.update_many(
+                {"calendar_user_id": {"$exists": False}, "owner_id": {"$exists": True, "$ne": None}},
+                [{"$set": {"calendar_user_id": "$owner_id", "calendar_sync_status": {"$ifNull": ["$calendar_sync_status", "not_connected"]}}}],
+            )
+        finally:
+            reset_tenant_database(token)
     # Older reminders do not have an actor id, so assign them to the workspace owner
     # before Calendar sync is enabled. New reminders store the actual creating user.
-    await db.reminders.update_many(
-        {"calendar_user_id": {"$exists": False}, "owner_id": {"$exists": True, "$ne": None}},
-        [{"$set": {"calendar_user_id": "$owner_id", "calendar_sync_status": {"$ifNull": ["$calendar_sync_status", "not_connected"]}}}],
-    )
-    await migrate_customer_links()
     automation_task = asyncio.create_task(automation.automation_loop())
     yield
     if automation_task:
@@ -49,6 +58,62 @@ async def lifespan(app: FastAPI):
 
 
 app = FastAPI(lifespan=lifespan)
+
+
+@app.middleware("http")
+async def prevent_api_caching(request, call_next):
+    """Keep authentication and tenant data out of browser and intermediary caches."""
+    response = await call_next(request)
+    if request.url.path.startswith("/api/"):
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, private"
+        response.headers["Pragma"] = "no-cache"
+    return response
+
+
+@app.middleware("http")
+async def tenant_database_context(request, call_next):
+    """Resolve the authenticated company and isolate its CRM collections by database."""
+    user = await optional_user(request)
+    tenant = await base_db.tenants.find_one({"id": user.get("tenant_id")}, {"_id": 0}) if user and user.get("tenant_id") else None
+    if user and tenant:
+        token = set_tenant_database(tenant["database_name"], tenant["id"])
+        request.state.tenant = tenant
+        try:
+            if tenant.get("status") in {"suspended", "cancelled"} and request.url.path not in {"/api/auth/session", "/api/auth/login", "/api/auth/logout"} and not request.url.path.startswith(("/api/platform/", "/api/auth/workspace/")):
+                from fastapi.responses import JSONResponse
+                return JSONResponse({"detail": "This company workspace is currently suspended. Contact your platform administrator."}, status_code=403)
+            if request.url.path.startswith("/api/"):
+                module = _module_for_api_path(request.url.path)
+                if module and module not in tenant.get("modules", []):
+                    from fastapi.responses import JSONResponse
+                    return JSONResponse({"detail": f"The {module.replace('_', ' ')} module is not enabled for this company workspace."}, status_code=403)
+            response = await call_next(request)
+            return response
+        finally:
+            reset_tenant_database(token)
+    request.state.tenant = tenant
+    return await call_next(request)
+
+
+def _module_for_api_path(path: str) -> str | None:
+    mappings = (
+        ("/api/auth/users", "users"), ("/api/auth/salespeople", "users"), ("/api/auth/reporting-manager", "users"),
+        ("/api/dashboard", "overview"), ("/api/overview", "overview"), ("/api/analytics", "analytics"), ("/api/ai", "ai"),
+        ("/api/operational-settings", "settings"), ("/api/integrations", "settings"),
+        ("/api/automation", "reminders"), ("/api/calendar/google", "reminders"),
+        ("/api/leads", "leads"), ("/api/customers", "contacts"), ("/api/companies", "contacts"),
+        ("/api/projects", "projects"), ("/api/tenders", "tenders"), ("/api/quotes", "quotes"),
+        ("/api/products", "product_master"), ("/api/brands", "product_master"), ("/api/vendors", "product_master"), ("/api/product-categories", "product_master"),
+        ("/api/proforma-invoices", "customer_pi"), ("/api/invoices", "customer_pi"), ("/api/purchase-orders", "oem_po"),
+        ("/api/rmas", "rma"), ("/api/deliveries", "deliveries"), ("/api/reminders", "reminders"),
+        ("/api/notifications", "reminders"), ("/api/google-calendar", "reminders"), ("/api/reports", "reports"),
+        ("/api/export", "reports"), ("/api/settings", "settings"), ("/api/backup", "settings"),
+        ("/api/recycle-bin", "settings"), ("/api/audit-logs", "settings"),
+    )
+    for prefix, module in mappings:
+        if path == prefix or path.startswith(prefix + "/"):
+            return module
+    return None
 
 APP_ENV = os.environ.get("APP_ENV", "development").strip().lower()
 default_origins = "" if APP_ENV == "production" else "http://localhost:5173,http://127.0.0.1:5173"
@@ -99,6 +164,9 @@ for r in (overview, leads, projects, quotes, documents, deliveries, rmas, remind
 
 # Include the router in the main app
 app.include_router(api_router)
+# Platform administration uses a dedicated cookie and must not inherit the
+# workspace router's bind_crm_user dependency.
+app.include_router(platform_admin.router, prefix="/api")
 # WooCommerce callbacks are public endpoints protected by the webhook's HMAC signature, not CRM cookies.
 app.include_router(woocommerce.router, prefix="/api")
 app.include_router(auth.router, prefix="/api/auth")

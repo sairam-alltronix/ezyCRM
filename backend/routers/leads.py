@@ -15,10 +15,42 @@ from pymongo.errors import DuplicateKeyError
 from lib.crud import audit_created, audit_updated, backfill_creator_names, delete_or_404, get_or_404, list_docs, next_number, resolve_customer_id, set_status, stamp_creator, stamp_owner, scoped_query, record_audit
 from lib.auth import current_user, record_owner_id
 from lib.db import db
-from models.crm import LEAD_STATUSES, LOST_REASONS, HistoryEvent, Lead, LeadInput, Project, ProjectConversionInput, StatusUpdate
+from models.crm import LEAD_STATUSES, LOST_REASONS, HistoryEvent, Lead, LeadExpoEvent, LeadExpoEventInput, LeadInput, Project, ProjectConversionInput, StatusUpdate
 from models.customers import Company, Customer
 
 router = APIRouter(tags=["leads"])
+
+
+@router.get("/leads/expos", response_model=list[LeadExpoEvent])
+async def list_lead_expos(user: dict = Depends(current_user)):
+    docs = await db.lead_expos.find({}, {"_id": 0}).sort([("event_date", -1), ("name", 1)]).to_list(1000)
+    return [LeadExpoEvent(**doc) for doc in docs]
+
+
+@router.post("/leads/expos", response_model=LeadExpoEvent)
+async def create_lead_expo(body: LeadExpoEventInput, user: dict = Depends(current_user)):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(status_code=422, detail="Enter the expo or event name")
+    try:
+        datetime.strptime(body.event_date, "%Y-%m-%d")
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail="Enter a valid event date") from exc
+    existing = await db.lead_expos.find_one({"name": {"$regex": f"^{re.escape(name)}$", "$options": "i"}, "event_date": body.event_date}, {"_id": 0})
+    if existing:
+        return LeadExpoEvent(**existing)
+    event = LeadExpoEvent(name=name, event_date=body.event_date)
+    await db.lead_expos.insert_one(event.model_dump())
+    return event
+
+
+async def _lead_expo_snapshot(body: LeadInput) -> dict[str, str]:
+    if body.source.strip().casefold() != "expo" or not body.expo_event_id:
+        return {"expo_event_name": "", "expo_event_date": ""}
+    event = await db.lead_expos.find_one({"id": body.expo_event_id}, {"_id": 0, "name": 1, "event_date": 1})
+    if not event:
+        raise HTTPException(status_code=422, detail="Select an existing expo or create it before saving this lead")
+    return {"expo_event_name": event.get("name", ""), "expo_event_date": event.get("event_date", "")}
 
 
 def _business_card_fields(text: str) -> dict[str, str]:
@@ -26,18 +58,49 @@ def _business_card_fields(text: str) -> dict[str, str]:
     lines = [line for line in lines if len(line) > 1]
     email_match = re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", text, re.I)
     website_match = re.search(r"(?:https?://)?(?:www\.)?[A-Z0-9][A-Z0-9.-]*\.[A-Z]{2,}(?:/[^\s]*)?", text, re.I)
-    phone_match = re.search(r"(?<!\w)(?:\+?\d[\d\s()./-]{7,}\d)(?!\w)", text)
+    # Business cards often list the office switchboard before the mobile. Prefer
+    # a labelled mobile number, then an Indian 10-digit mobile, and only then
+    # fall back to the first phone-like number on the card.
+    phone_matches = list(re.finditer(r"(?<!\d)(?:\+?\d[\d \t()./-]{5,}\d)(?!\d)", text))
     email = email_match.group(0).strip(".,;:") if email_match else ""
     website = website_match.group(0).strip(".,;:") if website_match else ""
-    phone = re.sub(r"\s+", " ", phone_match.group(0)).strip() if phone_match else ""
-    company_terms = ("limited", "ltd", "pvt", "private", "inc", "corp", "corporation", "company", "co.", "llp", "llc", "technologies", "technology", "electronics", "systems", "solutions", "industries", "networks", "semiconductor", "communications")
+    def phone_digits(match: re.Match[str]) -> str:
+        return re.sub(r"\D", "", match.group(0)).lstrip("0")
+
+    mobile_match = next((match for match in phone_matches if re.search(r"\b(?:mob(?:ile)?|cell)\b", text[max(0, text.rfind("\n", 0, match.start()) + 1):match.start()], re.I)), None)
+    if mobile_match is None:
+        mobile_match = next((match for match in phone_matches if len(phone_digits(match)) == 10 and phone_digits(match)[0] in "6789"), None)
+    phone_match = mobile_match or (phone_matches[0] if phone_matches else None)
+    phone = re.sub(r"\s+", " ", phone_match.group(0)).strip(" ,;:") if phone_match else ""
+    company_terms = ("limited", "ltd", "pvt", "private", "inc", "corp", "corporation", "enterprise", "llp", "llc", "technologies", "technology", "electronics", "systems", "solutions", "industries", "networks", "semiconductor", "communications")
     title_terms = ("manager", "director", "engineer", "executive", "officer", "founder", "ceo", "cto", "president", "procurement", "marketing", "business development", "sales", "consultant", "specialist")
-    company_index = next((i for i, line in enumerate(lines) if any(term in line.lower() for term in company_terms)), -1)
-    title_index = next((i for i, line in enumerate(lines) if any(term in line.lower() for term in title_terms)), -1)
-    company = lines[company_index] if company_index >= 0 else ""
-    job_title = lines[title_index] if title_index >= 0 else ""
+    label_terms = ("e-mail", "email", "e mail", "phone", "tel", "mobile", "mob", "fax", "website", "www.")
+
+    def is_contact_label(line: str) -> bool:
+        lower = line.casefold()
+        return any(term in lower for term in label_terms) or bool(re.search(r"[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}", line, re.I))
+
+    company_candidates = [(i, line) for i, line in enumerate(lines) if any(term in line.casefold() for term in company_terms) and not is_contact_label(line)]
+    # Legal entity names (for example, "Electronics Corporation of India Limited")
+    # outrank a division, department, or other line that mentions the company.
+    company_index, company = max(company_candidates, key=lambda pair: (
+        any(term in pair[1].casefold() for term in ("limited", "ltd", "corporation", "private", "pvt", "inc")),
+        len(pair[1]),
+    )) if company_candidates else (-1, "")
+    title_candidates = [(i, line) for i, line in enumerate(lines) if any(term in line.casefold() for term in title_terms) and not is_contact_label(line) and not any(term in line.casefold() for term in company_terms)]
+    title_index, job_title = max(title_candidates, key=lambda pair: len(pair[1])) if title_candidates else (-1, "")
     excluded = {company_index, title_index}
-    name_index = next((i for i, line in enumerate(lines) if i not in excluded and "@" not in line and not re.search(r"\d{5,}", line) and not re.search(r"https?://|www\.|\.com\b|\.in\b", line, re.I) and not any(term in line.lower() for term in company_terms + title_terms)), -1)
+
+    def is_person_name(line: str) -> bool:
+        if is_contact_label(line) or re.search(r"\d{3,}|https?://|www\.|\.com\b|\.in\b", line, re.I):
+            return False
+        words = re.findall(r"[A-Za-z][A-Za-z.'’-]*", line)
+        if len(words) < 2 or len(words) > 5:
+            return False
+        lower = line.casefold()
+        return not any(term in lower for term in company_terms + title_terms) and not re.search(r"\b(india|hyderabad|telangana|department|division|address|enterprise|atomic energy)\b", lower)
+
+    name_index = next((i for i, line in enumerate(lines) if i not in excluded and is_person_name(line)), -1)
     contact_name = lines[name_index] if name_index >= 0 else ""
     excluded.add(name_index)
     leftovers = [line for i, line in enumerate(lines) if i not in excluded and not (email and email.lower() in line.lower()) and not (website and website.lower() in line.lower()) and not (phone and re.sub(r"\D", "", phone) in re.sub(r"\D", "", line))]
@@ -220,7 +283,7 @@ async def claim_website_lead(id: str, user: dict = Depends(current_user)):
 
 @router.post("/leads", response_model=Lead)
 async def create_lead(body: LeadInput):
-    lead = Lead(**body.model_dump(), history=[HistoryEvent(status="new", note="Lead created")])
+    lead = Lead(**body.model_dump(), **await _lead_expo_snapshot(body), history=[HistoryEvent(status="new", note="Lead created")])
     stored = stamp_owner(stamp_creator(lead.model_dump()))
     stored["customer_id"] = await resolve_customer_id(lead.company, stored.get("owner_id"), body.customer_id)
     await db.leads.insert_one(stored)
@@ -232,6 +295,7 @@ async def create_lead(body: LeadInput):
 async def update_lead(id: str, body: LeadInput):
     before = await get_or_404("leads", id, "Lead")
     updates = body.model_dump()
+    updates.update(await _lead_expo_snapshot(body))
     updates["customer_id"] = await resolve_customer_id(body.company, before.get("owner_id"), body.customer_id)
     await db.leads.update_one({"id": id}, {"$set": updates})
     updated = await get_or_404("leads", id)

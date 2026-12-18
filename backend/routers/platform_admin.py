@@ -1,0 +1,328 @@
+"""Cross-customer workspace administration for the SaaS operator."""
+
+import re
+import uuid
+from datetime import datetime, timezone
+
+from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from pymongo.errors import DuplicateKeyError
+
+from lib.auth import (
+    COOKIE_SECURE, PLATFORM_SESSION_COOKIE, SESSION_HOURS, as_public_user,
+    current_platform_admin, ensure_request_origin, hash_password,
+    new_session_token, session_expiry, token_hash, verify_password,
+)
+from lib.db import base_db, client, ensure_indexes
+from lib.tenancy import provision_tenant
+from models.auth import AuthSession, LoginInput, OkResult, PasswordChange, PasswordReset, ProfileUpdate, UserPublic
+from models.tenancy import CRM_MODULES, TenantAdminTransfer, TenantCreate, TenantUpdate
+from routers.auth import _check_login_rate, _new_user, _send_activation_email, _verify_recaptcha
+
+router = APIRouter(prefix="/platform", tags=["platform administration"])
+
+
+def _require_platform_admin(user: dict) -> None:
+    if not user.get("platform_admin"):
+        raise HTTPException(status_code=403, detail="Platform administrator access required")
+
+
+def _set_platform_cookie(response: Response, token: str) -> None:
+    response.set_cookie(
+        PLATFORM_SESSION_COOKIE, token, max_age=SESSION_HOURS * 60 * 60,
+        httponly=True, secure=COOKIE_SECURE, samesite="strict", path="/",
+    )
+
+
+def _clear_platform_cookie(response: Response) -> None:
+    response.delete_cookie(PLATFORM_SESSION_COOKIE, httponly=True, secure=COOKIE_SECURE, samesite="strict", path="/")
+
+
+@router.get("/auth/session", response_model=AuthSession)
+async def platform_session(request: Request):
+    token = request.cookies.get(PLATFORM_SESSION_COOKIE)
+    session = await base_db.platform_sessions.find_one(
+        {"token_hash": token_hash(token), "expires_at": {"$gt": datetime.now(timezone.utc)}}, {"_id": 0}
+    ) if token else None
+    user = await base_db.users.find_one(
+        {"id": session["user_id"], "is_active": True, "platform_admin": True}, {"_id": 0}
+    ) if session else None
+    return AuthSession(setup_required=False, user=UserPublic(**as_public_user(user)) if user else None)
+
+
+@router.post("/auth/login", response_model=UserPublic)
+async def platform_login(body: LoginInput, request: Request, response: Response):
+    ensure_request_origin(request)
+    await _check_login_rate(request, f"platform:{body.email}")
+    await _verify_recaptcha(body.recaptcha_token, request)
+    user = await base_db.users.find_one({"email": body.email, "platform_admin": True}, {"_id": 0})
+    if not user or not user.get("is_active") or not verify_password(body.password, user.get("password_hash")):
+        raise HTTPException(status_code=401, detail="Platform admin email or password is incorrect")
+    now = datetime.now(timezone.utc)
+    await base_db.users.update_one({"id": user["id"]}, {"$set": {"last_login_at": now}})
+    user["last_login_at"] = now
+    token = new_session_token()
+    await base_db.platform_sessions.insert_one({
+        "token_hash": token_hash(token), "user_id": user["id"],
+        "created_at": now, "expires_at": session_expiry(),
+    })
+    _set_platform_cookie(response, token)
+    return UserPublic(**as_public_user(user))
+
+
+@router.post("/auth/logout", response_model=OkResult)
+async def platform_logout(request: Request, response: Response):
+    ensure_request_origin(request)
+    token = request.cookies.get(PLATFORM_SESSION_COOKIE)
+    if token:
+        await base_db.platform_sessions.delete_one({"token_hash": token_hash(token)})
+    _clear_platform_cookie(response)
+    return OkResult(ok=True)
+
+
+@router.post("/auth/password", response_model=OkResult)
+async def platform_change_password(body: PasswordChange, response: Response, user: dict = Depends(current_platform_admin)):
+    current = await base_db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 1})
+    if not current or not verify_password(body.current_password, current.get("password_hash")):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    await base_db.users.update_one(
+        {"id": user["id"], "platform_admin": True},
+        {"$set": {"password_hash": hash_password(body.new_password), "must_change_password": False}},
+    )
+    await base_db.platform_sessions.delete_many({"user_id": user["id"]})
+    _clear_platform_cookie(response)
+    return OkResult(ok=True)
+
+
+@router.patch("/auth/profile", response_model=UserPublic)
+async def update_platform_profile(body: ProfileUpdate, request: Request, user: dict = Depends(current_platform_admin)):
+    updates = body.model_dump(exclude_unset=True, exclude={"current_password"})
+    current = await base_db.users.find_one({"id": user["id"]}, {"_id": 0, "password_hash": 1, "name": 1, "email": 1})
+    if not current or not verify_password(body.current_password, current.get("password_hash")):
+        raise HTTPException(status_code=400, detail="Current password is incorrect")
+    new_password = updates.pop("new_password", None)
+    if new_password:
+        updates["password_hash"] = hash_password(new_password)
+        updates["must_change_password"] = False
+    if updates.get("email") == current.get("email"):
+        updates.pop("email")
+    if updates.get("name") == current.get("name"):
+        updates.pop("name")
+    if not updates:
+        raise HTTPException(status_code=422, detail="Update your name, email, or password")
+    try:
+        await base_db.users.update_one({"id": user["id"], "platform_admin": True}, {"$set": updates})
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="A CRM account already uses this email") from exc
+    if new_password:
+        token = request.cookies.get(PLATFORM_SESSION_COOKIE)
+        keep_hash = token_hash(token) if token else ""
+        await base_db.platform_sessions.delete_many({"user_id": user["id"], "token_hash": {"$ne": keep_hash}})
+    updated = await base_db.users.find_one({"id": user["id"]}, {"_id": 0})
+    return UserPublic(**as_public_user(updated))
+
+
+async def _public_tenant(tenant: dict) -> dict:
+    users = base_db.users
+    admin_query = {"tenant_id": tenant["id"], "role": "admin", "is_active": True}
+    admin = await users.find_one({**admin_query, "id": tenant.get("admin_user_id")}, {"_id": 0, "id": 1, "name": 1, "email": 1}) if tenant.get("admin_user_id") else None
+    if not admin:
+        admin = await users.find_one(admin_query, {"_id": 0, "id": 1, "name": 1, "email": 1}, sort=[("created_at", 1)])
+    return {
+        "id": tenant["id"], "name": tenant["name"], "plan_name": tenant.get("plan_name", "Standard"),
+        "status": tenant.get("status", "active"), "modules": tenant.get("modules", list(CRM_MODULES)),
+        "admin_name": admin.get("name", "") if admin else "", "admin_email": admin.get("email", "") if admin else "",
+        "admin_user_id": admin.get("id") if admin else None,
+        "user_count": await users.count_documents({"tenant_id": tenant["id"]}),
+        "created_at": tenant["created_at"], "updated_at": tenant.get("updated_at", tenant["created_at"]),
+    }
+
+
+@router.get("/module-catalog")
+async def module_catalog(user: dict = Depends(current_platform_admin)):
+    _require_platform_admin(user)
+    titles = {
+        "overview": "Overview", "analytics": "Business & Project Analytics", "ai": "AI Intelligence",
+        "leads": "Leads", "contacts": "Contacts", "projects": "Projects", "tenders": "Bid / Tenders",
+        "quotes": "Quotes", "product_master": "Product Master", "customer_pi": "Customer PI & Sales Orders",
+        "oem_po": "OEM Purchase Orders", "rma": "RMA", "deliveries": "Deliveries", "reminders": "Reminders",
+        "reports": "Reports", "settings": "Settings", "users": "User Management",
+    }
+    return [{"id": module, "name": titles[module]} for module in CRM_MODULES]
+
+
+@router.get("/tenants")
+async def list_tenants(user: dict = Depends(current_platform_admin)):
+    _require_platform_admin(user)
+    rows = await base_db.tenants.find({}, {"_id": 0}).sort("created_at", -1).to_list(5000)
+    return [await _public_tenant(row) for row in rows]
+
+
+@router.get("/tenants/{tenant_id}/admin-candidates")
+async def list_admin_candidates(tenant_id: str, user: dict = Depends(current_platform_admin)):
+    _require_platform_admin(user)
+    if not await base_db.tenants.find_one({"id": tenant_id}, {"_id": 1}):
+        raise HTTPException(status_code=404, detail="Company workspace not found")
+    return await base_db.users.find(
+        {"tenant_id": tenant_id, "is_active": True},
+        {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "manager_type": 1},
+    ).sort([("name", 1), ("email", 1)]).to_list(2000)
+
+
+@router.post("/tenants/{tenant_id}/admin-password", response_model=OkResult)
+async def reset_tenant_admin_password(tenant_id: str, body: PasswordReset, user: dict = Depends(current_platform_admin)):
+    """Set a workspace Customer Admin password directly when email recovery is unavailable."""
+    _require_platform_admin(user)
+    tenant = await base_db.tenants.find_one({"id": tenant_id}, {"_id": 0, "id": 1, "name": 1, "admin_user_id": 1})
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Company workspace not found")
+    admin_filter = {"tenant_id": tenant_id, "role": "admin"}
+    admin = await base_db.users.find_one(
+        {**admin_filter, "id": tenant.get("admin_user_id")},
+        {"_id": 0, "id": 1, "name": 1, "email": 1},
+    ) if tenant.get("admin_user_id") else None
+    if not admin:
+        admin = await base_db.users.find_one(admin_filter, {"_id": 0, "id": 1, "name": 1, "email": 1}, sort=[("created_at", 1)])
+    if not admin:
+        raise HTTPException(status_code=404, detail="No Customer Admin account exists for this workspace")
+
+    now = datetime.now(timezone.utc)
+    await base_db.users.update_one(
+        {"id": admin["id"], "tenant_id": tenant_id, "role": "admin"},
+        {"$set": {
+            "password_hash": hash_password(body.password),
+            "is_active": True,
+            "must_set_password": False,
+            "must_change_password": False,
+            "updated_at": now,
+        }},
+    )
+    await base_db.sessions.delete_many({"user_id": admin["id"]})
+    await base_db.activation_tokens.delete_many({"user_id": admin["id"]})
+    await base_db.password_reset_tokens.delete_many({"user_id": admin["id"]})
+    await base_db.platform_audit_logs.insert_one({
+        "id": str(uuid.uuid4()), "created_at": now, "action": "customer_admin_password_reset",
+        "tenant_id": tenant_id, "tenant_name": tenant.get("name", ""),
+        "target_user_id": admin["id"], "target_email": admin["email"],
+        "actor_id": user["id"], "actor_email": user.get("email", ""),
+    })
+    return OkResult(ok=True)
+
+
+@router.post("/tenants/{tenant_id}/admin-transfer")
+async def transfer_tenant_admin(tenant_id: str, body: TenantAdminTransfer, user: dict = Depends(current_platform_admin)):
+    _require_platform_admin(user)
+    tenant = await base_db.tenants.find_one({"id": tenant_id}, {"_id": 0})
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Company workspace not found")
+    target = await base_db.users.find_one(
+        {"id": body.user_id, "tenant_id": tenant_id, "is_active": True},
+        {"_id": 0, "id": 1, "name": 1, "email": 1, "role": 1, "manager_type": 1},
+    )
+    if not target:
+        raise HTTPException(status_code=404, detail="Select an active user from this company")
+    current_admin_id = tenant.get("admin_user_id")
+    current_admin = await base_db.users.find_one(
+        {"id": current_admin_id, "tenant_id": tenant_id, "role": "admin"},
+        {"_id": 0, "id": 1, "name": 1, "email": 1, "manager_type": 1},
+    ) if current_admin_id else None
+    if not current_admin:
+        current_admin = await base_db.users.find_one(
+            {"tenant_id": tenant_id, "role": "admin"},
+            {"_id": 0, "id": 1, "name": 1, "email": 1, "manager_type": 1},
+            sort=[("created_at", 1)],
+        )
+    if current_admin and current_admin["id"] == target["id"]:
+        raise HTTPException(status_code=409, detail="This user is already the Customer Admin")
+
+    now = datetime.now(timezone.utc)
+    promoted = await base_db.users.update_one(
+        {"id": target["id"], "tenant_id": tenant_id, "is_active": True},
+        {"$set": {"role": "admin", "manager_id": None, "updated_at": now}},
+    )
+    if promoted.matched_count != 1:
+        raise HTTPException(status_code=409, detail="The selected user changed. Refresh and try again")
+    if current_admin:
+        await base_db.users.update_one(
+            {"id": current_admin["id"], "tenant_id": tenant_id, "role": "admin"},
+            {"$set": {"role": "manager", "manager_type": current_admin.get("manager_type", "sales"), "manager_id": None, "updated_at": now}},
+        )
+    await base_db.tenants.update_one(
+        {"id": tenant_id},
+        {
+            "$set": {"admin_user_id": target["id"], "updated_at": now},
+            "$push": {"admin_transfer_history": {
+                "from_user_id": current_admin["id"] if current_admin else None,
+                "from_name": current_admin["name"] if current_admin else None,
+                "to_user_id": target["id"], "to_name": target["name"],
+                "changed_by_id": user["id"], "changed_by_name": user["name"], "changed_at": now,
+            }},
+        },
+    )
+    updated = await base_db.tenants.find_one({"id": tenant_id}, {"_id": 0})
+    return await _public_tenant(updated)
+
+
+@router.post("/tenants", status_code=201)
+async def create_tenant(body: TenantCreate, user: dict = Depends(current_platform_admin)):
+    _require_platform_admin(user)
+    name_key = re.sub(r"\s+", " ", body.name).strip().casefold()
+    if await base_db.tenants.find_one({"name_key": name_key}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="A company workspace with this name already exists")
+    if await base_db.users.find_one({"email": str(body.admin_email).casefold()}, {"_id": 1}):
+        raise HTTPException(status_code=409, detail="A CRM account already exists for this administrator email")
+    tenant = await provision_tenant(body.name, status=body.status, plan_name=body.plan_name, modules=body.modules)
+    try:
+        await base_db.tenants.insert_one(tenant)
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="A company workspace with this name already exists") from exc
+
+    target_db = client[tenant["database_name"]]
+    await ensure_indexes(target_db)
+    await target_db.settings.replace_one({"_id": "company"}, {"_id": "company", "company_name": body.name}, upsert=True)
+    await target_db.settings.replace_one({"_id": "integrations"}, {"_id": "integrations", "values": {}}, upsert=True)
+
+    account = _new_user(name=body.admin_name, email=body.admin_email, password=uuid.uuid4().hex + "Aa1!", role="admin")
+    account.update({
+        "tenant_id": tenant["id"], "enabled_modules": tenant["modules"], "is_active": False,
+        "must_set_password": True, "created_by_id": user["id"], "created_by_name": user["name"],
+    })
+    try:
+        await base_db.users.insert_one(account)
+        await _send_activation_email(account)
+        await base_db.tenants.update_one({"id": tenant["id"]}, {"$set": {"admin_user_id": account["id"]}})
+        tenant["admin_user_id"] = account["id"]
+    except Exception as exc:
+        # Keep the workspace and any partial setup records for safe retry/recovery.
+        # Never drop a tenant database as part of an invitation failure path.
+        await base_db.tenants.update_one(
+            {"id": tenant["id"]},
+            {"$set": {"status": "suspended", "setup_error": "Administrator invitation could not be sent", "updated_at": datetime.now(timezone.utc)}},
+        )
+        if isinstance(exc, HTTPException):
+            raise
+        raise HTTPException(status_code=503, detail="Could not create the workspace administrator invitation") from exc
+    return await _public_tenant(tenant)
+
+
+@router.patch("/tenants/{tenant_id}")
+async def update_tenant(tenant_id: str, body: TenantUpdate, user: dict = Depends(current_platform_admin)):
+    _require_platform_admin(user)
+    tenant = await base_db.tenants.find_one({"id": tenant_id}, {"_id": 0})
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Company workspace not found")
+    updates = body.model_dump(exclude_unset=True, exclude_none=True)
+    if "name" in updates:
+        updates["name"] = re.sub(r"\s+", " ", updates["name"]).strip()
+        updates["name_key"] = updates["name"].casefold()
+    if not updates:
+        raise HTTPException(status_code=422, detail="Choose a workspace setting to update")
+    updates["updated_at"] = datetime.now(timezone.utc)
+    try:
+        await base_db.tenants.update_one({"id": tenant_id}, {"$set": updates})
+    except DuplicateKeyError as exc:
+        raise HTTPException(status_code=409, detail="A company workspace with this name already exists") from exc
+    updated = await base_db.tenants.find_one({"id": tenant_id}, {"_id": 0})
+    if "modules" in updates:
+        await base_db.users.update_many({"tenant_id": tenant_id}, {"$set": {"enabled_modules": updates["modules"]}})
+    return await _public_tenant(updated)
+

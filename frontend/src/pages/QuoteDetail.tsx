@@ -11,7 +11,7 @@ import { QUOTE_STATUSES, fmtDate, fmtDateTime, inr, landedFactor, quoteDiscountE
 import { EmptyState, Field, Panel } from "@/components/Field";
 import { LineItemsEditor } from "@/components/LineItemsEditor";
 import { AuditTimeline, HistoryTimeline } from "@/components/Execution";
-import { StatusBadge, StatusMenu } from "@/components/StatusBadge";
+import { StatusMenu } from "@/components/StatusBadge";
 import { ReminderDialog } from "@/components/ReminderDialog";
 import { DeleteButton } from "@/components/DeleteButton";
 import { QuoteFollowUpBox } from "@/components/UpdateBox";
@@ -31,8 +31,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
   const nav = useNavigate();
   const { user } = useAuth();
   const isWon = quote.status === "won";
-  const wasAwarded = quote.history.some((entry) => entry.status === "won");
-  const isLocked = isWon || wasAwarded;
+  const isLocked = isWon;
   const quoteUpdates = [
     ...quote.history.flatMap((entry, index) => entry.user_id || entry.user_name ? [{ id: `legacy-${index}`, note: entry.note, user_id: entry.user_id, user_name: entry.user_name ?? "", at: entry.at, replies: entry.replies ?? [], legacy: true }] : []),
     ...(quote.updates ?? []),
@@ -115,7 +114,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
           <div className="flex items-center gap-2">
             <span className="font-mono text-xs text-sky-400" data-testid="quote-number">{quote.number}</span>
             <span className="rounded bg-sky-500/10 px-1.5 py-0.5 font-mono text-[11px] text-sky-300" data-testid="quote-revision">Rev {quote.revision}</span>
-            {isWon ? <StatusMenu path={`/quotes/${quote.id}`} status={quote.status} options={["won", "lost"]} testId="quote-detail-status" /> : wasAwarded ? <StatusBadge status={quote.status} testId="quote-detail-status" /> : <StatusMenu path={`/quotes/${quote.id}`} status={quote.status} options={QUOTE_STATUSES} testId="quote-detail-status" />}
+            {isWon ? <StatusMenu path={`/quotes/${quote.id}`} status={quote.status} options={["won", "lost"]} testId="quote-detail-status" /> : <StatusMenu path={`/quotes/${quote.id}`} status={quote.status} options={QUOTE_STATUSES} testId="quote-detail-status" />}
             {quote.lost_reason && <span className="text-xs text-red-300" data-testid="quote-lost-reason">Lost: {quote.lost_reason}</span>}
           </div>
           <h1 className="mt-1 text-[28px] font-bold tracking-[-0.02em]">{quote.customer_company}</h1>
@@ -165,7 +164,7 @@ function QuoteEditor({ quote, managerName }: { quote: Quote; managerName: string
         </div>
       </div>
 
-      {isLocked && <Panel className="border-emerald-500/25 bg-emerald-500/[0.04] p-4" testId="quote-won-lock-notice"><div className="text-sm font-semibold">{isWon ? "Won quote locked" : "Awarded quote locked"}</div><p className="mt-1 text-xs text-muted-foreground">{isWon ? "This finalized quotation is shown below in read-only mode." : `Award cancellation recorded: ${quote.lost_reason}${quote.lost_remarks ? ` · ${quote.lost_remarks}` : ""}. The finalized quotation remains read-only.`}</p></Panel>}
+      {isLocked && <Panel className="border-emerald-500/25 bg-emerald-500/[0.04] p-4" testId="quote-won-lock-notice"><div className="text-sm font-semibold">Won quote locked</div><p className="mt-1 text-xs text-muted-foreground">This finalized quotation is shown below in read-only mode.</p></Panel>}
       <div className="grid grid-cols-[minmax(0,1fr)] gap-6 xl:grid-cols-12">
         <Panel className="grid min-w-0 grid-cols-[minmax(0,1fr)] gap-4 p-5 xl:col-span-12" testId="quote-editor">
           <fieldset disabled={isLocked} className="contents" aria-label={isLocked ? "Finalized quote details, read only" : "Quote editor"}>

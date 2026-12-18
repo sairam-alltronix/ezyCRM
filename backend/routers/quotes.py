@@ -47,8 +47,9 @@ def _validated_quote_totals(body: QuoteInput | QuoteRevise):
     return compute_totals(items, body.discount_type, body.discount_value)
 
 
-def _quote_has_award(quote: dict) -> bool:
-    return quote.get("status") == "won" or any(entry.get("status") == "won" for entry in quote.get("history", []))
+def _quote_is_won(quote: dict) -> bool:
+    """Only the current Won state is finalized; a later status change reopens the quote."""
+    return quote.get("status") == "won"
 
 
 async def _quote_conversation_members(doc: dict) -> list[dict]:
@@ -553,7 +554,7 @@ async def email_quote(id: str, user: dict = Depends(current_user)):
 @router.put("/quotes/{id}", response_model=Quote)
 async def update_quote(id: str, body: QuoteInput, user: dict = Depends(current_user)):
     current = await get_or_404("quotes", id, "Quote")
-    if _quote_has_award(current):
+    if _quote_is_won(current):
         raise HTTPException(status_code=409, detail="Awarded quote details are locked and cannot be edited")
     project = await project_or_400(body.project_id) if body.project_id else None
     body.items = _priced(body.items, body)
@@ -605,7 +606,7 @@ async def update_quote(id: str, body: QuoteInput, user: dict = Depends(current_u
 @router.post("/quotes/{id}/convert-to-project", response_model=Quote)
 async def convert_quote_to_project(id: str, body: ProjectConversionInput = ProjectConversionInput()):
     quote = await get_or_404("quotes", id, "Quote")
-    if _quote_has_award(quote):
+    if _quote_is_won(quote):
         raise HTTPException(status_code=409, detail="Awarded quotes cannot be changed")
     if quote.get("project_id"):
         return Quote(**quote)
@@ -799,7 +800,7 @@ async def delete_quote_update(id: str, update_id: str, user: dict = Depends(curr
 async def revise_quote(id: str, body: QuoteRevise):
     """Snapshot the current revision into history and make the new items Rev N+1."""
     doc = await get_or_404("quotes", id, "Quote")
-    if _quote_has_award(doc):
+    if _quote_is_won(doc):
         raise HTTPException(status_code=409, detail="Awarded quotes are locked and cannot be revised")
     body.items = _priced(body.items, body)
     snapshot = QuoteRevision(revision=doc["revision"], items=doc["items"], totals=doc["totals"], usd_rate=doc.get("usd_rate", 0), eur_rate=doc.get("eur_rate", 0), freight_percent=doc.get("freight_percent", 0), duty_percent=doc.get("duty_percent", 0), clearing_percent=doc.get("clearing_percent", 0), discount_type=doc.get("discount_type", "percent"), discount_value=doc.get("discount_value", 0), note="", created_at=doc["updated_at"])
@@ -829,7 +830,7 @@ async def revise_quote(id: str, body: QuoteRevise):
 @router.patch("/quotes/{id}/status", response_model=Quote)
 async def update_quote_status(id: str, body: StatusUpdate):
     quote = await get_or_404("quotes", id, "Quote")
-    has_award = _quote_has_award(quote)
+    has_award = _quote_is_won(quote)
     if has_award:
         if quote.get("status") != "won" or body.status != "lost":
             raise HTTPException(status_code=409, detail="An awarded quote can only be moved to Lost once to record an order cancellation")
@@ -896,6 +897,6 @@ async def lost_reasons():
 @router.delete("/quotes/{id}")
 async def delete_quote(id: str):
     quote = await get_or_404("quotes", id, "Quote")
-    if _quote_has_award(quote):
+    if _quote_is_won(quote):
         raise HTTPException(status_code=409, detail="Awarded quotes are locked and cannot be deleted")
     return await delete_or_404("quotes", id)

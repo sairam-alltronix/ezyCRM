@@ -2,6 +2,7 @@
 
 import logging
 import os
+from contextvars import ContextVar
 from pathlib import Path
 
 from dotenv import load_dotenv
@@ -12,7 +13,123 @@ load_dotenv(Path(__file__).parent.parent / ".env")
 
 mongo_url = os.environ["MONGO_URL"]
 client = AsyncIOMotorClient(mongo_url, serverSelectionTimeoutMS=5000)
-db = client[os.environ["DB_NAME"]]
+BASE_DB_NAME = os.environ["DB_NAME"]
+base_db = client[BASE_DB_NAME]
+_tenant_database_name: ContextVar[str | None] = ContextVar("tenant_database_name", default=None)
+_tenant_id: ContextVar[str | None] = ContextVar("tenant_id", default=None)
+
+# User identities, sessions and subscriptions live centrally. All operational CRM
+# collections are resolved from the authenticated tenant's own Mongo database.
+GLOBAL_COLLECTIONS = {
+    "users", "sessions", "platform_sessions", "login_attempts", "activation_tokens", "password_reset_tokens",
+    "signup_requests", "google_oauth_states", "tenants",
+}
+
+
+class TenantDatabaseProxy:
+    def __getattr__(self, collection_name: str):
+        if collection_name.startswith("_"):
+            raise AttributeError(collection_name)
+        if collection_name == "users":
+            return TenantScopedCollection(base_db.users, _tenant_id.get())
+        if collection_name in GLOBAL_COLLECTIONS or _tenant_database_name.get() is None:
+            return getattr(base_db, collection_name)
+        return getattr(client[_tenant_database_name.get()], collection_name)
+
+    def __getitem__(self, collection_name: str):
+        return getattr(self, collection_name)
+
+
+db = TenantDatabaseProxy()
+
+
+class TenantScopedCollection:
+    """Apply the active tenant boundary to canonical, centrally stored accounts."""
+    def __init__(self, collection, tenant_id: str | None):
+        self._collection = collection
+        self._tenant_id = tenant_id
+
+    def _query(self, query=None):
+        query = dict(query or {})
+        if self._tenant_id is None:
+            return query
+        if query.get("tenant_id") == self._tenant_id:
+            return query
+        return {"$and": [query, {"tenant_id": self._tenant_id}]}
+
+    def _document(self, document):
+        row = dict(document)
+        if self._tenant_id is not None:
+            row["tenant_id"] = self._tenant_id
+        return row
+
+    def find(self, filter=None, *args, **kwargs):
+        return self._collection.find(self._query(filter), *args, **kwargs)
+
+    async def find_one(self, filter=None, *args, **kwargs):
+        return await self._collection.find_one(self._query(filter), *args, **kwargs)
+
+    async def count_documents(self, filter, *args, **kwargs):
+        return await self._collection.count_documents(self._query(filter), *args, **kwargs)
+
+    async def insert_one(self, document, *args, **kwargs):
+        return await self._collection.insert_one(self._document(document), *args, **kwargs)
+
+    async def insert_many(self, documents, *args, **kwargs):
+        return await self._collection.insert_many([self._document(document) for document in documents], *args, **kwargs)
+
+    async def update_one(self, filter, update, *args, **kwargs):
+        return await self._collection.update_one(self._query(filter), update, *args, **kwargs)
+
+    async def update_many(self, filter, update, *args, **kwargs):
+        return await self._collection.update_many(self._query(filter), update, *args, **kwargs)
+
+    async def replace_one(self, filter, replacement, *args, **kwargs):
+        return await self._collection.replace_one(self._query(filter), self._document(replacement), *args, **kwargs)
+
+    async def delete_one(self, filter, *args, **kwargs):
+        return await self._collection.delete_one(self._query(filter), *args, **kwargs)
+
+    async def delete_many(self, filter, *args, **kwargs):
+        return await self._collection.delete_many(self._query(filter), *args, **kwargs)
+
+    async def find_one_and_update(self, filter, update, *args, **kwargs):
+        return await self._collection.find_one_and_update(self._query(filter), update, *args, **kwargs)
+
+    async def find_one_and_delete(self, filter, *args, **kwargs):
+        return await self._collection.find_one_and_delete(self._query(filter), *args, **kwargs)
+
+    async def distinct(self, key, filter=None, *args, **kwargs):
+        return await self._collection.distinct(key, self._query(filter), *args, **kwargs)
+
+    def aggregate(self, pipeline, *args, **kwargs):
+        if self._tenant_id is None:
+            return self._collection.aggregate(pipeline, *args, **kwargs)
+        return self._collection.aggregate([{"$match": {"tenant_id": self._tenant_id}}, *pipeline], *args, **kwargs)
+
+
+def set_tenant_database(name: str | None, tenant_id: str | None = None):
+    database_token = _tenant_database_name.set(name)
+    tenant_token = _tenant_id.set(tenant_id)
+    return database_token, tenant_token
+
+
+def reset_tenant_database(tokens) -> None:
+    database_token, tenant_token = tokens
+    _tenant_database_name.reset(database_token)
+    _tenant_id.reset(tenant_token)
+
+
+def current_database():
+    name = _tenant_database_name.get()
+    return client[name] if name else base_db
+
+
+def tenant_database_name(tenant_id: str) -> str:
+    # Tenant ids are UUIDs generated by the platform. Keep the database name
+    # independent of user-supplied company names and slugs.
+    safe_id = "".join(character for character in tenant_id if character.isalnum() or character == "-")
+    return f"{BASE_DB_NAME}_tenant_{safe_id}"
 
 logger = logging.getLogger(__name__)
 
@@ -48,6 +165,15 @@ INDEXES["brands"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
     IndexModel([("owner_id", ASCENDING)], name="owner_scope"),
     IndexModel([("owner_id", ASCENDING), ("name_key", ASCENDING)], name="brand_name_unique", unique=True),
+]
+INDEXES["vendors"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("name_key", ASCENDING)], name="vendor_name_unique", unique=True),
+    IndexModel([("short_name_key", ASCENDING)], name="vendor_short_name_unique", unique=True),
+]
+INDEXES["product_categories"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("name_key", ASCENDING)], name="product_category_name_unique", unique=True),
 ]
 INDEXES["customers"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
@@ -86,12 +212,18 @@ INDEXES["users"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
     IndexModel([("manager_id", ASCENDING), ("role", ASCENDING)], name="manager_team"),
     IndexModel([("email", ASCENDING)], name="email_unique", unique=True),
+    IndexModel([("tenant_id", ASCENDING), ("role", ASCENDING)], name="tenant_role"),
     IndexModel(
         [("_initial_admin", ASCENDING)],
         name="initial_admin_once",
         unique=True,
         partialFilterExpression={"_initial_admin": True},
     ),
+]
+INDEXES["tenants"] = [
+    IndexModel([("id", ASCENDING)], name="id", unique=True),
+    IndexModel([("name_key", ASCENDING)], name="tenant_name_unique", unique=True),
+    IndexModel([("status", ASCENDING), ("created_at", DESCENDING)], name="tenant_status_created"),
 ]
 INDEXES["audit_logs"] = [
     IndexModel([("id", ASCENDING)], name="id", unique=True),
@@ -105,6 +237,11 @@ INDEXES["recycle_bin"] = [
     IndexModel([("expires_at", ASCENDING)], name="expires_at"),
 ]
 INDEXES["sessions"] = [
+    IndexModel([("token_hash", ASCENDING)], name="token_hash_unique", unique=True),
+    IndexModel([("expires_at", ASCENDING)], name="session_expiry", expireAfterSeconds=0),
+    IndexModel([("user_id", ASCENDING)], name="user_sessions"),
+]
+INDEXES["platform_sessions"] = [
     IndexModel([("token_hash", ASCENDING)], name="token_hash_unique", unique=True),
     IndexModel([("expires_at", ASCENDING)], name="session_expiry", expireAfterSeconds=0),
     IndexModel([("user_id", ASCENDING)], name="user_sessions"),
@@ -146,19 +283,21 @@ INDEXES["ai_usage"] = [
 ]
 
 
-async def ensure_indexes() -> None:
+async def ensure_indexes(database=None) -> None:
+    # PyMongo/Motor Database objects intentionally reject truth-value checks.
+    target = database if database is not None else db
     # Allow multiple customer/contact records under the same company and division.
     try:
-        existing_customer_indexes = await db.customers.index_information()
+        existing_customer_indexes = await target.customers.index_information()
         if "customer_company_unique" in existing_customer_indexes:
-            await db.customers.drop_index("customer_company_unique")
+            await target.customers.drop_index("customer_company_unique")
     except Exception as exc:
         logger.error("ensure_indexes(customers.legacy_company_unique): %s", exc)
     for collection, models in INDEXES.items():
         for model in models:  # one at a time so a bad spec skips only itself
             try:
                 name = model.document["name"]
-                existing = await db[collection].index_information()
+                existing = await target[collection].index_information()
                 if name in existing:
                     old_index = existing[name]
                     old_key = list(old_index.get("key", []))
@@ -176,7 +315,7 @@ async def ensure_indexes() -> None:
                     )
                     if old_key != new_key or not options_match:
                         logger.info("ensure_indexes(%s.%s): rebuilding index to match configured key/options", collection, name)
-                        await db[collection].drop_index(name)
-                await db[collection].create_indexes([model])
+                        await target[collection].drop_index(name)
+                await target[collection].create_indexes([model])
             except Exception as exc:  # never block boot on an index; the log line names what to fix
                 logger.error("ensure_indexes(%s.%s): %s", collection, model.document["name"], exc)

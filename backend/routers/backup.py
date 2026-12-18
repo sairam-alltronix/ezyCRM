@@ -12,7 +12,7 @@ from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 
 from lib.auth import admin_user
 from lib.crud import record_audit
-from lib.db import db
+from lib.db import db, current_database
 
 router = APIRouter(tags=["backup"], dependencies=[Depends(admin_user)])
 
@@ -29,6 +29,8 @@ BACKUP_COLLECTIONS = (
     "reminders",
     "customers",
     "brands",
+    "vendors",
+    "product_categories",
     "products",
     "attachments",
     "recycle_bin",
@@ -41,7 +43,7 @@ MAX_BACKUP_SIZE = 512 * 1024 * 1024
 RESTORE_CONFIRMATION = "RESTORE ALL CRM DATA"
 def _gridfs_bucket() -> AsyncIOMotorGridFSBucket:
     # Construct lazily after the app's async event loop is running.
-    return AsyncIOMotorGridFSBucket(db, bucket_name="crm_files")
+    return AsyncIOMotorGridFSBucket(current_database(), bucket_name="crm_files")
 
 
 async def _export_collection(name: str) -> list[dict[str, Any]]:

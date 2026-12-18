@@ -139,7 +139,7 @@ export default function Leads() {
                 </TableCell>
                 <TableCell className="max-w-[105px] truncate text-sm text-muted-foreground" title={l.segment}>{l.segment || "—"}</TableCell>
                 <TableCell className="max-w-[145px] truncate text-sm text-muted-foreground" title={l.requirement}>{l.requirement || "—"}</TableCell>
-                <TableCell className="max-w-[90px] truncate text-sm" title={l.source}>{l.source || "—"}</TableCell>
+                <TableCell className="max-w-[150px] truncate text-sm" title={l.expo_event_name ? `${l.source}: ${l.expo_event_name} · ${fmtDate(l.expo_event_date)}` : l.source}>{l.expo_event_name ? `${l.source}: ${l.expo_event_name}` : l.source || "—"}</TableCell>
                 <TableCell className="max-w-[105px] truncate text-right font-mono text-xs text-inr tabular" title={inr(l.estimated_value)}>{inr(l.estimated_value)}</TableCell>
                 <TableCell className="font-mono text-xs">{fmtDate(l.follow_up_date)}</TableCell>
                 <TableCell>

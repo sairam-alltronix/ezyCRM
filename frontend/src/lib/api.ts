@@ -2,6 +2,20 @@
 // same code works in dev (Vite proxies /api → :8001) and behind a single origin in prod.
 const BASE = "/api";
 
+function redirectForUnauthorized(path: string): void {
+  if (path.startsWith("/auth/") || path.startsWith("/platform/auth/")) return;
+  if (path.startsWith("/platform/")) {
+    window.location.assign("/platform-login");
+    return;
+  }
+  const queryWorkspaceId = new URLSearchParams(window.location.search).get("workspace");
+  const routeWorkspaceId = window.location.pathname.match(/^\/workspace\/([^/]+)\/login$/)?.[1];
+  const workspaceId = queryWorkspaceId || (routeWorkspaceId ? decodeURIComponent(routeWorkspaceId) : "");
+  window.location.assign(workspaceId
+    ? `/workspace/${encodeURIComponent(workspaceId)}/login`
+    : "/login");
+}
+
 // Fields are declared, not constructor parameter properties: tsconfig sets
 // erasableSyntaxOnly, which rejects `constructor(readonly status: number)`.
 export class ApiError extends Error {
@@ -22,7 +36,9 @@ async function request<T>(method: string, path: string, body?: JsonBody): Promis
   // Auth rides the httpOnly session cookie automatically — never add auth headers here.
   const res = await fetch(`${BASE}${path}`, {
     method,
-    credentials: "same-origin",
+    credentials: "include",
+    // Never reuse a cached signed-out session response immediately after login.
+    cache: "no-store",
     headers: body === undefined ? undefined : { "Content-Type": "application/json" },
     body: body === undefined ? undefined : JSON.stringify(body),
   });
@@ -30,9 +46,7 @@ async function request<T>(method: string, path: string, body?: JsonBody): Promis
   // FastAPI reports request-validation failures as 422 with a {detail: [...]} body.
   if (!res.ok) {
     const errBody = await res.json().catch(() => null);
-    if (res.status === 401 && !path.startsWith("/auth/")) {
-      window.location.assign("/login");
-    }
+    if (res.status === 401) redirectForUnauthorized(path);
     throw new ApiError(res.status, errBody);
   }
 
@@ -56,10 +70,10 @@ export async function apiUpload<T>(path: string, file: File): Promise<T> {
 }
 
 export async function apiSubmitForm<T>(path: string, form: FormData): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { method: "POST", credentials: "same-origin", body: form });
+  const res = await fetch(`${BASE}${path}`, { method: "POST", credentials: "include", body: form, cache: "no-store" });
   if (!res.ok) {
     const errBody = await res.json().catch(() => null);
-    if (res.status === 401) window.location.assign("/login");
+    if (res.status === 401) redirectForUnauthorized(path);
     throw new ApiError(res.status, errBody);
   }
   return (await res.json()) as T;
@@ -80,7 +94,7 @@ export async function downloadExcel(filename: string, sheets: ExcelSheetData[]):
   });
   if (!res.ok) {
     const body = await res.json().catch(() => null);
-    if (res.status === 401) window.location.assign("/login");
+    if (res.status === 401) redirectForUnauthorized("/reports/export-excel");
     throw new ApiError(res.status, body);
   }
   const blob = await res.blob();

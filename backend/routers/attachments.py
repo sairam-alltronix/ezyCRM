@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 
 from lib.crud import record_audit, scoped_query
-from lib.db import db
+from lib.db import db, current_database
 
 router = APIRouter(tags=["attachments"])
 MAX_FILE_SIZE = 15 * 1024 * 1024
@@ -35,7 +35,7 @@ ENTITY_COLLECTIONS = {
 def _gridfs_bucket() -> AsyncIOMotorGridFSBucket:
     # Build the bucket inside the active async request loop. Creating it during
     # module import binds Motor's client to a different event loop under Uvicorn.
-    return AsyncIOMotorGridFSBucket(db, bucket_name="crm_files")
+    return AsyncIOMotorGridFSBucket(current_database(), bucket_name="crm_files")
 
 
 async def _entity(entity_type: str, entity_id: str) -> tuple[dict, str]:

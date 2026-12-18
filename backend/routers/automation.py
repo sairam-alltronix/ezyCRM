@@ -7,6 +7,7 @@ from pymongo.errors import DuplicateKeyError
 
 from lib.auth import admin_user, current_user
 from lib.db import db
+from lib.db import base_db, set_tenant_database, reset_tenant_database
 from lib.task_notifications import notify_task_assigned
 from lib.dates import today_iso
 from lib.crud import record_audit
@@ -209,18 +210,27 @@ async def run_now():
 
 async def automation_loop():
     while True:
-        try:
-            await run_automation()
-        except Exception:
-            import logging
-            logging.getLogger(__name__).exception("Scheduled task automation failed")
-        try:
-            from lib.recycle_bin import purge_expired_items
-            purged = await purge_expired_items()
-            if purged:
-                import logging
-                logging.getLogger(__name__).info("Recycle bin purged %s expired item(s)", purged)
-        except Exception:
-            import logging
-            logging.getLogger(__name__).exception("Recycle bin cleanup failed")
+        tenants = await base_db.tenants.find({"status": {"$in": ["active", "trial"]}}, {"_id": 0, "database_name": 1, "id": 1}).to_list(5000)
+        if not tenants:
+            tenants = [{"database_name": None, "id": "legacy"}]
+        for tenant in tenants:
+            token = set_tenant_database(tenant.get("database_name"), tenant.get("id")) if tenant.get("database_name") else None
+            try:
+                try:
+                    await run_automation()
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("Scheduled task automation failed for tenant %s", tenant["id"])
+                try:
+                    from lib.recycle_bin import purge_expired_items
+                    purged = await purge_expired_items()
+                    if purged:
+                        import logging
+                        logging.getLogger(__name__).info("Recycle bin purged %s item(s) for tenant %s", purged, tenant["id"])
+                except Exception:
+                    import logging
+                    logging.getLogger(__name__).exception("Recycle bin cleanup failed for tenant %s", tenant["id"])
+            finally:
+                if token is not None:
+                    reset_tenant_database(token)
         await asyncio.sleep(15 * 60)

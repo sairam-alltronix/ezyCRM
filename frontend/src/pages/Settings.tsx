@@ -1,11 +1,11 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Building2, Database, Download, Mail, PlugZap, Plus, Save, SlidersHorizontal, Trash2, Bell, Archive, Sparkles } from "lucide-react";
+import { Building2, Database, Download, Mail, PlugZap, Plus, Save, SlidersHorizontal, Trash2, Bell, Archive, Sparkles, Tags, Boxes } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { apiGet, apiPatch, apiPut, apiSubmitForm } from "@/lib/api";
-import type { CompanySettings, SettingsOut, UserPublic } from "@/lib/types";
+import { apiGet, apiPatch, apiPost, apiPut, apiSubmitForm } from "@/lib/api";
+import type { CompanySettings, SettingsOut, UserPublic, Vendor, VendorInput, ProductCategory } from "@/lib/types";
 import { toast } from "sonner";
 import { useCrmMutation } from "@/lib/format";
 import { EmptyState, Field, PageHeader, Panel } from "@/components/Field";
@@ -14,6 +14,46 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { IntegrationSettings } from "@/components/IntegrationSettings";
 import { TaskAutomationSettings } from "@/components/TaskAutomationSettings";
 import AISettings from "@/components/AISettings";
+
+function VendorSettings() {
+  const vendors = useQuery({ queryKey: ["vendors"], queryFn: () => apiGet<Vendor[]>("/vendors") });
+  const [name, setName] = useState("");
+  const [shortName, setShortName] = useState("");
+  const add = useCrmMutation((body: VendorInput) => apiPost<Vendor>("/vendors", body), {
+    success: "Vendor added",
+    onSuccess: () => { setName(""); setShortName(""); },
+  });
+  const entries = vendors.data ?? [];
+  return <Panel className="grid content-start gap-4 p-5 sm:p-6" data-testid="settings-vendors">
+    <div><h2 className="text-base font-semibold">Product vendors</h2><p className="mt-1 text-xs text-muted-foreground">Create vendor names and short names used to generate internal accessory part numbers.</p></div>
+    <div className="grid gap-3 sm:grid-cols-[1fr_180px_auto] sm:items-end">
+      <Field label="Vendor name *"><Input required maxLength={200} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. Aetina Corporation" data-testid="settings-vendor-name" /></Field>
+      <Field label="Short name *"><Input required maxLength={16} pattern="[A-Za-z0-9]+" value={shortName} onChange={(event) => setShortName(event.target.value.replace(/[^A-Za-z0-9]/g, "").toUpperCase())} placeholder="e.g. AET" data-testid="settings-vendor-short-name" /></Field>
+      <Button type="button" disabled={!name.trim() || shortName.trim().length < 2 || add.isPending} onClick={() => add.mutate({ name: name.trim(), short_name: shortName.trim().toUpperCase() })} data-testid="settings-vendor-add">{add.isPending ? "Saving…" : "Add vendor"}</Button>
+    </div>
+    <div className="divide-y divide-border rounded-lg border border-border" data-testid="settings-vendor-list">
+      {vendors.isLoading ? <p className="p-3 text-sm text-muted-foreground">Loading vendors…</p> : entries.length ? entries.map((vendor) => <div key={vendor.id} className="flex items-center justify-between gap-3 px-3 py-2.5 text-sm"><span>{vendor.name}</span><span className="rounded-md bg-muted px-2 py-1 font-mono text-xs">{vendor.short_name}</span></div>) : <p className="p-3 text-sm text-muted-foreground">No vendors yet. Add one to create internal accessory PNs.</p>}
+    </div>
+  </Panel>;
+}
+
+function ProductCategorySettings() {
+  const categories = useQuery({ queryKey: ["product-categories"], queryFn: () => apiGet<ProductCategory[]>("/product-categories") });
+  const [name, setName] = useState("");
+  const add = useCrmMutation((body: { name: string }) => apiPost<ProductCategory>("/product-categories", body), {
+    success: "Product category added",
+    onSuccess: () => setName(""),
+  });
+  const entries = categories.data ?? [];
+  return <Panel className="grid content-start gap-4 p-5 sm:p-6" data-testid="settings-product-categories">
+    <div><h2 className="text-base font-semibold">Internal PN product categories</h2><p className="mt-1 text-xs text-muted-foreground">These categories appear in the Product Master internal PN form and become a segment in the generated Company PN.</p></div>
+    <div className="grid gap-3 sm:grid-cols-[1fr_auto] sm:items-end">
+      <Field label="Category name *"><Input required maxLength={80} value={name} onChange={(event) => setName(event.target.value)} placeholder="e.g. RAM" data-testid="settings-product-category-name" /></Field>
+      <Button type="button" disabled={!name.trim() || add.isPending} onClick={() => add.mutate({ name: name.trim() })} data-testid="settings-product-category-add">{add.isPending ? "Saving…" : "Add category"}</Button>
+    </div>
+    <div className="flex flex-wrap gap-2" data-testid="settings-product-category-list">{categories.isLoading ? <span className="text-sm text-muted-foreground">Loading categories…</span> : entries.length ? entries.map((category) => <span key={category.id} className="rounded-full border border-border bg-muted/30 px-3 py-1.5 text-sm">{category.name}</span>) : <span className="text-sm text-muted-foreground">No categories yet. Add categories such as RAM, SSD, or Cable.</span>}</div>
+  </Panel>;
+}
 
 function SettingsSection({ title, description, icon, children, testId, id }: {
   title: string;
@@ -111,6 +151,8 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
     { id: "ai", label: "AI assistance", detail: "Optional AI access and personal keys", icon: <Sparkles className="size-4" />, subsections: [{ id: "ai-access", label: "AI access and keys" }] },
     ...(isDirector ? [
       { id: "integrations", label: "Integrations", detail: "SMTP, Calendar and website leads", icon: <PlugZap className="size-4" />, subsections: [{ id: "integration-smtp", label: "SMTP email" }, { id: "integration-elementor", label: "Website enquiries" }, { id: "integration-calendar", label: "Google Calendar" }] },
+      { id: "vendors", label: "Vendors", detail: "Supplier names and PN short names", icon: <Tags className="size-4" /> },
+      { id: "product-categories", label: "Product categories", detail: "Internal PN category values", icon: <Boxes className="size-4" /> },
       { id: "recycle-bin", label: "Recycle bin", detail: "Deleted record retention", icon: <Archive className="size-4" />, subsections: [{ id: "recycle-retention", label: "Retention period" }] },
       { id: "backup", label: "Backup & recovery", detail: "Download or restore CRM data", icon: <Database className="size-4" />, subsections: [{ id: "backup-download", label: "Download backup" }, { id: "backup-restore", label: "Restore backup" }] },
     ] : []),
@@ -439,6 +481,8 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
       </Panel>
       </div>
       </SettingsSection>}
+      {activeSection === "vendors" && isDirector && <SettingsSection id="settings-section-vendors" title="Vendors" description="Maintain vendor names and short codes used for automatic internal accessory part numbers." icon={<Tags className="size-4" />} testId="settings-section-vendors"><VendorSettings /></SettingsSection>}
+      {activeSection === "product-categories" && isDirector && <SettingsSection id="settings-section-product-categories" title="Product categories" description="Manage category choices used to generate Internal PNs." icon={<Boxes className="size-4" />} testId="settings-section-product-categories"><ProductCategorySettings /></SettingsSection>}
       {activeSection === "ai" && <SettingsSection id="settings-section-ai" title="AI assistance" description="AI is optional. EzyCRM’s existing rule-based intelligence keeps working when provider AI is off." icon={<Sparkles className="size-4" />} testId="settings-section-ai"><AISettings /></SettingsSection>}
       {activeSection === "backup" && isDirector && <SettingsSection id="settings-section-backup" title="Backup and recovery" description="Download a backup or validate and restore CRM data." icon={<Database className="size-4" />} testId="settings-section-backup">
       <Panel id="backup-download" className="grid min-w-0 gap-4 p-5 sm:p-6" testId="settings-backup-panel">
@@ -465,7 +509,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
           </>}
         </Panel>
       </SettingsSection>}
-      <div className={`sticky bottom-0 z-10 flex justify-between gap-3 rounded-xl border border-border bg-background/95 p-3 pr-14 shadow-lg backdrop-blur ${activeSection === "integrations" ? "hidden" : ""}`}>
+      <div className={`sticky bottom-0 z-10 flex justify-between gap-3 rounded-xl border border-border bg-background/95 p-3 pr-14 shadow-lg backdrop-blur ${activeSection === "integrations" || activeSection === "vendors" || activeSection === "product-categories" ? "hidden" : ""}`}>
         <span className="hidden self-center text-xs text-muted-foreground sm:block">Changes apply across your EzyCRM workspace.</span>
         <Button type="submit" data-testid="settings-save-button" disabled={m.isPending}>
           <Save className="size-4" /> {m.isPending ? "Saving…" : "Save settings"}

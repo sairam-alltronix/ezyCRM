@@ -5,7 +5,7 @@ import { Printer } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Letterhead } from "@/components/Letterhead";
 import { apiGet } from "@/lib/api";
-import type { ProjectDetail, Quote, QuotePricingIntelligence, OperationalSettings, UserPublic } from "@/lib/types";
+import type { ProjectDetail, Product, Quote, QuotePricingIntelligence, OperationalSettings, UserPublic } from "@/lib/types";
 import { amountInWords, fmtDate } from "@/lib/format";
 import { useAuth } from "@/lib/auth";
 import { QuotePriceHistoryDialog } from "@/components/QuotePriceHistoryDialog";
@@ -37,6 +37,11 @@ export default function PrintQuote() {
   const [printView, setPrintView] = useState<"customer" | "internal">("customer");
   const settings = useQuery({ queryKey: ["operational-settings"], queryFn: () => apiGet<OperationalSettings>("/operational-settings") });
   const quoteQ = useQuery({ queryKey: ["quote", id], queryFn: () => apiGet<Quote>(`/quotes/${id}`) });
+  const productsQ = useQuery({
+    queryKey: ["products"],
+    queryFn: () => apiGet<Product[]>("/products"),
+    enabled: printView === "internal" && !!quoteQ.data,
+  });
   const pricingIntelligence = useQuery({
     queryKey: ["quote-pricing-intelligence", id],
     queryFn: () => apiGet<QuotePricingIntelligence>(`/quotes/${id}/pricing-intelligence`),
@@ -160,7 +165,7 @@ export default function PrintQuote() {
             </div>
             {p && <Button type="button" size="sm" variant={showProjectPlan ? "default" : "outline"} aria-pressed={showProjectPlan} data-testid="print-toggle-project-plan" onClick={() => setShowProjectPlan((visible) => !visible)}>{showProjectPlan ? "Project plan included" : "Include project plan"}</Button>}
           </div>}
-          <Button className="shrink-0" data-testid="print-button" onClick={printQuote} disabled={!quote || (!bomOnly && pricingIntelligence.isLoading)}>
+          <Button className="shrink-0" data-testid="print-button" onClick={printQuote} disabled={!quote || (!bomOnly && pricingIntelligence.isLoading) || (printView === "internal" && productsQ.isLoading)}>
             <Printer className="size-4" /> Print / Save PDF
           </Button>
         </div>
@@ -267,7 +272,10 @@ export default function PrintQuote() {
               <div className="overflow-x-auto">
                 <table className="w-full border-collapse text-[9px]" data-testid="sales-order-items-table">
                   <thead><tr><Head>S.No</Head><Head className="text-left">Model No</Head><Head className="text-left">Part No</Head><Head>HSN Code</Head><Head className="text-left">Product / description</Head><Head className="text-left">Lead time</Head><Head className="text-right">Qty</Head><Head>UOM</Head><Head className="text-right">Quote rate (INR)</Head><Head>GST</Head><Head className="text-right">Quoted line subtotal (INR)</Head><Head>Cost currency</Head><Head className="text-right">Cost / unit</Head><Head className="text-right">Extended cost</Head></tr></thead>
-                  <tbody>{quote.items.map((item, index) => <>
+                  <tbody>{quote.items.map((item, index) => {
+                    const catalogProduct = item.product_id ? productsQ.data?.find((product) => product.id === item.product_id) : undefined;
+                    const vendorDetails = catalogProduct?.is_internal_accessory ? catalogProduct : undefined;
+                    return <Fragment key={`prep-item-${index}`}>
                     <tr key={`item-${index}`} className="internal-break">
                       <Cell className="text-center">{index + 1}</Cell><Cell className="font-mono">{item.model_no || "—"}</Cell><Cell className="font-mono">{item.part_number || "—"}</Cell><Cell className="font-mono">{item.hsn || "—"}</Cell><Cell>{item.brand && <><strong>{item.brand}</strong><br /></>}{item.product}</Cell><Cell>{leadTimeInWeeks(item.lead_time)}</Cell><Cell className="text-right">{item.qty}</Cell><Cell className="text-center">{item.unit || "Nos"}</Cell><Cell className="text-right font-mono">{n2(item.unit_price)}</Cell><Cell className="text-center">{item.tax_percent}%</Cell><Cell className="text-right font-mono">{n2(item.qty * item.unit_price)}</Cell><Cell className="text-center font-mono">{item.cost_currency}</Cell><Cell className="text-right font-mono">{currencyAmount(item.cost_price, item.cost_currency)}</Cell><Cell className="text-right font-mono">{currencyAmount(item.cost_price * item.qty, item.cost_currency)}</Cell>
                     </tr>
@@ -278,7 +286,9 @@ export default function PrintQuote() {
                         return <tr key={componentIndex}><Cell>{component.model_no || "—"} / {component.part_number || "—"}</Cell><Cell>{component.brand ? `${component.brand} · ` : ""}{component.product}</Cell><Cell>{leadTimeInWeeks(component.lead_time)}</Cell><Cell className="text-right">{component.qty} {component.unit}</Cell><Cell className="text-right">{required} {component.unit}</Cell><Cell className="text-center font-mono">{component.cost_currency}</Cell><Cell className="text-right font-mono">{currencyAmount(component.cost_price, component.cost_currency)}</Cell><Cell className="text-right font-mono">{currencyAmount(component.cost_price * required, component.cost_currency)}</Cell></tr>;
                       })}</tbody></table>
                     </td></tr>}
-                  </>)}
+                    {vendorDetails && <tr key={`vendor-${index}`} className="internal-break bg-violet-50/60" data-testid="purchase-preparation-vendor-details"><td colSpan={14} className="border border-slate-400 px-3 py-2"><div className="mb-1 font-semibold uppercase tracking-wide text-violet-800">Supplier details · {vendorDetails.category || "Internal PN"}</div><div className="grid grid-cols-2 gap-x-6 gap-y-1 sm:grid-cols-3"><div><span className="text-slate-500">Vendor:</span> {vendorDetails.vendor_name || "—"}{vendorDetails.vendor_short_name ? ` (${vendorDetails.vendor_short_name})` : ""}</div><div><span className="text-slate-500">Vendor part no:</span> {vendorDetails.vendor_part_no || "—"}</div><div><span className="text-slate-500">Vendor price:</span> {currencyAmount(vendorDetails.vendor_price, vendorDetails.cost_currency)} / {vendorDetails.unit}</div><div><span className="text-slate-500">Vendor lead time:</span> {leadTimeInWeeks(vendorDetails.vendor_lead_time)}</div><div><span className="text-slate-500">MOQ:</span> {vendorDetails.moq ?? "—"}</div><div><span className="text-slate-500">Quote valid until:</span> {vendorDetails.quote_validity ? fmtDate(vendorDetails.quote_validity) : "—"}</div></div></td></tr>}
+                    </Fragment>;
+                  })}
                   <tr className="bg-slate-100 font-semibold"><td colSpan={10} className="border border-slate-400 px-2 py-2 text-right">Quote total (incl GST)</td><Cell className="text-right font-mono">₹ {n2(grand)}</Cell><td colSpan={3} className="border border-slate-400 px-2 py-2 text-right">Top-level cost lines shown above; BOM components are supporting detail.</td></tr>
                 </tbody></table>
               </div>

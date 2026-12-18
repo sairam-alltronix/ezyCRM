@@ -35,6 +35,8 @@ const PrintCustomerReport = lazy(() => import("@/pages/PrintCustomerReport"));
 const PrintCompanyReport = lazy(() => import("@/pages/PrintCompanyReport"));
 const PrintRMA = lazy(() => import("@/pages/PrintRMA"));
 const RecycleBin = lazy(() => import("@/pages/RecycleBin"));
+const PlatformAccess = lazy(() => import("@/components/PlatformAccess"));
+const WorkspaceLogin = lazy(() => import("@/pages/WorkspaceLogin"));
 import { AuthProvider } from "@/lib/auth";
 import { ThemeProvider } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
@@ -45,12 +47,10 @@ function TeamRoute({ children }: { children: ReactNode }) {
 }
 
 // One <Route> per page in src/pages; BrowserRouter already wraps this in main.tsx.
-export default function App() {
-  return (
-    <ThemeProvider>
-      <AuthProvider>
-        <Suspense fallback={<main className="grid min-h-[50vh] place-items-center p-6 text-sm text-muted-foreground" role="status">Loading workspace…</main>}>
-        <Routes>
+function WorkspaceApp() {
+  return <AuthProvider>
+    <Suspense fallback={<main className="grid min-h-[50vh] place-items-center p-6 text-sm text-muted-foreground" role="status">Loading workspace?</main>}>
+      <Routes>
         <Route element={<AppShell />}>
           <Route path="/" element={<Dashboard />} />
           <Route path="/analytics" element={<Analytics />} />
@@ -90,10 +90,22 @@ export default function App() {
         <Route path="/print/rma/:id" element={<PrintRMA />} />
         <Route path="/print/projects" element={<PrintProjectsReport />} />
         <Route path="/print/leads" element={<PrintLeadsReport />} />
-        </Routes>
-        </Suspense>
-        <Toaster richColors />
-      </AuthProvider>
-    </ThemeProvider>
-  );
+      </Routes>
+    </Suspense>
+  </AuthProvider>;
+}
+
+// Platform sign-in stays isolated from workspace authentication and uses its own cookie.
+export default function App() {
+  return <ThemeProvider>
+    <Suspense fallback={<main className="grid min-h-screen place-items-center p-6 text-sm text-muted-foreground" role="status">Loading EzyCRM?</main>}>
+      <Routes>
+        <Route path="/platform-login" element={<PlatformAccess/>}/>
+        <Route path="/platform-admin" element={<PlatformAccess/>}/>
+        <Route path="/workspace/:tenantId/login" element={<WorkspaceLogin/>}/>
+        <Route path="/*" element={<WorkspaceApp/>}/>
+      </Routes>
+    </Suspense>
+    <Toaster richColors />
+  </ThemeProvider>;
 }

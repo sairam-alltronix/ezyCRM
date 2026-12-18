@@ -10,7 +10,7 @@ from motor.motor_asyncio import AsyncIOMotorGridFSBucket
 from pymongo.errors import DuplicateKeyError
 
 from lib.crud import _entity_label, record_audit, scoped_query
-from lib.db import db
+from lib.db import db, current_database
 
 
 RECYCLEABLE_COLLECTIONS = {
@@ -130,7 +130,7 @@ async def _purge_item(item: dict[str, Any]) -> None:
         file_id = (item.get("snapshot") or {}).get("file_id")
         if file_id:
             try:
-                await AsyncIOMotorGridFSBucket(db).delete(ObjectId(file_id))
+                await AsyncIOMotorGridFSBucket(current_database(), bucket_name="crm_files").delete(ObjectId(file_id))
             except Exception:
                 # GridFS may already be missing the payload; remove the expired metadata regardless.
                 pass

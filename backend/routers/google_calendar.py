@@ -10,12 +10,12 @@ from zoneinfo import ZoneInfo
 
 import httpx
 from cryptography.fernet import Fernet, InvalidToken
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import RedirectResponse
 
 from lib.auth import current_user
 from lib.configuration import load_integration_config
-from lib.db import db
+from lib.db import db, base_db, set_tenant_database, reset_tenant_database
 
 router = APIRouter(tags=["Google Calendar"])
 oauth_callback_router = APIRouter(tags=["Google Calendar OAuth"])
@@ -71,7 +71,7 @@ async def google_calendar_status(user: dict = Depends(current_user)):
 
 
 @router.get("/calendar/google/connect")
-async def google_calendar_connect(user: dict = Depends(current_user)):
+async def google_calendar_connect(request: Request, user: dict = Depends(current_user)):
     config = await _oauth_config()
     if not _configured(config):
         raise HTTPException(status_code=503, detail="Ask your Director to configure Google Calendar in Settings")
@@ -79,6 +79,8 @@ async def google_calendar_connect(user: dict = Depends(current_user)):
     await db.google_oauth_states.insert_one({
         "state_hash": _state_hash(state),
         "user_id": user["id"],
+        "tenant_id": user.get("tenant_id"),
+        "tenant_database": request.state.tenant.get("database_name") if getattr(request.state, "tenant", None) else None,
         "expires_at": datetime.now(timezone.utc) + timedelta(minutes=10),
     })
     query = urlencode({
@@ -178,14 +180,25 @@ async def sync_reminder_calendar(reminder: dict, user_id: str, *, remove: bool =
     return updates
 
 
-@oauth_callback_router.get("/calendar/google/callback")
-async def google_calendar_callback(
-    state: str, code: str | None = None, error: str | None = None,
-):
-    state_record = await db.google_oauth_states.find_one_and_delete({
+async def bind_oauth_tenant(state: str):
+    state_record = await base_db.google_oauth_states.find_one_and_delete({
         "state_hash": _state_hash(state),
         "expires_at": {"$gt": datetime.now(timezone.utc)},
     })
+    database_name = state_record.get("tenant_database") if state_record else None
+    token = set_tenant_database(database_name, state_record.get("tenant_id")) if database_name else None
+    try:
+        yield state_record
+    finally:
+        if token is not None:
+            reset_tenant_database(token)
+
+
+@oauth_callback_router.get("/calendar/google/callback")
+async def google_calendar_callback(
+    state: str, code: str | None = None, error: str | None = None,
+    state_record: dict | None = Depends(bind_oauth_tenant),
+):
     if not state_record or error or not code:
         return RedirectResponse("/reminders?calendar=error", status_code=303)
     user_id = state_record["user_id"]

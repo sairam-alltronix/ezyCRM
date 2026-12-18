@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from "react";
-import { useLocation, useNavigate, useSearchParams } from "react-router-dom";
+import { Link, useLocation, useNavigate, useSearchParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
-import { BarChart3, Bell, Building2, GitMerge, KeyRound, PackageCheck, UsersRound } from "lucide-react";
+import { BarChart3, Bell, Building2, Eye, EyeOff, GitMerge, KeyRound, PackageCheck, UsersRound } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { apiGet, apiPost, ApiError } from "@/lib/api";
-import type { PublicCompanyBranding, UserPublic } from "@/lib/types";
+import type { AuthSession, PublicCompanyBranding, UserPublic } from "@/lib/types";
 import { CRM_PRODUCT_TITLE } from "@/lib/branding";
 import { useTheme } from "@/lib/theme";
 import { Recaptcha } from "@/components/Recaptcha";
@@ -18,17 +18,20 @@ function errorMessage(error: unknown): string {
   if (error instanceof ApiError && error.body && typeof error.body === "object" && "detail" in error.body) {
     return String((error.body as { detail: unknown }).detail);
   }
+  if (error instanceof Error) return error.message;
   return "Could not sign in. Please try again.";
 }
 
-export default function AuthScreen({ setupRequired, onAuthenticated }: {
+export default function AuthScreen({ setupRequired, onAuthenticated, workspaceId: requestedWorkspaceId }: {
   setupRequired: boolean;
   onAuthenticated: (user: UserPublic) => void | Promise<void>;
+  workspaceId?: string;
 }) {
   const navigate = useNavigate();
   const location = useLocation();
   const [searchParams] = useSearchParams();
   const { applyCompanyLogoTheme } = useTheme();
+  const scopedWorkspaceId = requestedWorkspaceId || searchParams.get("workspace") || "";
   const activationToken = searchParams.get("token") ?? "";
   const resetToken = searchParams.get("token") ?? "";
   const activationRoute = location.pathname === "/activate";
@@ -39,17 +42,26 @@ export default function AuthScreen({ setupRequired, onAuthenticated }: {
     retry: false,
     staleTime: 5 * 60 * 1000,
   });
+  const workspace = useQuery({
+    queryKey: ["public-workspace-login", scopedWorkspaceId],
+    queryFn: () => apiGet<{ id: string; name: string }>(`/auth/workspace/${encodeURIComponent(scopedWorkspaceId)}`),
+    enabled: !!scopedWorkspaceId,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  });
   useEffect(() => {
     if (company.data) applyCompanyLogoTheme(company.data.logo_theme_enabled, company.data.logo_data_url);
   }, [company.data?.logo_theme_enabled, company.data?.logo_data_url]);
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
   const [recaptchaToken, setRecaptchaToken] = useState("");
   const [recaptchaReset, setRecaptchaReset] = useState(0);
   const [mode, setMode] = useState<"signin" | "signup" | "activate" | "forgot" | "reset">(() => resetRoute ? "reset" : activationToken || activationRoute ? "activate" : "signin");
+  const [firstRunSetup, setFirstRunSetup] = useState(setupRequired);
   const [confirmPassword, setConfirmPassword] = useState("");
   const [notice, setNotice] = useState(() => searchParams.has("activated") ? "Password set. Sign in with your new password." : searchParams.has("password-updated") ? "Password updated. Sign in with your new password." : "");
 
@@ -98,13 +110,29 @@ export default function AuthScreen({ setupRequired, onAuthenticated }: {
         setConfirmPassword("");
         navigate("/login?activated=1", { replace: true });
       } else {
-        const user = setupRequired
+        const user = firstRunSetup
           ? await apiPost<UserPublic>("/auth/setup", { name, email, password, recaptcha_token: recaptchaToken || null })
-          : await apiPost<UserPublic>("/auth/login", { email, password, recaptcha_token: recaptchaToken || null });
+          : await apiPost<UserPublic>("/auth/login", { email, password, recaptcha_token: recaptchaToken || null, ...(scopedWorkspaceId ? { workspace_id: scopedWorkspaceId } : {}) });
+        const session = await apiGet<AuthSession>("/auth/session");
+        if (session.user?.id !== user.id) {
+          throw new Error("Sign-in was accepted, but this browser did not retain the CRM session. Enable cookies for this site and try again.");
+        }
         await onAuthenticated(user);
-        navigate("/", { replace: true });
+        navigate(scopedWorkspaceId ? `/?workspace=${encodeURIComponent(scopedWorkspaceId)}` : "/", {
+          replace: true,
+          state: user.must_change_password ? { firstLoginTemporaryPassword: password } : null,
+        });
       }
     } catch (err) {
+      if (firstRunSetup && mode === "signin" && err instanceof ApiError && err.status === 409) {
+        setFirstRunSetup(false);
+        setName("");
+        setPassword("");
+        setError("");
+        setNotice("An administrator account already exists. Sign in with your existing account.");
+        setBusy(false);
+        return;
+      }
       setError(errorMessage(err));
       setRecaptchaToken("");
       if (RECAPTCHA_SITE_KEY && !["activate", "reset"].includes(mode)) setRecaptchaReset((value) => value + 1);
@@ -131,8 +159,8 @@ export default function AuthScreen({ setupRequired, onAuthenticated }: {
           <div className="flex items-center gap-3">
           <BrandMark className="size-10 shrink-0" />
           <div>
-            <div><h1 className="font-heading text-lg font-bold">{CRM_PRODUCT_TITLE}</h1><p className="text-xs text-muted-foreground">by {company.data?.company_name || "your company"}</p></div>
-            <p className="text-xs text-muted-foreground">Secure operations workspace</p>
+            <div><h1 className="font-heading text-lg font-bold">{CRM_PRODUCT_TITLE}</h1><p className="text-xs text-muted-foreground">by {workspace.data?.name || company.data?.company_name || "your company"}</p></div>
+            <p className="text-xs text-muted-foreground">{scopedWorkspaceId ? "Company workspace sign-in" : "Secure operations workspace"}</p>
           </div>
           </div>
           <ThemeToggle />
@@ -156,42 +184,45 @@ export default function AuthScreen({ setupRequired, onAuthenticated }: {
         <div className="mb-5 flex items-start gap-3">
           <KeyRound className="mt-0.5 size-4 text-sky-300" />
           <div>
-            <h2 className="font-semibold">{mode === "signup" ? "Request an account" : mode === "forgot" ? "Forgot password" : mode === "activate" || mode === "reset" ? "Set your password" : setupRequired ? "Set up your administrator" : "Sign in"}</h2>
+            <h2 className="font-semibold">{mode === "signup" ? "Request an account" : mode === "forgot" ? "Forgot password" : mode === "activate" || mode === "reset" ? "Set your password" : firstRunSetup ? "Set up your administrator" : "Sign in"}</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              {mode === "signup" ? "A Director must approve your access request before you can sign in." : mode === "forgot" ? "Enter your work email and we’ll send a secure reset link if an active account matches." : mode === "activate" ? "Choose a password to activate your account. Use at least 12 characters." : mode === "reset" ? "Choose a new password for your EzyCRM account. Use at least 12 characters." : setupRequired ? "Create the first admin account to get started." : "Sign in with your CRM account."}
+              {mode === "signup" ? "A Director must approve your access request before you can sign in." : mode === "forgot" ? "Enter your work email and we’ll send a secure reset link if an active account matches." : mode === "activate" ? "Choose a password to activate your account. Use at least 12 characters." : mode === "reset" ? "Choose a new password for your EzyCRM account. Use at least 12 characters." : firstRunSetup ? "Create the first admin account to get started." : "Sign in with your CRM account."}
             </p>
           </div>
         </div>
         <form className="grid gap-4" onSubmit={(event) => void submit(event)}>
-          {(setupRequired || mode === "signup") && (
+          {(firstRunSetup || mode === "signup") && (
             <label className="grid gap-1.5 text-sm">Name
               <Input required autoComplete="name" maxLength={100} value={name} onChange={(event) => setName(event.target.value)} />
             </label>
           )}
           {!["activate", "reset"].includes(mode) && <label className="grid gap-1.5 text-sm">Email
-            <Input required type="email" autoComplete="username" value={email} onChange={(event) => setEmail(event.target.value)} />
+            <Input required type="email" autoComplete="username" value={email} onChange={(event) => { setEmail(event.target.value); setError(""); setNotice(""); }} />
           </label>}
           {!(["signup", "forgot"].includes(mode)) && <label className="grid gap-1.5 text-sm">{mode === "activate" || mode === "reset" ? "New password" : "Password"}
-            <Input required type="password" autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength={mode === "signin" ? 1 : 12} maxLength={72} value={password} onChange={(event) => setPassword(event.target.value)} />
-            {(setupRequired || mode === "activate" || mode === "reset") && <span className="text-xs text-muted-foreground">Use at least 12 characters.</span>}
+            <div className="relative"><Input className="pr-11" required type={showPassword ? "text" : "password"} autoComplete={mode === "signin" ? "current-password" : "new-password"} minLength={mode === "signin" ? 1 : 12} maxLength={72} value={password} onChange={(event) => { setPassword(event.target.value); setError(""); setNotice(""); }} /><button type="button" className="absolute inset-y-0 right-0 grid w-10 place-items-center text-muted-foreground hover:text-foreground" aria-label={showPassword ? "Hide password" : "Show password"} onClick={() => setShowPassword((visible) => !visible)}>{showPassword ? <EyeOff className="size-4"/> : <Eye className="size-4"/>}</button></div>
+            {(firstRunSetup || mode === "activate" || mode === "reset") && <span className="text-xs text-muted-foreground">Use at least 12 characters.</span>}
           </label>}
           {(mode === "activate" || mode === "reset") && <label className="grid gap-1.5 text-sm">Confirm password
             <Input required type="password" autoComplete="new-password" minLength={12} maxLength={72} value={confirmPassword} onChange={(event) => setConfirmPassword(event.target.value)} />
           </label>}
           {RECAPTCHA_SITE_KEY && !["activate", "reset"].includes(mode) && <Recaptcha key={mode} siteKey={RECAPTCHA_SITE_KEY} value={recaptchaToken} onChange={setRecaptchaToken} resetVersion={recaptchaReset} />}
+          {scopedWorkspaceId && workspace.isPending && <p role="status" className="text-xs text-muted-foreground">Loading company workspace…</p>}
+          {scopedWorkspaceId && workspace.isError && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">This company workspace link is invalid or unavailable. Contact your CRM administrator for the correct link.</p>}
           {notice && <p role="status" className="rounded-md border border-emerald-500/30 bg-emerald-500/10 px-3 py-2 text-sm text-emerald-700 dark:text-emerald-300">{notice}</p>}
           {error && <p role="alert" className="rounded-md border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">{error}</p>}
           <Button type="submit" disabled={busy || (!["activate", "reset"].includes(mode) && Boolean(RECAPTCHA_SITE_KEY) && !recaptchaToken)} className="mt-1 w-full">
-            {busy ? "Please wait…" : mode === "signup" ? "Request access" : mode === "forgot" ? "Send reset link" : mode === "activate" || mode === "reset" ? "Set password" : setupRequired ? "Create administrator" : "Sign in"}
+            {busy ? "Please wait…" : mode === "signup" ? "Request access" : mode === "forgot" ? "Send reset link" : mode === "activate" || mode === "reset" ? "Set password" : firstRunSetup ? "Create administrator" : "Sign in"}
           </Button>
         </form>
-        {mode === "signin" && !setupRequired && <div className="-mt-1 text-right"><button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => { setMode("forgot"); setError(""); setNotice(""); }}>Forgot password?</button></div>}
-        {!setupRequired && !["activate", "reset"].includes(mode) && <div className="mt-5 border-t border-border pt-4 text-center text-sm text-muted-foreground">
+        {mode === "signin" && !firstRunSetup && <div className="-mt-1 text-right"><button type="button" className="text-xs font-medium text-primary hover:underline" onClick={() => { setMode("forgot"); setError(""); setNotice(""); }}>Forgot password?</button></div>}
+        {!firstRunSetup && !["activate", "reset"].includes(mode) && <div className="mt-5 border-t border-border pt-4 text-center text-sm text-muted-foreground">
           {mode === "signin" || mode === "forgot" ? <>Need an account? <button type="button" className="font-medium text-primary hover:underline" onClick={() => { setMode("signup"); setError(""); setNotice(""); }}>Sign up</button>{mode === "forgot" && <> · <button type="button" className="font-medium text-primary hover:underline" onClick={() => { setMode("signin"); setError(""); setNotice(""); }}>Back to sign in</button></>}</> : <>Already have an account? <button type="button" className="font-medium text-primary hover:underline" onClick={() => { setMode("signin"); setError(""); setNotice(""); }}>Sign in</button></>}
         </div>}
       </section>
       <footer className="pt-6 text-center text-xs text-muted-foreground">
-        Designed &amp; Developed by Sai Ram Santhosh
+        <div>Designed &amp; Developed by Sai Ram Santhosh</div>
+        {mode === "signin" && !firstRunSetup && <Link className="mt-2 inline-block font-medium text-primary hover:underline" to="/platform-login">Platform administrator sign in</Link>}
       </footer>
     </main>
   );
