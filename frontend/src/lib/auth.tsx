@@ -80,6 +80,10 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     retry: false,
     staleTime: 0,
     refetchOnMount: "always",
+    // Refetching on focus makes the provider replace all CRM pages with the
+    // session-check screen, which unmounts forms and discards their drafts.
+    // Session is still checked on mount and every protected API request.
+    refetchOnWindowFocus: false,
   });
 
   // Activation links must work even when the invitation is opened in a browser

@@ -143,16 +143,17 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
   };
   const isDirector = user.role === "admin";
   const isManager = user.role === "manager";
+  const canManageVendors = isDirector || isManager || (user.role === "coordinator" && user.manager_type !== "product");
   const sections = [
     { id: "company", label: "Company & bank", detail: "Branding and quotation details", icon: <Building2 className="size-4" />, subsections: [{ id: "company-profile", label: "Company profile" }, { id: "company-bank", label: "Bank details" }] },
     { id: "sales", label: "Sales & pricing", detail: "Targets, quote defaults and terms", icon: <SlidersHorizontal className="size-4" />, subsections: [{ id: "sales-quote-defaults", label: "Quotation defaults" }, { id: "sales-fiscal-year", label: "Fiscal year" }, { id: "sales-payment-terms", label: "Payment terms" }, { id: "sales-despatch-modes", label: "Modes of despatch" }, { id: "sales-transporters", label: "Transporters" }, { id: "sales-units", label: "Units of measure" }, ...(isDirector || isManager ? [{ id: "sales-targets", label: "Monthly targets" }] : [])] },
     { id: "automation", label: "Task automation", detail: "Rules and task priorities", icon: <SlidersHorizontal className="size-4" />, subsections: [{ id: "automation-rules", label: "Automation rules" }, { id: "automation-availability", label: "Rule availability" }] },
     { id: "notifications", label: "Notifications", detail: "Daily focus and email preferences", icon: <Bell className="size-4" />, subsections: [{ id: "notification-focus", label: "Daily focus" }, { id: "notification-address", label: "Notification address" }] },
     { id: "ai", label: "AI assistance", detail: "Optional AI access and personal keys", icon: <Sparkles className="size-4" />, subsections: [{ id: "ai-access", label: "AI access and keys" }] },
+    { id: "product-categories", label: "Product categories", detail: "Internal PN category values", icon: <Boxes className="size-4" /> },
+    ...(canManageVendors ? [{ id: "vendors", label: "Vendors", detail: "Supplier names and PN short names", icon: <Tags className="size-4" /> }] : []),
     ...(isDirector ? [
       { id: "integrations", label: "Integrations", detail: "SMTP, Calendar and website leads", icon: <PlugZap className="size-4" />, subsections: [{ id: "integration-smtp", label: "SMTP email" }, { id: "integration-elementor", label: "Website enquiries" }, { id: "integration-calendar", label: "Google Calendar" }] },
-      { id: "vendors", label: "Vendors", detail: "Supplier names and PN short names", icon: <Tags className="size-4" /> },
-      { id: "product-categories", label: "Product categories", detail: "Internal PN category values", icon: <Boxes className="size-4" /> },
       { id: "recycle-bin", label: "Recycle bin", detail: "Deleted record retention", icon: <Archive className="size-4" />, subsections: [{ id: "recycle-retention", label: "Retention period" }] },
       { id: "backup", label: "Backup & recovery", detail: "Download or restore CRM data", icon: <Database className="size-4" />, subsections: [{ id: "backup-download", label: "Download backup" }, { id: "backup-restore", label: "Restore backup" }] },
     ] : []),
@@ -481,8 +482,8 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
       </Panel>
       </div>
       </SettingsSection>}
-      {activeSection === "vendors" && isDirector && <SettingsSection id="settings-section-vendors" title="Vendors" description="Maintain vendor names and short codes used for automatic internal accessory part numbers." icon={<Tags className="size-4" />} testId="settings-section-vendors"><VendorSettings /></SettingsSection>}
-      {activeSection === "product-categories" && isDirector && <SettingsSection id="settings-section-product-categories" title="Product categories" description="Manage category choices used to generate Internal PNs." icon={<Boxes className="size-4" />} testId="settings-section-product-categories"><ProductCategorySettings /></SettingsSection>}
+      {activeSection === "vendors" && canManageVendors && <SettingsSection id="settings-section-vendors" title="Vendors" description="Maintain vendor names and short codes used for automatic internal accessory part numbers." icon={<Tags className="size-4" />} testId="settings-section-vendors"><VendorSettings /></SettingsSection>}
+      {activeSection === "product-categories" && <SettingsSection id="settings-section-product-categories" title="Product categories" description="Manage category choices used to generate Internal PNs." icon={<Boxes className="size-4" />} testId="settings-section-product-categories"><ProductCategorySettings /></SettingsSection>}
       {activeSection === "ai" && <SettingsSection id="settings-section-ai" title="AI assistance" description="AI is optional. EzyCRM’s existing rule-based intelligence keeps working when provider AI is off." icon={<Sparkles className="size-4" />} testId="settings-section-ai"><AISettings /></SettingsSection>}
       {activeSection === "backup" && isDirector && <SettingsSection id="settings-section-backup" title="Backup and recovery" description="Download a backup or validate and restore CRM data." icon={<Database className="size-4" />} testId="settings-section-backup">
       <Panel id="backup-download" className="grid min-w-0 gap-4 p-5 sm:p-6" testId="settings-backup-panel">
