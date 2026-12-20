@@ -1,6 +1,6 @@
-# EzyCRM by Alltronix
+# EzyCRM
 
-EzyCRM by Alltronix is a self-hosted application with a React/TypeScript frontend, a FastAPI backend, and MongoDB persistence. Its company name is configured independently in Settings and is used on the workspace and customer documents. It includes the dashboard, leads, projects, quotations, customer proforma invoices, OEM purchase orders, deliveries, follow-up reminders, and company settings.
+EzyCRM is a multi-tenant customer operations platform with a React/TypeScript frontend, a FastAPI backend, and MongoDB persistence. Each company workspace can configure its own company name for workspace screens and customer documents. The platform includes lead and contact management, projects, quotations, customer proforma invoices, OEM purchase orders, deliveries, follow-up reminders, and company settings.
 
 ## Requirements
 

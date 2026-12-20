@@ -26,7 +26,10 @@ from lib.auth import (
 from lib.db import base_db, client, ensure_indexes, platform_db, tenant_database_name
 from lib.tenancy import provision_tenant
 from models.auth import AuthSession, LoginInput, OkResult, PasswordChange, PasswordReset, ProfileUpdate, UserPublic
-from models.tenancy import CRM_MODULES, TenantAdminTransfer, TenantCreate, TenantDeleteConfirmation, TenantUpdate
+from models.tenancy import (
+    CRM_MODULES, PublicInterestInput, PublicInterestStatusUpdate, PublicWebsiteSettingsUpdate, TenantAdminTransfer,
+    TenantCreate, TenantDeleteConfirmation, TenantUpdate,
+)
 from routers.auth import _check_login_rate, _new_user, _send_activation_email, _verify_recaptcha
 
 router = APIRouter(prefix="/platform", tags=["platform administration"])
@@ -182,6 +185,72 @@ async def tenant_app_manifest(tenant_id: str):
         "theme_color": "#ed1c2e",
         "icons": [{"src": "/favicon.svg?v=2", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}],
     }, media_type="application/manifest+json", headers={"Cache-Control": "no-store"})
+
+
+@router.get("/public-settings")
+async def get_public_website_settings():
+    settings = await platform_db.platform_settings.find_one({"_id": "public_website"}, {"_id": 0})
+    return {"website_enquiries_enabled": settings.get("website_enquiries_enabled", True) if settings else True}
+
+
+@router.patch("/settings/website-enquiries")
+async def update_website_enquiries(body: PublicWebsiteSettingsUpdate, user: dict = Depends(current_platform_admin)):
+    _require_platform_admin(user)
+    await platform_db.platform_settings.update_one(
+        {"_id": "public_website"},
+        {"$set": {
+            "website_enquiries_enabled": body.website_enquiries_enabled,
+            "updated_at": datetime.now(timezone.utc),
+            "updated_by_id": user["id"],
+        }},
+        upsert=True,
+    )
+    return {"website_enquiries_enabled": body.website_enquiries_enabled}
+
+
+@router.post("/public-interest", status_code=201)
+async def create_public_interest(body: PublicInterestInput, request: Request):
+    """Collect a public EzyCRM enquiry without creating a CRM workspace yet."""
+    ensure_request_origin(request)
+    settings = await platform_db.platform_settings.find_one({"_id": "public_website"}, {"_id": 0, "website_enquiries_enabled": 1})
+    if settings and settings.get("website_enquiries_enabled") is False:
+        raise HTTPException(status_code=403, detail="Website enquiries are currently disabled")
+    await _check_login_rate(request, str(body.email))
+    # Hidden honeypot: accept silently, but discard submissions from simple bots.
+    if body.website:
+        return {"ok": True}
+    inquiry = {
+        "id": str(uuid.uuid4()),
+        "name": body.name,
+        "company": body.company,
+        "email": str(body.email),
+        "phone": body.phone,
+        "team_size": body.team_size,
+        "modules": body.modules,
+        "message": body.message,
+        "status": "new",
+        "source": "public_website",
+        "created_at": datetime.now(timezone.utc),
+    }
+    await platform_db.sales_inquiries.insert_one(inquiry)
+    return {"ok": True}
+
+
+@router.get("/inquiries")
+async def list_public_inquiries(user: dict = Depends(current_platform_admin)):
+    _require_platform_admin(user)
+    return await platform_db.sales_inquiries.find({}, {"_id": 0}).sort("created_at", -1).to_list(5000)
+
+
+@router.patch("/inquiries/{inquiry_id}")
+async def update_public_inquiry(inquiry_id: str, body: PublicInterestStatusUpdate, user: dict = Depends(current_platform_admin)):
+    _require_platform_admin(user)
+    result = await platform_db.sales_inquiries.update_one(
+        {"id": inquiry_id}, {"$set": {"status": body.status, "updated_at": datetime.now(timezone.utc)}}
+    )
+    if result.matched_count == 0:
+        raise HTTPException(status_code=404, detail="Website enquiry not found")
+    return {"ok": True}
 
 
 @router.get("/tenants")

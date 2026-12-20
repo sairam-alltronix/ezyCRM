@@ -38,6 +38,7 @@ const PrintRMA = lazy(() => import("@/pages/PrintRMA"));
 const RecycleBin = lazy(() => import("@/pages/RecycleBin"));
 const PlatformAccess = lazy(() => import("@/components/PlatformAccess"));
 const WorkspaceLogin = lazy(() => import("@/pages/WorkspaceLogin"));
+const PublicLanding = lazy(() => import("@/pages/PublicLanding"));
 import { AuthProvider } from "@/lib/auth";
 import { ThemeProvider } from "@/lib/theme";
 import { useAuth } from "@/lib/auth";
@@ -80,6 +81,7 @@ function WorkspaceApp() {
 
   // The shared domain root must never implicitly open the last authenticated
   // company. Customers enter through the workspace-specific link they received.
+  if (!workspaceId && location.pathname === "/") return <PublicLanding />;
   if (!workspaceId && !publicAuthRoute) {
     return <main className="grid min-h-screen place-items-center bg-background p-6">
       <section className="w-full max-w-md rounded-2xl border border-border bg-card p-8 text-center shadow-sm">

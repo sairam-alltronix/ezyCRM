@@ -11,6 +11,52 @@ CRM_MODULES = (
     "reminders", "reports", "settings", "users", "business_card_scanning",
 )
 TenantStatus = Literal["active", "trial", "suspended", "cancelled"]
+InterestStatus = Literal["new", "contacted", "qualified", "closed"]
+
+
+class PublicInterestInput(BaseModel):
+    name: str = Field(min_length=2, max_length=100)
+    company: str = Field(min_length=2, max_length=160)
+    email: EmailStr
+    phone: str | None = Field(default=None, max_length=40)
+    team_size: str | None = Field(default=None, max_length=40)
+    modules: list[str] = Field(default_factory=list, max_length=20)
+    message: str | None = Field(default=None, max_length=2000)
+    website: str = Field(default="", max_length=200)
+
+    @field_validator("name", "company")
+    @classmethod
+    def trim_required_text(cls, value: str) -> str:
+        value = value.strip()
+        if not value:
+            raise ValueError("This field cannot be blank")
+        return value
+
+    @field_validator("email")
+    @classmethod
+    def normalize_interest_email(cls, value: str) -> str:
+        return value.strip().casefold()
+
+    @field_validator("phone", "message", mode="before")
+    @classmethod
+    def trim_optional_text(cls, value: str | None) -> str | None:
+        return value.strip() or None if isinstance(value, str) else value
+
+    @field_validator("modules")
+    @classmethod
+    def valid_interest_modules(cls, value: list[str]) -> list[str]:
+        unknown = sorted(set(value) - set(CRM_MODULES))
+        if unknown:
+            raise ValueError(f"Unknown CRM modules: {', '.join(unknown)}")
+        return list(dict.fromkeys(value))
+
+
+class PublicInterestStatusUpdate(BaseModel):
+    status: InterestStatus
+
+
+class PublicWebsiteSettingsUpdate(BaseModel):
+    website_enquiries_enabled: bool
 
 
 class TenantCreate(BaseModel):

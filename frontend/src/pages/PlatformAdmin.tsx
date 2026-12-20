@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Activity, ArrowUpRight, Building2, Check, ChevronDown, CircleAlert, CircleCheck, CirclePause, Copy, Download, Layers3, Plus, Search, ShieldCheck, Trash2, UsersRound, WandSparkles } from "lucide-react";
+import { Activity, ArrowUpRight, Building2, Check, ChevronDown, CircleAlert, CircleCheck, CirclePause, Copy, Download, Layers3, Mail, Plus, Search, ShieldCheck, Trash2, UsersRound, WandSparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { BrandMark } from "@/components/BrandMark";
@@ -12,11 +12,16 @@ import { toast } from "sonner";
 type NewTenant = { name: string; plan_name: string; status: PlatformTenant["status"]; modules: string[]; admin_name: string; admin_email: string; temporary_password?: string };
 type AdminCandidate = { id: string; name: string; email: string; role: string; manager_type?: string };
 type DeletionFlow = { tenantId: string; backupToken?: string; fileName?: string; fileSize?: number; confirmName: string };
+type WebsiteInquiry = { id: string; name: string; company: string; email: string; phone?: string | null; team_size?: string | null; modules: string[]; message?: string | null; status: "new" | "contacted" | "qualified" | "closed"; created_at: string };
+type PublicWebsiteSettings = { website_enquiries_enabled: boolean };
+const moduleNames: Record<string, string> = { leads: "Lead management", contacts: "Contacts & companies", quotes: "Quotes & sales orders", projects: "Projects & delivery", tenders: "Bid / Tenders", product_master: "Product catalog & BOM", analytics: "Business analytics", business_card_scanning: "Business card scanning" };
 
 export default function PlatformAdmin({ user, onSignOut, onUserUpdated }: { user: UserPublic; onSignOut: () => void; onUserUpdated: (user: UserPublic) => void }) {
   const queryClient = useQueryClient();
   const modulesQ = useQuery({ queryKey: ["platform-module-catalog"], queryFn: () => apiGet<PlatformModule[]>("/platform/module-catalog"), enabled: !!user.platform_admin });
   const tenantsQ = useQuery({ queryKey: ["platform-tenants"], queryFn: () => apiGet<PlatformTenant[]>("/platform/tenants"), enabled: !!user.platform_admin });
+  const inquiriesQ = useQuery({ queryKey: ["platform-website-inquiries"], queryFn: () => apiGet<WebsiteInquiry[]>("/platform/inquiries"), enabled: !!user.platform_admin });
+  const websiteSettingsQ = useQuery({ queryKey: ["platform-public-website-settings"], queryFn: () => apiGet<PublicWebsiteSettings>("/platform/public-settings"), enabled: !!user.platform_admin });
   const [createOpen, setCreateOpen] = useState(false);
   const allModules = useMemo(() => (modulesQ.data ?? []).map((item) => item.id), [modulesQ.data]);
   const [form, setForm] = useState<NewTenant>({ name: "", plan_name: "Standard", status: "trial", modules: [], admin_name: "", admin_email: "", temporary_password: "" });
@@ -92,6 +97,19 @@ export default function PlatformAdmin({ user, onSignOut, onUserUpdated }: { user
     },
     onError: (error) => toast.error(error instanceof Error ? error.message : "Could not delete workspace"),
   });
+  const updateInquiry = useMutation({
+    mutationFn: ({ id, status }: { id: string; status: WebsiteInquiry["status"] }) => apiPatch(`/platform/inquiries/${id}`, { status }),
+    onSuccess: () => void queryClient.invalidateQueries({ queryKey: ["platform-website-inquiries"] }),
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not update enquiry"),
+  });
+  const updateWebsiteEnquiries = useMutation({
+    mutationFn: (enabled: boolean) => apiPatch<PublicWebsiteSettings>("/platform/settings/website-enquiries", { website_enquiries_enabled: enabled }),
+    onSuccess: (settings) => {
+      queryClient.setQueryData(["platform-public-website-settings"], settings);
+      toast.success(settings.website_enquiries_enabled ? "Website enquiries enabled" : "Website enquiries disabled");
+    },
+    onError: (error) => toast.error(error instanceof Error ? error.message : "Could not update website enquiry settings"),
+  });
 
   async function downloadDeletionBackup(tenant: PlatformTenant) {
     setBackupPendingTenantId(tenant.id);
@@ -129,6 +147,8 @@ export default function PlatformAdmin({ user, onSignOut, onUserUpdated }: { user
   const activeTenants = tenants.filter((tenant) => tenant.status === "active").length;
   const trialTenants = tenants.filter((tenant) => tenant.status === "trial").length;
   const pausedTenants = tenants.filter((tenant) => tenant.status === "suspended").length;
+  const inquiries = inquiriesQ.data ?? [];
+  const newInquiryCount = inquiries.filter((inquiry) => inquiry.status === "new").length;
   const filteredTenants = useMemo(() => {
     const search = tenantSearch.trim().toLowerCase();
     return tenants.filter((tenant) => {
@@ -166,6 +186,36 @@ export default function PlatformAdmin({ user, onSignOut, onUserUpdated }: { user
       <Summary icon={<CircleCheck/>} label="Active workspaces" value={activeTenants} detail="Available to their teams" tone="emerald"/>
       <Summary icon={<UsersRound/>} label="Company users" value={usersCount} detail="Across all customer tenants" tone="blue"/>
       <Summary icon={<CircleAlert/>} label="Suspended" value={pausedTenants} detail="Workspaces needing review" tone="amber"/>
+    </section>
+
+    <section className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm shadow-slate-900/[0.025]" aria-labelledby="website-inquiries-title">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-100 px-5 py-4">
+        <div><div className="flex items-center gap-2"><h2 id="website-inquiries-title" className="text-base font-semibold text-slate-900">Website enquiries</h2><span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-rose-700">{newInquiryCount} new</span></div><p className="mt-1 text-xs text-slate-500">People interested in EzyCRM from the public website.</p></div>
+        <div className="flex flex-wrap items-center gap-4">
+          <span className="text-xs text-slate-500">{inquiries.length} total</span>
+          <label className="inline-flex cursor-pointer items-center gap-2 text-xs font-medium text-slate-700">
+            <input
+              type="checkbox"
+              aria-label="Enable website enquiries"
+              className="size-4 accent-rose-600"
+              checked={websiteSettingsQ.data?.website_enquiries_enabled ?? true}
+              disabled={websiteSettingsQ.isLoading || websiteSettingsQ.isError || updateWebsiteEnquiries.isPending}
+              onChange={(event) => updateWebsiteEnquiries.mutate(event.target.checked)}
+            />
+            Accept new enquiries
+          </label>
+        </div>
+      </div>
+      {inquiriesQ.isLoading ? <p className="p-6 text-sm text-slate-500">Loading website enquiries…</p> : inquiriesQ.isError ? <p role="alert" className="p-6 text-sm text-rose-600">Website enquiries could not be loaded.</p> : inquiries.length === 0 ? <div className="p-8 text-center"><p className="text-sm font-medium text-slate-700">No website enquiries yet</p><p className="mt-1 text-xs text-slate-500">New requests from the public EzyCRM page will appear here.</p></div> : <div className="divide-y divide-slate-100">
+        {inquiries.map((inquiry) => <article key={inquiry.id} className="grid gap-4 p-4 sm:p-5 lg:grid-cols-[minmax(0,1fr)_auto] lg:items-start">
+          <div className="min-w-0"><div className="flex flex-wrap items-center gap-x-2 gap-y-1"><h3 className="text-sm font-semibold text-slate-900">{inquiry.name}</h3><span className="text-xs text-slate-400">at</span><span className="text-sm font-medium text-slate-700">{inquiry.company}</span><span className="text-xs text-slate-400">· {fmtDate(inquiry.created_at.slice(0, 10))}</span></div>
+            <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs text-slate-600"><a className="inline-flex items-center gap-1 hover:text-rose-700" href={`mailto:${inquiry.email}`}><Mail className="size-3.5"/>{inquiry.email}</a>{inquiry.phone && <a className="hover:text-rose-700" href={`tel:${inquiry.phone}`}>{inquiry.phone}</a>}{inquiry.team_size && <span>Team: {inquiry.team_size}</span>}</div>
+            {inquiry.modules?.length > 0 && <div className="mt-3 flex flex-wrap gap-1.5">{inquiry.modules.map((module) => <span key={module} className="rounded-full border border-slate-200 bg-slate-50 px-2 py-1 text-[10px] text-slate-600">{moduleNames[module] || module}</span>)}</div>}
+            {inquiry.message && <p className="mt-3 max-w-3xl whitespace-pre-wrap rounded-lg bg-slate-50 px-3 py-2 text-xs leading-5 text-slate-600">{inquiry.message}</p>}
+          </div>
+          <label className="grid gap-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">Follow-up status<select aria-label={`Follow-up status for ${inquiry.company}`} className="h-9 min-w-32 rounded-lg border border-slate-200 bg-white px-3 text-xs font-medium normal-case tracking-normal text-slate-700" value={inquiry.status} disabled={updateInquiry.isPending} onChange={(event) => updateInquiry.mutate({ id: inquiry.id, status: event.target.value as WebsiteInquiry["status"] })}><option value="new">New</option><option value="contacted">Contacted</option><option value="qualified">Qualified</option><option value="closed">Closed</option></select></label>
+        </article>)}
+      </div>}
     </section>
 
     {issuedLogin && <section className="grid gap-4 rounded-2xl border border-amber-300 bg-amber-50/70 p-5 shadow-sm" role="status" data-testid="platform-created-admin-credentials">

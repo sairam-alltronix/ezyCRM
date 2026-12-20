@@ -147,7 +147,7 @@ export function IntegrationSettings() {
           {text("smtp_username", "SMTP username", mailProvider === "gmail" ? "youraddress@gmail.com" : "mailbox@company.com")}
           <Field label={mailProvider === "gmail" ? "Google app password" : "SMTP password"}><Input type="password" autoComplete="new-password" value={form.smtp_password} placeholder={query.data?.smtp_password_configured ? "Saved; leave blank to keep current password" : mailProvider === "gmail" ? "Use a Google app password, not your account password" : "Enter mailbox password or app password"} onChange={(event) => setForm({ ...form, smtp_password: event.target.value, clear_smtp_password: false })} /></Field>
           {text("smtp_from_address", "From address", mailProvider === "gmail" ? "youraddress@gmail.com" : "mailbox@company.com")}
-          {text("email_from_name", "From name", "EzyCRM by Alltronix")}
+          {text("email_from_name", "From name", "EzyCRM")}
           {text("smtp_reply_to", "Reply-to address (optional)")}
         </div>
         {mailProvider === "gmail" && <div className="rounded-lg border border-sky-500/20 bg-sky-500/5 p-3 text-xs leading-relaxed text-muted-foreground" data-testid="gmail-smtp-guide">
