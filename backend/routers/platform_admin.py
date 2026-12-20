@@ -1,21 +1,32 @@
 """Cross-customer workspace administration for the SaaS operator."""
 
+import hashlib
+import hmac
+import json
+import os
 import re
+import secrets
+import tempfile
 import uuid
-from datetime import datetime, timezone
+import zipfile
+from datetime import datetime, timedelta, timezone
+from urllib.parse import quote, urlencode
 
 from fastapi import APIRouter, Depends, HTTPException, Request, Response
+from fastapi.responses import FileResponse, JSONResponse
+from bson import json_util
 from pymongo.errors import DuplicateKeyError
+from starlette.background import BackgroundTask
 
 from lib.auth import (
     COOKIE_SECURE, PLATFORM_SESSION_COOKIE, SESSION_HOURS, as_public_user,
     current_platform_admin, ensure_request_origin, hash_password,
     new_session_token, session_expiry, token_hash, verify_password,
 )
-from lib.db import base_db, client, ensure_indexes, platform_db
+from lib.db import base_db, client, ensure_indexes, platform_db, tenant_database_name
 from lib.tenancy import provision_tenant
 from models.auth import AuthSession, LoginInput, OkResult, PasswordChange, PasswordReset, ProfileUpdate, UserPublic
-from models.tenancy import CRM_MODULES, TenantAdminTransfer, TenantCreate, TenantUpdate
+from models.tenancy import CRM_MODULES, TenantAdminTransfer, TenantCreate, TenantDeleteConfirmation, TenantUpdate
 from routers.auth import _check_login_rate, _new_user, _send_activation_email, _verify_recaptcha
 
 router = APIRouter(prefix="/platform", tags=["platform administration"])
@@ -146,8 +157,31 @@ async def module_catalog(user: dict = Depends(current_platform_admin)):
         "quotes": "Quotes", "product_master": "Product Master", "customer_pi": "Customer PI & Sales Orders",
         "oem_po": "OEM Purchase Orders", "rma": "RMA", "deliveries": "Deliveries", "reminders": "Reminders",
         "reports": "Reports", "settings": "Settings", "users": "User Management",
+        "business_card_scanning": "Business Card Scanning",
     }
     return [{"id": module, "name": titles[module]} for module in CRM_MODULES]
+
+
+@router.get("/tenants/{tenant_id}/manifest", include_in_schema=False)
+async def tenant_app_manifest(tenant_id: str):
+    """Return a tenant-specific install manifest so an installed Edge app opens its workspace."""
+    tenant = await platform_db.tenants.find_one({"id": tenant_id}, {"_id": 0, "id": 1, "name": 1, "status": 1})
+    if not tenant or tenant.get("status") in {"suspended", "cancelled"}:
+        raise HTTPException(status_code=404, detail="Active company workspace not found")
+    launch_url = f"/?{urlencode({'workspace': tenant_id})}"
+    company_name = tenant.get("name", "EzyCRM")
+    return JSONResponse({
+        "id": launch_url,
+        "name": f"{company_name} | EzyCRM",
+        "short_name": company_name[:24],
+        "description": f"{company_name} company workspace",
+        "start_url": launch_url,
+        "scope": "/",
+        "display": "standalone",
+        "background_color": "#f8fafc",
+        "theme_color": "#ed1c2e",
+        "icons": [{"src": "/favicon.svg?v=2", "sizes": "any", "type": "image/svg+xml", "purpose": "any"}],
+    }, media_type="application/manifest+json", headers={"Cache-Control": "no-store"})
 
 
 @router.get("/tenants")
@@ -281,14 +315,22 @@ async def create_tenant(body: TenantCreate, user: dict = Depends(current_platfor
     await target_db.settings.replace_one({"_id": "company"}, {"_id": "company", "company_name": body.name}, upsert=True)
     await target_db.settings.replace_one({"_id": "integrations"}, {"_id": "integrations", "values": {}}, upsert=True)
 
-    account = _new_user(name=body.admin_name, email=body.admin_email, password=uuid.uuid4().hex + "Aa1!", role="admin")
+    has_temporary_password = bool(body.temporary_password)
+    account = _new_user(
+        name=body.admin_name,
+        email=body.admin_email,
+        password=body.temporary_password or (uuid.uuid4().hex + "Aa1!"),
+        role="admin",
+    )
     account.update({
-        "tenant_id": tenant["id"], "enabled_modules": tenant["modules"], "is_active": False,
-        "must_set_password": True, "created_by_id": user["id"], "created_by_name": user["name"],
+        "tenant_id": tenant["id"], "enabled_modules": tenant["modules"], "is_active": has_temporary_password,
+        "must_set_password": not has_temporary_password, "must_change_password": has_temporary_password,
+        "created_by_id": user["id"], "created_by_name": user["name"],
     })
     try:
         await base_db.users.insert_one(account)
-        await _send_activation_email(account)
+        if not has_temporary_password:
+            await _send_activation_email(account)
         await platform_db.tenants.update_one({"id": tenant["id"]}, {"$set": {"admin_user_id": account["id"]}})
         tenant["admin_user_id"] = account["id"]
     except Exception as exc:
@@ -325,4 +367,168 @@ async def update_tenant(tenant_id: str, body: TenantUpdate, user: dict = Depends
     if "modules" in updates:
         await base_db.users.update_many({"tenant_id": tenant_id}, {"$set": {"enabled_modules": updates["modules"]}})
     return await _public_tenant(updated)
+
+
+@router.get("/tenants/{tenant_id}/deletion-backup")
+async def download_tenant_deletion_backup(tenant_id: str, user: dict = Depends(current_platform_admin)):
+    """Build a full workspace archive and issue a short-lived, one-use deletion token."""
+    _require_platform_admin(user)
+    tenant = await platform_db.tenants.find_one({"id": tenant_id}, {"_id": 0})
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Company workspace not found")
+    expected_db_name = tenant_database_name(tenant_id)
+    if tenant.get("database_name") != expected_db_name:
+        raise HTTPException(status_code=409, detail="Workspace database mapping is not canonical; backup and deletion are blocked for safety")
+
+    users = await base_db.users.find({"tenant_id": tenant_id}, {"_id": 0, "id": 1}).to_list(None)
+    user_ids = [row["id"] for row in users]
+    now = datetime.now(timezone.utc)
+    backup_token = secrets.token_urlsafe(48)
+    backup_sha = hashlib.sha256(backup_token.encode("utf-8")).hexdigest()
+    backup_record_id = str(uuid.uuid4())
+    await platform_db.platform_audit_logs.insert_one({
+        "id": str(uuid.uuid4()), "created_at": now, "action": "workspace_deletion_backup_created",
+        "tenant_id": tenant_id, "tenant_name": tenant.get("name", ""),
+        "actor_id": user["id"], "actor_email": user.get("email", ""),
+    })
+
+    fd, archive_path = tempfile.mkstemp(prefix="ezycrm-workspace-backup-", suffix=".zip")
+    os.close(fd)
+    try:
+        with zipfile.ZipFile(archive_path, mode="w", compression=zipfile.ZIP_DEFLATED, compresslevel=6) as archive:
+            tenant_db = client[expected_db_name]
+            tenant_collection_names = sorted(
+                name for name in await tenant_db.list_collection_names()
+                if not name.startswith("system.")
+            )
+            manifest = {
+                "format": "ezycrm-workspace-backup-v1",
+                "created_at": now.isoformat(),
+                "company": tenant.get("name", ""),
+                "tenant_id": tenant_id,
+                "tenant_database": expected_db_name,
+                "contents": [
+                    "All collections and documents in the isolated workspace database, including GridFS files and chunks.",
+                    "Tenant users, sessions, activation/reset tokens, and tenant-scoped Google OAuth states from the central database.",
+                    "Tenant registry and retained platform audit history.",
+                ],
+                "security": "This archive contains sensitive customer data and authentication records. Store it securely and restrict access.",
+                "format_note": "MongoDB documents use MongoDB Extended JSON. Each .ndjson file contains one document per line.",
+                "workspace_collections": tenant_collection_names,
+            }
+            archive.writestr("manifest.json", json.dumps(manifest, indent=2))
+
+            collection_catalog = []
+            for collection_name in tenant_collection_names:
+                collection_catalog.append({
+                    "name": collection_name,
+                    "indexes": await tenant_db[collection_name].index_information(),
+                })
+            archive.writestr("workspace/collection_catalog.json", json_util.dumps(collection_catalog, indent=2))
+
+            async def add_collection(database, collection_name: str, query: dict, archive_name: str):
+                collection = database[collection_name]
+                entry = archive.open(archive_name, mode="w")
+                try:
+                    cursor = collection.find(query)
+                    async for document in cursor:
+                        entry.write((json_util.dumps(document, separators=(",", ":")) + "\n").encode("utf-8"))
+                finally:
+                    entry.close()
+
+            for index, collection_name in enumerate(tenant_collection_names, start=1):
+                await add_collection(
+                    tenant_db, collection_name, {},
+                    f"workspace/{index:03d}_{quote(collection_name, safe='')}.ndjson",
+                )
+            await add_collection(platform_db, "tenants", {"id": tenant_id}, "platform/tenant_registry.ndjson")
+            await add_collection(base_db, "tenants", {"id": tenant_id}, "platform/legacy_tenant_registry.ndjson")
+            await add_collection(platform_db, "platform_audit_logs", {"tenant_id": tenant_id}, "platform/audit_history.ndjson")
+            await add_collection(base_db, "platform_audit_logs", {"tenant_id": tenant_id}, "platform/legacy_audit_history.ndjson")
+            await add_collection(base_db, "users", {"tenant_id": tenant_id}, "identity/users.ndjson")
+            if user_ids:
+                await add_collection(base_db, "sessions", {"user_id": {"$in": user_ids}}, "identity/sessions.ndjson")
+                await add_collection(base_db, "activation_tokens", {"user_id": {"$in": user_ids}}, "identity/activation_tokens.ndjson")
+                await add_collection(base_db, "password_reset_tokens", {"user_id": {"$in": user_ids}}, "identity/password_reset_tokens.ndjson")
+                await add_collection(base_db, "google_oauth_states", {"$or": [{"tenant_id": tenant_id}, {"user_id": {"$in": user_ids}}]}, "identity/google_oauth_states.ndjson")
+            else:
+                await add_collection(base_db, "google_oauth_states", {"tenant_id": tenant_id}, "identity/google_oauth_states.ndjson")
+
+        file_size = os.path.getsize(archive_path)
+        await platform_db.tenant_deletion_backups.insert_one({
+            "id": backup_record_id, "tenant_id": tenant_id, "token_hash": backup_sha,
+            "archive_size": file_size, "created_at": now, "expires_at": now + timedelta(minutes=30),
+        })
+    except Exception:
+        try:
+            os.remove(archive_path)
+        except OSError:
+            pass
+        raise
+
+    safe_name = re.sub(r"[^A-Za-z0-9._-]+", "_", tenant.get("name", "workspace")).strip("._") or "workspace"
+    return FileResponse(
+        archive_path,
+        media_type="application/zip",
+        filename=f"{safe_name}-complete-backup-{now.strftime('%Y%m%d-%H%M%S')}.zip",
+        headers={"X-Deletion-Backup-Token": backup_token, "Cache-Control": "no-store"},
+        background=BackgroundTask(os.remove, archive_path),
+    )
+
+
+@router.delete("/tenants/{tenant_id}", response_model=OkResult)
+async def permanently_delete_tenant(
+    tenant_id: str,
+    body: TenantDeleteConfirmation,
+    user: dict = Depends(current_platform_admin),
+):
+    """Permanently delete a tenant only after a complete backup and exact-name confirmation."""
+    _require_platform_admin(user)
+    tenant = await platform_db.tenants.find_one({"id": tenant_id}, {"_id": 0})
+    if not tenant:
+        raise HTTPException(status_code=404, detail="Company workspace not found")
+    if not hmac.compare_digest(body.confirm_name.strip(), tenant.get("name", "")):
+        raise HTTPException(status_code=422, detail="Type the company name exactly as shown to confirm deletion")
+    expected_db_name = tenant_database_name(tenant_id)
+    if tenant.get("database_name") != expected_db_name:
+        raise HTTPException(status_code=409, detail="Workspace database mapping is not canonical; deletion is blocked for safety")
+
+    supplied_hash = hashlib.sha256(body.backup_token.encode("utf-8")).hexdigest()
+    backup = await platform_db.tenant_deletion_backups.find_one({
+        "tenant_id": tenant_id,
+        "token_hash": supplied_hash,
+        "expires_at": {"$gt": datetime.now(timezone.utc)},
+    }, {"_id": 0})
+    if not backup:
+        raise HTTPException(status_code=409, detail="Download a fresh complete backup before deleting this workspace")
+
+    now = datetime.now(timezone.utc)
+    user_ids = await base_db.users.distinct("id", {"tenant_id": tenant_id})
+    await platform_db.platform_audit_logs.insert_one({
+        "id": str(uuid.uuid4()), "created_at": now, "action": "workspace_deletion_started",
+        "tenant_id": tenant_id, "tenant_name": tenant.get("name", ""),
+        "backup_record_id": backup["id"], "backup_archive_size": backup.get("archive_size", 0),
+        "actor_id": user["id"], "actor_email": user.get("email", ""),
+    })
+    # Mark access unavailable before removing data. If a later database operation fails,
+    # the workspace stays suspended for a safe operator retry instead of accepting logins.
+    await platform_db.tenants.update_one({"id": tenant_id}, {"$set": {"status": "suspended", "deletion_in_progress": True, "updated_at": now}})
+    if user_ids:
+        for collection_name in ("sessions", "activation_tokens", "password_reset_tokens"):
+            await base_db[collection_name].delete_many({"user_id": {"$in": user_ids}})
+        await base_db.google_oauth_states.delete_many({"$or": [{"tenant_id": tenant_id}, {"user_id": {"$in": user_ids}}]})
+    else:
+        await base_db.google_oauth_states.delete_many({"tenant_id": tenant_id})
+    await client.drop_database(expected_db_name)
+    await base_db.users.delete_many({"tenant_id": tenant_id})
+    await base_db.tenants.delete_many({"id": tenant_id})
+    await platform_db.tenants.delete_one({"id": tenant_id})
+    await platform_db.tenant_deletion_backups.delete_many({"tenant_id": tenant_id})
+    await platform_db.platform_audit_logs.insert_one({
+        "id": str(uuid.uuid4()), "created_at": datetime.now(timezone.utc), "action": "workspace_permanently_deleted",
+        "tenant_id": tenant_id, "tenant_name": tenant.get("name", ""),
+        "backup_record_id": backup["id"], "backup_archive_size": backup.get("archive_size", 0),
+        "actor_id": user["id"], "actor_email": user.get("email", ""),
+    })
+    return OkResult(ok=True)
 

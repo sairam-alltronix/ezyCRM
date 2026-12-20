@@ -13,7 +13,20 @@
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg?v=2" />
     <link rel="apple-touch-icon" href="/favicon.svg?v=2" />
-    <link rel="manifest" href="/site.webmanifest" />
+    <script>
+      try {
+        const workspaceMatch = window.location.pathname.match(/^\/workspace\/([^/]+)\/login\/?$/);
+        const workspaceId = new URLSearchParams(window.location.search).get("workspace") || workspaceMatch?.[1] || "";
+        const manifestPath = workspaceId
+          ? `/api/platform/tenants/${encodeURIComponent(workspaceId)}/manifest`
+          : "/site.webmanifest";
+        // Write the manifest link while the document is parsing so Edge sees
+        // the tenant-specific app identity on a direct workspace login link.
+        document.write(`<link rel="manifest" href="${manifestPath}">`);
+      } catch {
+        document.write('<link rel="manifest" href="/site.webmanifest">');
+      }
+    </script>
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="EzyCRM by Alltronix: manage leads, projects, quotations, customer PIs, OEM purchase orders, deliveries and reminders." />
     <title>EzyCRM by Alltronix</title>

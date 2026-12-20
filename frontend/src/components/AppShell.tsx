@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from "react";
 import { Link, NavLink, Outlet, useLocation, useNavigate } from "react-router-dom";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import {
-  BarChart3, Bell, BellRing, BookOpen, Bot, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, Settings2, ShoppingBag, Trash2, Truck, UserCheck, UsersRound, Wrench, X, Gavel,
+  BarChart3, Bell, BellRing, BookOpen, Bot, Boxes, Building2, CalendarClock, CheckCheck, ChevronDown, FileBarChart, FileSpreadsheet, GitMerge, LayoutDashboard, LogOut, MoreHorizontal, PanelLeftClose, PanelLeftOpen, Receipt, ScanText, Settings2, ShoppingBag, Trash2, Truck, UserCheck, UsersRound, Wrench, X, Gavel,
 } from "lucide-react";
 import { BrandMark } from "@/components/BrandMark";
 import { apiGet, apiPatch, apiPost } from "@/lib/api";
@@ -36,6 +36,7 @@ const NAV = [
   { name: "RMA", path: "/rmas", icon: Wrench, id: "rmas" },
   { name: "Deliveries", path: "/deliveries", icon: Truck, id: "deliveries" },
   { name: "Reminders", path: "/reminders", icon: BellRing, id: "reminders" },
+  { name: "Business Card Scanning", path: "/business-card-scanning", icon: ScanText, id: "business-card-scanning" },
   { name: "Recycle bin", path: "/recycle-bin", icon: Trash2, id: "recycle-bin" },
   { name: "User Guide", path: "/user-guide", icon: BookOpen, id: "user-guide" },
   { name: "Settings", path: "/settings", icon: Settings2, id: "settings" },
@@ -46,7 +47,7 @@ const NAV_SECTIONS = [
   { name: "Sales", ids: ["leads", "customers", "quotes"] },
   { name: "Execution", ids: ["projects", "tenders", "pi", "po", "rmas", "deliveries"] },
   { name: "Catalog & reports", ids: ["product-master", "brand-report", "lost-report"] },
-  { name: "Tools & help", ids: ["reminders", "recycle-bin", "user-guide"] },
+  { name: "Tools & help", ids: ["reminders", "business-card-scanning", "recycle-bin", "user-guide"] },
   { name: "Administration", ids: ["settings", "users"] },
 ];
 
@@ -76,7 +77,7 @@ export default function AppShell() {
   const userMenuRef = useRef<HTMLDivElement>(null);
   const nav: Array<(typeof NAV)[number] & { tag?: string }> = [
     ...NAV.filter((item) => {
-      const moduleByNav: Record<string, string> = { overview: "overview", analytics: "analytics", leads: "leads", customers: "contacts", projects: "projects", tenders: "tenders", quotes: "quotes", "product-master": "product_master", "brand-report": "reports", "lost-report": "reports", pi: "customer_pi", po: "oem_po", rmas: "rma", deliveries: "deliveries", reminders: "reminders", "recycle-bin": "settings", "user-guide": "settings", settings: "settings" };
+      const moduleByNav: Record<string, string> = { overview: "overview", analytics: "analytics", leads: "leads", customers: "contacts", projects: "projects", tenders: "tenders", quotes: "quotes", "product-master": "product_master", "brand-report": "reports", "lost-report": "reports", pi: "customer_pi", po: "oem_po", rmas: "rma", deliveries: "deliveries", reminders: "reminders", "business-card-scanning": "business_card_scanning", "recycle-bin": "settings", "user-guide": "settings", settings: "settings" };
       const enabled = user.enabled_modules;
       return !enabled || enabled.includes(moduleByNav[item.id] ?? item.id);
     }),
@@ -195,7 +196,7 @@ export default function AppShell() {
           <BrandMark className="size-8 shrink-0" />
           {!sidebarCollapsed && <div className="min-w-0">
             <div className="font-heading text-[15px] font-bold tracking-tight" data-testid="brand-name">{CRM_PRODUCT_NAME}</div>
-            <div className="max-w-36 truncate text-[10px] font-medium text-muted-foreground" data-testid="sidebar-company-name" title={companyName}>by {companyName}</div>
+            <div className="max-w-36 truncate text-[10px] font-medium text-muted-foreground" data-testid="sidebar-company-name" title={companyName}>for {companyName}</div>
             <div className="text-[11px] uppercase tracking-[0.15em] text-muted-foreground">CRM · Ops</div>
           </div>}
         </div>
@@ -364,7 +365,7 @@ export default function AppShell() {
           </article>;
         })}
       </div>
-      <BusinessCardReaderDialog floating />
+      {(!user.enabled_modules || user.enabled_modules.includes("business_card_scanning")) && <BusinessCardReaderDialog floating />}
       <AICopilot />
       <DailyFocusDialog user={user} dashboard={dash.data} />
     </div>

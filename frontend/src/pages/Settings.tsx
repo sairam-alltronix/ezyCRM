@@ -4,7 +4,7 @@ import { Building2, Database, Download, Mail, PlugZap, Plus, Save, SlidersHorizo
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
-import { apiGet, apiPatch, apiPost, apiPut, apiSubmitForm } from "@/lib/api";
+import { apiGet, apiPatch, apiPost, apiPut, apiSubmitForm, withWorkspaceQuery } from "@/lib/api";
 import type { CompanySettings, SettingsOut, UserPublic, Vendor, VendorInput, ProductCategory } from "@/lib/types";
 import { toast } from "sonner";
 import { useCrmMutation } from "@/lib/format";
@@ -187,7 +187,7 @@ function SettingsForm({ initial }: { initial: SettingsOut }) {
   const downloadBackup = async () => {
     setBackupPending(true);
     try {
-      const response = await fetch("/api/backup/export", { credentials: "same-origin" });
+      const response = await fetch(`/api${withWorkspaceQuery("/backup/export")}`, { credentials: "same-origin", cache: "no-store" });
       if (!response.ok) {
         if (response.status === 401) window.location.assign("/login");
         throw new Error(response.status === 403 ? "Administrator access is required to create a backup." : "Backup could not be created.");

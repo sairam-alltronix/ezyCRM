@@ -8,7 +8,7 @@ from pydantic import BaseModel, EmailStr, Field, field_validator
 CRM_MODULES = (
     "overview", "analytics", "ai", "leads", "contacts", "projects", "tenders",
     "quotes", "product_master", "customer_pi", "oem_po", "rma", "deliveries",
-    "reminders", "reports", "settings", "users",
+    "reminders", "reports", "settings", "users", "business_card_scanning",
 )
 TenantStatus = Literal["active", "trial", "suspended", "cancelled"]
 
@@ -20,6 +20,7 @@ class TenantCreate(BaseModel):
     modules: list[str] = Field(default_factory=lambda: list(CRM_MODULES))
     admin_name: str = Field(min_length=1, max_length=100)
     admin_email: EmailStr
+    temporary_password: str | None = Field(default=None, min_length=12, max_length=72)
 
     @field_validator("name", "plan_name", "admin_name")
     @classmethod
@@ -62,6 +63,11 @@ class TenantUpdate(BaseModel):
 
 class TenantAdminTransfer(BaseModel):
     user_id: str = Field(min_length=1, max_length=100)
+
+
+class TenantDeleteConfirmation(BaseModel):
+    confirm_name: str = Field(min_length=1, max_length=160)
+    backup_token: str = Field(min_length=32, max_length=200)
 
 
 class TenantPublic(BaseModel):

@@ -22,6 +22,7 @@ from lib.auth import (
     SESSION_COOKIE,
     SESSION_HOURS,
     as_public_user,
+    crm_session_cookie_name,
     current_user,
     ensure_request_origin,
     hash_password,
@@ -61,9 +62,9 @@ APP_PUBLIC_URL = os.environ.get("APP_PUBLIC_URL", "").strip().rstrip("/")
 logger = logging.getLogger(__name__)
 
 
-def _set_session_cookie(response: Response, token: str) -> None:
+def _set_session_cookie(response: Response, token: str, tenant_id: str | None) -> None:
     response.set_cookie(
-        SESSION_COOKIE,
+        crm_session_cookie_name(tenant_id),
         token,
         max_age=SESSION_HOURS * 60 * 60,
         httponly=True,
@@ -73,9 +74,9 @@ def _set_session_cookie(response: Response, token: str) -> None:
     )
 
 
-def _clear_session_cookie(response: Response) -> None:
+def _clear_session_cookie(response: Response, tenant_id: str | None = None) -> None:
     response.delete_cookie(
-        SESSION_COOKIE,
+        crm_session_cookie_name(tenant_id),
         path="/",
         httponly=True,
         secure=COOKIE_SECURE,
@@ -91,7 +92,7 @@ async def _start_session(user: dict, response: Response) -> UserPublic:
         "created_at": datetime.now(timezone.utc),
         "expires_at": session_expiry(),
     })
-    _set_session_cookie(response, token)
+    _set_session_cookie(response, token, user.get("tenant_id"))
     return UserPublic(**as_public_user(user))
 
 
@@ -173,7 +174,8 @@ async def _send_activation_email(user: dict) -> None:
         "expires_at": datetime.now(timezone.utc) + timedelta(hours=24),
     }
     await db.activation_tokens.insert_one(token_record)
-    link = f"{APP_PUBLIC_URL}/activate?token={raw_token}"
+    activation_query = urlencode({"token": raw_token, **({"workspace": user["tenant_id"]} if user.get("tenant_id") else {})})
+    link = f"{APP_PUBLIC_URL}/activate?{activation_query}"
     name = html.escape(user["name"])
     message = (
         f"<p>Hello {name},</p><p>Your EzyCRM account is ready. Set a password using the secure, one-time link below. "
@@ -332,7 +334,8 @@ async def request_password_reset(body: ForgotPasswordInput, request: Request):
         }
         await db.password_reset_tokens.delete_many({"user_id": user["id"]})
         await db.password_reset_tokens.insert_one(token_record)
-        link = f"{APP_PUBLIC_URL}/reset-password?token={raw_token}"
+        reset_query = urlencode({"token": raw_token, **({"workspace": user["tenant_id"]} if user.get("tenant_id") else {})})
+        link = f"{APP_PUBLIC_URL}/reset-password?{reset_query}"
         name = html.escape(user.get("name", "there"))
         message = (
             f"<p>Hello {name},</p><p>A password reset was requested for your EzyCRM account. "
@@ -368,8 +371,9 @@ async def reset_password(body: PasswordActivation, request: Request, response: R
         raise HTTPException(status_code=400, detail="This password reset link is no longer valid")
     await db.password_reset_tokens.delete_many({"user_id": reset["user_id"]})
     await db.sessions.delete_many({"user_id": reset["user_id"]})
+    reset_user = await base_db.users.find_one({"id": reset["user_id"]}, {"_id": 0, "tenant_id": 1})
     await record_audit("password_reset_by_email", "users", reset["user_id"], "User", details={"password": "reset"})
-    _clear_session_cookie(response)
+    _clear_session_cookie(response, (reset_user or {}).get("tenant_id"))
     return OkResult(ok=True)
 
 
@@ -378,37 +382,47 @@ async def login(body: WorkspaceLoginInput, request: Request, response: Response)
     ensure_request_origin(request)
     await _check_login_rate(request, body.email)
     await _verify_recaptcha(body.recaptcha_token, request)
-    if body.workspace_id:
+    query_workspace_id = request.query_params.get("workspace")
+    if body.workspace_id and query_workspace_id and body.workspace_id != query_workspace_id:
+        raise HTTPException(status_code=400, detail="Workspace link changed. Refresh and try again.")
+    workspace_id = body.workspace_id or query_workspace_id
+    if workspace_id:
         tenant = await platform_db.tenants.find_one(
-            {"id": body.workspace_id, "status": {"$in": ["active", "trial"]}}, {"_id": 0, "id": 1}
+            {"id": workspace_id, "status": {"$in": ["active", "trial"]}}, {"_id": 0, "id": 1}
         )
         if not tenant:
             raise HTTPException(status_code=403, detail="This company workspace is unavailable")
-        user = await base_db.users.find_one({"email": body.email, "tenant_id": body.workspace_id}, {"_id": 0})
+        user = await base_db.users.find_one({"email": body.email, "tenant_id": workspace_id}, {"_id": 0})
     else:
         user = await base_db.users.find_one({"email": body.email}, {"_id": 0})
     if not verify_password(body.password, user.get("password_hash") if user else None):
-        message = "Email or password is incorrect for this company workspace" if body.workspace_id else "Email or password is incorrect"
+        message = "Email or password is incorrect for this company workspace" if workspace_id else "Email or password is incorrect"
         raise HTTPException(status_code=401, detail=message)
     if not user.get("is_active", False) or user.get("must_set_password", False):
         raise HTTPException(status_code=401, detail="Email or password is incorrect")
     now = datetime.now(timezone.utc)
     await base_db.users.update_one({"id": user["id"]}, {"$set": {"last_login_at": now}})
     user["last_login_at"] = now
-    if body.workspace_id:
-        previous_token = request.cookies.get(SESSION_COOKIE)
-        if previous_token:
-            await db.sessions.delete_one({"token_hash": token_hash(previous_token)})
     return await _start_session(user, response)
 
 
 @router.post("/logout", response_model=OkResult)
 async def logout(request: Request, response: Response):
     ensure_request_origin(request)
-    token = request.cookies.get(SESSION_COOKIE)
+    workspace_id = request.query_params.get("workspace")
+    token_cookie = crm_session_cookie_name(workspace_id)
+    token = request.cookies.get(token_cookie)
+    used_legacy_cookie = False
+    if not token and workspace_id:
+        legacy_user = await optional_user(request)
+        if legacy_user and legacy_user.get("tenant_id") == workspace_id:
+            token = request.cookies.get(SESSION_COOKIE)
+            used_legacy_cookie = bool(token)
     if token:
         await db.sessions.delete_one({"token_hash": token_hash(token)})
-    _clear_session_cookie(response)
+    _clear_session_cookie(response, workspace_id)
+    if used_legacy_cookie:
+        _clear_session_cookie(response)
     return OkResult(ok=True)
 
 
@@ -420,7 +434,7 @@ async def change_password(body: PasswordChange, request: Request, response: Resp
     await db.users.update_one({"id": user["id"]}, {"$set": {"password_hash": hash_password(body.new_password), "must_change_password": False}})
     await record_audit("password_changed", "users", user["id"], user["name"], details={"password": "changed"}, actor=user)
     await db.sessions.delete_many({"user_id": user["id"]})
-    _clear_session_cookie(response)
+    _clear_session_cookie(response, user.get("tenant_id"))
     return OkResult(ok=True)
 
 
@@ -438,7 +452,7 @@ async def first_login_password_change(body: FirstLoginPasswordChange, request: R
     )
     await db.sessions.delete_many({"user_id": user["id"]})
     await record_audit("password_changed", "users", user["id"], user["name"], details={"password": "changed"}, actor=user)
-    _clear_session_cookie(response)
+    _clear_session_cookie(response, user.get("tenant_id"))
     return OkResult(ok=True)
 
 
@@ -468,7 +482,7 @@ async def update_my_profile(body: ProfileUpdate, request: Request, user: dict = 
     except DuplicateKeyError as exc:
         raise HTTPException(status_code=409, detail="A CRM account already uses this email") from exc
     if new_password:
-        token = request.cookies.get(SESSION_COOKIE)
+        token = request.cookies.get(crm_session_cookie_name(user.get("tenant_id")))
         current_session_hash = token_hash(token) if token else ""
         await db.sessions.delete_many({"user_id": user["id"], "token_hash": {"$ne": current_session_hash}})
         await db.password_reset_tokens.delete_many({"user_id": user["id"]})

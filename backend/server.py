@@ -104,6 +104,7 @@ def _module_for_api_path(path: str) -> str | None:
         ("/api/dashboard", "overview"), ("/api/overview", "overview"), ("/api/analytics", "analytics"), ("/api/ai", "ai"),
         ("/api/operational-settings", "settings"), ("/api/integrations", "settings"),
         ("/api/automation", "reminders"), ("/api/calendar/google", "reminders"),
+        ("/api/leads/read-business-card", "business_card_scanning"), ("/api/leads/expos", "business_card_scanning"),
         ("/api/leads", "leads"), ("/api/customers", "contacts"), ("/api/companies", "contacts"),
         ("/api/projects", "projects"), ("/api/tenders", "tenders"), ("/api/quotes", "quotes"),
         ("/api/products", "product_master"), ("/api/brands", "product_master"), ("/api/vendors", "product_master"), ("/api/product-categories", "product_master"),

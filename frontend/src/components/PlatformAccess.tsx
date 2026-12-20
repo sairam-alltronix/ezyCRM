@@ -1,4 +1,4 @@
-import { useState, type FormEvent, type ReactNode } from "react";
+import { useEffect, useState, type FormEvent, type ReactNode } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { Link, Navigate, useLocation, useNavigate } from "react-router-dom";
 import { KeyRound, ShieldCheck } from "lucide-react";
@@ -25,6 +25,9 @@ export default function PlatformAccess() {
   const location = useLocation();
   const navigate = useNavigate();
   const isAdminRoute = location.pathname === "/platform-admin";
+  useEffect(() => {
+    document.title = isAdminRoute ? "EzyCRM Platform Admin" : "EzyCRM Platform Login";
+  }, [isAdminRoute]);
   const session = useQuery({
     queryKey: SESSION_KEY,
     queryFn: () => apiGet<AuthSession>("/platform/auth/session"),

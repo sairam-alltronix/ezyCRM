@@ -53,6 +53,15 @@ def token_hash(token: str) -> str:
     return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
+def crm_session_cookie_name(tenant_id: str | None) -> str:
+    """Use a separate browser cookie for each tenant on the shared CRM origin."""
+    if not tenant_id:
+        return SESSION_COOKIE
+    suffix = hashlib.sha256(str(tenant_id).encode("utf-8")).hexdigest()[:24]
+    prefix = "__Host-ezycrm_crm_session_v2_" if COOKIE_SECURE else "ezycrm_crm_session_v2_"
+    return f"{prefix}{suffix}"
+
+
 def new_session_token() -> str:
     return secrets.token_urlsafe(32)
 
@@ -97,7 +106,20 @@ async def user_for_token(token: str | None) -> dict[str, Any] | None:
 
 
 async def optional_user(request: Request) -> dict[str, Any] | None:
-    return await user_for_token(request.cookies.get(SESSION_COOKIE))
+    workspace_id = request.query_params.get("workspace")
+    if not workspace_id:
+        return await user_for_token(request.cookies.get(SESSION_COOKIE))
+
+    scoped_user = await user_for_token(request.cookies.get(crm_session_cookie_name(workspace_id)))
+    if scoped_user and scoped_user.get("tenant_id") == workspace_id:
+        return scoped_user
+
+    # Allow an existing pre-tenant-cookie session to keep working only when it
+    # belongs to the workspace explicitly requested by this URL.
+    legacy_user = await user_for_token(request.cookies.get(SESSION_COOKIE))
+    if legacy_user and legacy_user.get("tenant_id") == workspace_id:
+        return legacy_user
+    return None
 
 
 async def current_user(request: Request) -> dict[str, Any]:

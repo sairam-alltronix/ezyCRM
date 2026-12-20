@@ -104,13 +104,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     );
   }
 
-  if (!sessionQuery.data.user) {
-    const isCompanyWorkspaceLogin = Boolean(new URLSearchParams(location.search).get("workspace"));
+  const requestedWorkspaceId = new URLSearchParams(location.search).get("workspace") ?? "";
+  const signedInToDifferentWorkspace = Boolean(
+    sessionQuery.data.user && requestedWorkspaceId && sessionQuery.data.user.tenant_id !== requestedWorkspaceId,
+  );
+
+  // A browser may already have a valid session for a different company because
+  // tenants share the same origin. Never render that tenant's CRM under the
+  // workspace link the user explicitly opened; require sign-in for the target.
+  if (!sessionQuery.data.user || signedInToDifferentWorkspace) {
+    const isCompanyWorkspaceLogin = Boolean(requestedWorkspaceId);
     return (
       <AuthScreen
         // A customer-specific login link is for an existing tenant. Never show
         // first-run administrator setup there, even if an old setup flag is cached.
         setupRequired={isCompanyWorkspaceLogin ? false : sessionQuery.data.setup_required}
+        workspaceId={requestedWorkspaceId || undefined}
         onAuthenticated={async (user) => {
           // Keep the active session query mounted. Clearing the whole client here can
           // remove the query observed by this provider and leave the login screen up.

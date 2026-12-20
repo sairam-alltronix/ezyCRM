@@ -11,7 +11,7 @@ import type { Customer, Lead, Project, Quote } from "@/lib/types";
 import { LEAD_STATUSES, fmtDate, inr, statusLabel, useCrmMutation } from "@/lib/format";
 import { EmptyState, LoadingState, PageHeader, Panel } from "@/components/Field";
 import { StatusMenu } from "@/components/StatusBadge";
-import { BusinessCardReaderDialog, HistorySheet, LeadDialog } from "@/components/forms";
+import { HistorySheet, LeadDialog } from "@/components/forms";
 import { ReminderDialog } from "@/components/ReminderDialog";
 import { DeleteButton } from "@/components/DeleteButton";
 import { cn } from "@/lib/utils";
@@ -56,7 +56,7 @@ export default function Leads() {
         eyebrow="Sales funnel"
         title="Leads"
         subtitle="Capture enquiries, track follow-ups, and convert qualified leads into projects or quotes."
-        actions={<><Link to={withWorkspace("/print/leads")} target="_blank" className={buttonVariants({ variant: "outline" })} data-testid="leads-report-button"><Printer className="size-4" /> Lead report</Link><BusinessCardReaderDialog /><LeadDialog trigger={<Button data-testid="new-lead-button"><Plus className="size-4" /> New lead</Button>} /></>}
+        actions={<><Link to={withWorkspace("/print/leads")} target="_blank" className={buttonVariants({ variant: "outline" })} data-testid="leads-report-button"><Printer className="size-4" /> Lead report</Link><LeadDialog trigger={<Button data-testid="new-lead-button"><Plus className="size-4" /> New lead</Button>} /></>}
       />
       <Panel>
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border px-4 py-3">

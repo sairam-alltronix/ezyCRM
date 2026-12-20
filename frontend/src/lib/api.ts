@@ -32,9 +32,22 @@ export class ApiError extends Error {
 
 type JsonBody = unknown;
 
+/** Carry tenant context on API calls so same-origin workspaces use separate session cookies. */
+export function withWorkspaceQuery(path: string): string {
+  if (path.startsWith("/platform/")) return path;
+  const workspaceId = new URLSearchParams(window.location.search).get("workspace");
+  if (!workspaceId) return path;
+  const queryIndex = path.indexOf("?");
+  const pathname = queryIndex < 0 ? path : path.slice(0, queryIndex);
+  const params = new URLSearchParams(queryIndex < 0 ? "" : path.slice(queryIndex + 1));
+  if (!params.has("workspace")) params.set("workspace", workspaceId);
+  return `${pathname}?${params.toString()}`;
+}
+
 async function request<T>(method: string, path: string, body?: JsonBody): Promise<T> {
   // Auth rides the httpOnly session cookie automatically — never add auth headers here.
-  const res = await fetch(`${BASE}${path}`, {
+  const scopedPath = withWorkspaceQuery(path);
+  const res = await fetch(`${BASE}${scopedPath}`, {
     method,
     credentials: "include",
     // Never reuse a cached signed-out session response immediately after login.
@@ -61,7 +74,7 @@ export const apiPost = <T>(path: string, body?: JsonBody) => request<T>("POST", 
 export const apiPut = <T>(path: string, body?: JsonBody) => request<T>("PUT", path, body ?? null);
 export const apiPatch = <T>(path: string, body?: JsonBody) =>
   request<T>("PATCH", path, body ?? null);
-export const apiDelete = <T>(path: string) => request<T>("DELETE", path);
+export const apiDelete = <T>(path: string, body?: JsonBody) => request<T>("DELETE", path, body);
 
 export async function apiUpload<T>(path: string, file: File): Promise<T> {
   const form = new FormData();
@@ -70,7 +83,7 @@ export async function apiUpload<T>(path: string, file: File): Promise<T> {
 }
 
 export async function apiSubmitForm<T>(path: string, form: FormData): Promise<T> {
-  const res = await fetch(`${BASE}${path}`, { method: "POST", credentials: "include", body: form, cache: "no-store" });
+  const res = await fetch(`${BASE}${withWorkspaceQuery(path)}`, { method: "POST", credentials: "include", body: form, cache: "no-store" });
   if (!res.ok) {
     const errBody = await res.json().catch(() => null);
     if (res.status === 401) redirectForUnauthorized(path);
@@ -86,7 +99,7 @@ export interface ExcelSheetData {
 }
 
 export async function downloadExcel(filename: string, sheets: ExcelSheetData[]): Promise<void> {
-  const res = await fetch(`${BASE}/reports/export-excel`, {
+  const res = await fetch(`${BASE}${withWorkspaceQuery("/reports/export-excel")}`, {
     method: "POST",
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },

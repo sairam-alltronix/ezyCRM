@@ -95,7 +95,8 @@ export default function AuthScreen({ setupRequired, onAuthenticated, workspaceId
         setPassword("");
         setConfirmPassword("");
         setNotice("Your password has been reset. Sign in with your new password.");
-        window.location.replace("/login?password-updated=1");
+        const workspaceQuery = scopedWorkspaceId ? `&workspace=${encodeURIComponent(scopedWorkspaceId)}` : "";
+        window.location.replace(`/login?password-updated=1${workspaceQuery}`);
       } else if (mode === "signup") {
         await apiPost("/auth/signup-requests", { name, email, recaptcha_token: recaptchaToken || null });
         setMode("signin");
@@ -108,17 +109,22 @@ export default function AuthScreen({ setupRequired, onAuthenticated, workspaceId
         setNotice("Password set. Sign in with your new password.");
         setPassword("");
         setConfirmPassword("");
-        navigate("/login?activated=1", { replace: true });
+        const workspaceQuery = scopedWorkspaceId ? `&workspace=${encodeURIComponent(scopedWorkspaceId)}` : "";
+        navigate(`/login?activated=1${workspaceQuery}`, { replace: true });
       } else {
         const user = firstRunSetup
           ? await apiPost<UserPublic>("/auth/setup", { name, email, password, recaptcha_token: recaptchaToken || null })
           : await apiPost<UserPublic>("/auth/login", { email, password, recaptcha_token: recaptchaToken || null, ...(scopedWorkspaceId ? { workspace_id: scopedWorkspaceId } : {}) });
-        const session = await apiGet<AuthSession>("/auth/session");
+        const effectiveWorkspaceId = scopedWorkspaceId || user.tenant_id || "";
+        const sessionPath = effectiveWorkspaceId
+          ? `/auth/session?workspace=${encodeURIComponent(effectiveWorkspaceId)}`
+          : "/auth/session";
+        const session = await apiGet<AuthSession>(sessionPath);
         if (session.user?.id !== user.id) {
           throw new Error("Sign-in was accepted, but this browser did not retain the CRM session. Enable cookies for this site and try again.");
         }
         await onAuthenticated(user);
-        navigate(scopedWorkspaceId ? `/?workspace=${encodeURIComponent(scopedWorkspaceId)}` : "/", {
+        navigate(effectiveWorkspaceId ? `/?workspace=${encodeURIComponent(effectiveWorkspaceId)}` : "/", {
           replace: true,
           state: user.must_change_password ? { firstLoginTemporaryPassword: password } : null,
         });
@@ -159,7 +165,7 @@ export default function AuthScreen({ setupRequired, onAuthenticated, workspaceId
           <div className="flex items-center gap-3">
           <BrandMark className="size-10 shrink-0" />
           <div>
-            <div><h1 className="font-heading text-lg font-bold">{CRM_PRODUCT_TITLE}</h1><p className="text-xs text-muted-foreground">by {workspace.data?.name || company.data?.company_name || "your company"}</p></div>
+            <div><h1 className="font-heading text-lg font-bold">{CRM_PRODUCT_TITLE}</h1><p className="text-xs text-muted-foreground">for {workspace.data?.name || company.data?.company_name || "your company"}</p></div>
             <p className="text-xs text-muted-foreground">{scopedWorkspaceId ? "Company workspace sign-in" : "Secure operations workspace"}</p>
           </div>
           </div>

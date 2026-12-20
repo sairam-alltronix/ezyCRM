@@ -1,11 +1,12 @@
 import { Routes, Route, Navigate, useLocation } from "react-router-dom";
-import { lazy, Suspense, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, type ReactNode } from "react";
 import { Toaster } from "@/components/ui/sonner";
 const AppShell = lazy(() => import("@/components/AppShell"));
 const Dashboard = lazy(() => import("@/pages/Dashboard"));
 const Analytics = lazy(() => import("@/pages/Analytics"));
 const AIWorkspace = lazy(() => import("@/pages/AIWorkspace"));
 const Leads = lazy(() => import("@/pages/Leads"));
+const BusinessCardScanning = lazy(() => import("@/pages/BusinessCardScanning"));
 const PrintLeadsReport = lazy(() => import("@/pages/PrintLeadsReport"));
 const Projects = lazy(() => import("@/pages/Project"));
 const ProjectDetail = lazy(() => import("@/pages/ProjectDetail"));
@@ -51,6 +52,15 @@ function WorkspaceApp() {
   const location = useLocation();
   const navigationState = location.state as { workspaceNavigation?: boolean } | null;
   const workspaceId = new URLSearchParams(location.search).get("workspace");
+  useEffect(() => {
+    const manifestLink = document.querySelector<HTMLLinkElement>('link[rel="manifest"]');
+    if (!manifestLink || !workspaceId) return;
+    const tenantManifestUrl = `/api/platform/tenants/${encodeURIComponent(workspaceId)}/manifest`;
+    manifestLink.href = tenantManifestUrl;
+    return () => {
+      if (manifestLink.href.endsWith(tenantManifestUrl)) manifestLink.href = "/site.webmanifest";
+    };
+  }, [workspaceId]);
   let rememberedWorkspaceId = "";
   try {
     if (workspaceId) window.sessionStorage.setItem("ezycrm-active-workspace", workspaceId);
@@ -90,6 +100,7 @@ function WorkspaceApp() {
           <Route path="/ai/product-manager" element={<AIWorkspace agentId="product_manager" />} />
           <Route path="/ai/director" element={<AIWorkspace agentId="director" />} />
           <Route path="/leads" element={<Leads />} />
+          <Route path="/business-card-scanning" element={<BusinessCardScanning />} />
           <Route path="companies/:id" element={<CompanyDetail />} />
           <Route path="customers/:id" element={<CustomerDetail />} />
           <Route path="customers" element={<Customers />} />
